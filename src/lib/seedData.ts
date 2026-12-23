@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   ditherThreshold: 145,
   ditherMode: 'floyd-steinberg',
   showLogoOnReceipt: true,
+  logoSizePx: 140,
   salesmen: DEFAULT_SALESMEN,
   defaultSalesman: 'Abdul Rehman',
   paper: {

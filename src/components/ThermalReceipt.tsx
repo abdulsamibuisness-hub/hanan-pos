@@ -24,6 +24,8 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
     const logoSrc = settings.ditheredLogoUrl || settings.originalLogoUrl
 
     const isNarrow = paperWidth === 58
+    const baseLogoSize = settings.logoSizePx || 140
+    const logoSize = isNarrow ? Math.min(baseLogoSize, 128) : baseLogoSize
 
     return (
       <div
@@ -46,10 +48,10 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
             <img
               src={logoSrc}
               alt={`${settings.shortName} logo`}
-              className="thermal-dither mb-2 object-contain"
+              className="thermal-dither mb-2.5 object-contain"
               style={{
-                width: isNarrow ? '64px' : '82px',
-                height: isNarrow ? '64px' : '82px',
+                width: `${logoSize}px`,
+                height: `${logoSize}px`,
                 filter: settings.ditheredLogoUrl ? undefined : 'grayscale(1) contrast(2.2)',
               }}
             />
@@ -78,6 +80,13 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
             <span className="font-bold">INV: {receipt.invoiceNumber}</span>
             <span className="tabular-nums">{dt.date}</span>
           </div>
+          {receipt.customerName?.trim() && (
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="font-bold uppercase tracking-tight">
+                CUST: {receipt.customerName.trim()}
+              </span>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-2">
             <span className="truncate">SM: {receipt.salesman}</span>
             <span className="tabular-nums">{dt.time}</span>
@@ -121,9 +130,11 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                       )}
                     </div>
                     <span className="tabular-nums text-right">{item.qty}</span>
-                    <span className="tabular-nums text-right">{formatAmountPlain(item.price)}</span>
+                    <span className="tabular-nums text-right">
+                      {item.price > 0 ? formatAmountPlain(item.price) : '—'}
+                    </span>
                     <span className="tabular-nums text-right font-semibold">
-                      {formatAmountPlain(amount)}
+                      {amount > 0 ? formatAmountPlain(amount) : '—'}
                     </span>
                   </div>
                 </div>

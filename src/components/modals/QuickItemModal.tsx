@@ -101,17 +101,16 @@ export function QuickItemModal({ open, onClose, onSubmit }: QuickItemModalProps)
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="quick-price" className="mb-1.5 block text-xs font-semibold text-slate-600">
-                Price (Rs.) *
+                Price (Rs.) <span className="font-normal text-slate-400">(optional)</span>
               </label>
               <input
                 id="quick-price"
                 type="number"
                 inputMode="numeric"
                 min="0"
-                required
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
-                placeholder="1500"
+                placeholder="Optional"
                 className="tabular-nums h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/15"
               />
             </div>

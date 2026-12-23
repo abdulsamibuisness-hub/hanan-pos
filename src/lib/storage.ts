@@ -1,4 +1,4 @@
-import type { CartItem, CatalogItem, PaymentMethod, Receipt, ShopSettings } from '../types'
+import type { CartItem, CatalogItem, HeldBill, PaymentMethod, Receipt, ShopSettings } from '../types'
 import { DEFAULT_ITEMS, DEFAULT_RECEIPTS, DEFAULT_SETTINGS } from './seedData'
 
 const DB_NAME = 'hanan_pos_db'
@@ -9,10 +9,12 @@ const LS_KEYS = {
   receipts: 'hanan_pos_receipts_v1',
   settings: 'hanan_pos_settings_v1',
   draft: 'hanan_pos_draft_v1',
+  heldBills: 'hanan_pos_held_bills_v1',
 }
 
 export interface DraftBill {
   items: CartItem[]
+  customerName: string
   paymentMethod: PaymentMethod
   salesman: string
   customTotal: number | null
@@ -92,14 +94,16 @@ export interface HydratedState {
   receipts: Receipt[]
   settings: ShopSettings
   draft: DraftBill | null
+  heldBills: HeldBill[]
 }
 
 export async function loadAllData(): Promise<HydratedState> {
-  const [idbItems, idbReceipts, idbSettings, idbDraft] = await Promise.all([
+  const [idbItems, idbReceipts, idbSettings, idbDraft, idbHeld] = await Promise.all([
     idbGet<CatalogItem[]>('items'),
     idbGet<Receipt[]>('receipts'),
     idbGet<ShopSettings>('settings'),
     idbGet<DraftBill>('draft'),
+    idbGet<HeldBill[]>('heldBills'),
   ])
 
   const items = idbItems ?? lsGet<CatalogItem[]>(LS_KEYS.items) ?? DEFAULT_ITEMS
@@ -109,6 +113,10 @@ export async function loadAllData(): Promise<HydratedState> {
     ? {
         ...DEFAULT_SETTINGS,
         ...rawSettings,
+        logoSizePx:
+          typeof rawSettings.logoSizePx === 'number' && rawSettings.logoSizePx >= 60
+            ? rawSettings.logoSizePx
+            : DEFAULT_SETTINGS.logoSizePx,
         originalLogoUrl:
           !rawSettings.originalLogoUrl || rawSettings.originalLogoUrl === '/hanan-logo.jpg'
             ? DEFAULT_SETTINGS.originalLogoUrl
@@ -123,6 +131,7 @@ export async function loadAllData(): Promise<HydratedState> {
     : DEFAULT_SETTINGS
 
   const draft = idbDraft ?? lsGet<DraftBill>(LS_KEYS.draft)
+  const heldBills = idbHeld ?? lsGet<HeldBill[]>(LS_KEYS.heldBills) ?? []
 
   // Seed storage on first launch
   if (!idbItems && !lsGet(LS_KEYS.items)) {
@@ -135,7 +144,7 @@ export async function loadAllData(): Promise<HydratedState> {
     void saveSettings(settings)
   }
 
-  return { items, receipts, settings, draft }
+  return { items, receipts, settings, draft, heldBills }
 }
 
 export async function saveItems(items: CatalogItem[]): Promise<void> {
@@ -149,7 +158,6 @@ export async function saveReceipts(receipts: Receipt[]): Promise<void> {
 }
 
 export async function saveSettings(settings: ShopSettings): Promise<void> {
-  // Store lightweight copy in localStorage if logo data URL is huge
   try {
     lsSet(LS_KEYS.settings, settings)
   } catch {
@@ -167,6 +175,11 @@ export async function saveDraft(draft: DraftBill): Promise<void> {
   await idbSet('draft', draft)
 }
 
+export async function saveHeldBills(heldBills: HeldBill[]): Promise<void> {
+  lsSet(LS_KEYS.heldBills, heldBills)
+  await idbSet('heldBills', heldBills)
+}
+
 export async function resetAllData(): Promise<HydratedState> {
   try {
     Object.values(LS_KEYS).forEach((k) => localStorage.removeItem(k))
@@ -178,11 +191,13 @@ export async function resetAllData(): Promise<HydratedState> {
     idbSet('receipts', DEFAULT_RECEIPTS),
     idbSet('settings', DEFAULT_SETTINGS),
     idbSet('draft', null),
+    idbSet('heldBills', []),
   ])
   return {
     items: DEFAULT_ITEMS,
     receipts: DEFAULT_RECEIPTS,
     settings: DEFAULT_SETTINGS,
     draft: null,
+    heldBills: [],
   }
 }

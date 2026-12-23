@@ -8,6 +8,7 @@ import {
   List,
   ListPlus,
   Minus,
+  PauseCircle,
   Pencil,
   Plus,
   PlusCircle,
@@ -20,16 +21,19 @@ import {
   ShoppingBag,
   Trash2,
   User,
+  UserRound,
   X,
 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { ThermalReceipt } from '../components/ThermalReceipt'
 import { BulkAddModal } from '../components/modals/BulkAddModal'
+import { HeldBillsModal } from '../components/modals/HeldBillsModal'
 import { QuickItemModal } from '../components/modals/QuickItemModal'
 import { formatRs, sanitizeNumberInput } from '../lib/format'
 import type {
   CartItem,
   CatalogItem,
+  HeldBill,
   PaymentMethod,
   Receipt,
   ShopSettings,
@@ -38,10 +42,12 @@ import type {
 interface RegisterTabProps {
   catalog: CatalogItem[]
   cart: CartItem[]
+  customerName: string
   paymentMethod: PaymentMethod
   salesman: string
   customTotal: number | null
   invoiceNumber: string
+  heldBills: HeldBill[]
   settings: ShopSettings
   onAddCatalogItem: (item: CatalogItem) => void
   onAddCartItems: (items: CartItem[]) => void
@@ -55,9 +61,13 @@ interface RegisterTabProps {
   onUpdateCartItem: (id: string, patch: Partial<Pick<CartItem, 'price' | 'qty' | 'name'>>) => void
   onRemoveCartItem: (id: string) => void
   onClearCart: () => void
+  onChangeCustomerName: (name: string) => void
   onChangePaymentMethod: (method: PaymentMethod) => void
   onChangeSalesman: (name: string) => void
   onChangeCustomTotal: (total: number | null) => void
+  onHoldBill: () => void
+  onResumeHeldBill: (bill: HeldBill) => void
+  onDeleteHeldBill: (id: string) => void
   onSaveBill: () => void
   onPrintLan: (receiptNode: HTMLElement | null) => void
   onShareReceipt: (receiptNode: HTMLElement | null) => void
@@ -72,10 +82,12 @@ const PAYMENT_OPTIONS: { id: PaymentMethod; label: string; icon: typeof Banknote
 export function RegisterTab({
   catalog,
   cart,
+  customerName,
   paymentMethod,
   salesman,
   customTotal,
   invoiceNumber,
+  heldBills,
   settings,
   onAddCatalogItem,
   onAddCartItems,
@@ -83,9 +95,13 @@ export function RegisterTab({
   onUpdateCartItem,
   onRemoveCartItem,
   onClearCart,
+  onChangeCustomerName,
   onChangePaymentMethod,
   onChangeSalesman,
   onChangeCustomTotal,
+  onHoldBill,
+  onResumeHeldBill,
+  onDeleteHeldBill,
   onSaveBill,
   onPrintLan,
   onShareReceipt,
@@ -95,6 +111,7 @@ export function RegisterTab({
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [bulkOpen, setBulkOpen] = useState(false)
   const [quickOpen, setQuickOpen] = useState(false)
+  const [heldOpen, setHeldOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [panelTab, setPanelTab] = useState<'bill' | 'receipt'>('bill')
   const [editingTotal, setEditingTotal] = useState(false)
@@ -145,6 +162,7 @@ export function RegisterTab({
       id: 'live-preview',
       invoiceNumber,
       createdAt: Date.now(),
+      customerName: customerName.trim() || undefined,
       salesman: salesman || settings.salesmen[0] || 'Staff',
       paymentMethod,
       items: cart,
@@ -155,7 +173,7 @@ export function RegisterTab({
       paperWidthMm: settings.paper.widthMm,
       marginMm: settings.paper.marginMm,
     }),
-    [invoiceNumber, salesman, paymentMethod, cart, subtotal, discount, effectiveTotal, settings],
+    [invoiceNumber, customerName, salesman, paymentMethod, cart, subtotal, discount, effectiveTotal, settings],
   )
 
   const startEditTotal = () => {
@@ -277,7 +295,7 @@ export function RegisterTab({
                     </div>
 
                     <div className="mt-2.5 flex items-center justify-between gap-2">
-                      {/* Inline editable Price */}
+                      {/* Inline editable Price (optional) */}
                       <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 focus-within:border-teal-600 focus-within:bg-white focus-within:ring-2 focus-within:ring-teal-600/15">
                         <span className="text-[11px] font-semibold text-slate-400">Rs.</span>
                         <input
@@ -286,13 +304,13 @@ export function RegisterTab({
                           min="0"
                           aria-label={`Price for ${item.name}`}
                           value={item.price === 0 ? '' : item.price}
-                          placeholder="0"
+                          placeholder="Opt."
                           onChange={(e) =>
                             onUpdateCartItem(item.id, {
                               price: Math.max(0, Math.round(sanitizeNumberInput(e.target.value))),
                             })
                           }
-                          className="tabular-nums w-20 bg-transparent text-sm font-bold text-slate-900 focus:outline-none"
+                          className="tabular-nums w-20 bg-transparent text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
                         />
                       </div>
 
@@ -335,7 +353,7 @@ export function RegisterTab({
 
                       {/* Line total */}
                       <div className="tabular-nums min-w-[74px] text-right text-sm font-extrabold text-slate-900">
-                        {formatRs(item.price * item.qty)}
+                        {item.price * item.qty > 0 ? formatRs(item.price * item.qty) : '—'}
                       </div>
                     </div>
                   </div>
@@ -343,8 +361,26 @@ export function RegisterTab({
               </div>
             )}
 
-            {/* Payment Method & Salesman */}
+            {/* Customer Name, Payment Method & Salesman */}
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <div>
+                <label
+                  htmlFor={isMobileDrawer ? 'customer-mobile' : 'customer-desktop'}
+                  className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500"
+                >
+                  <UserRound className="h-3 w-3" />
+                  Customer Name <span className="font-normal lowercase text-slate-400">(optional)</span>
+                </label>
+                <input
+                  id={isMobileDrawer ? 'customer-mobile' : 'customer-desktop'}
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => onChangeCustomerName(e.target.value)}
+                  placeholder="Enter customer name for receipt..."
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
+                />
+              </div>
+
               <div>
                 <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   Payment Method
@@ -521,18 +557,32 @@ export function RegisterTab({
             Share Receipt
           </button>
         </div>
-        <button
-          type="button"
-          disabled={cart.length === 0}
-          onClick={() => {
-            onSaveBill()
-            setDrawerOpen(false)
-          }}
-          className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 transition hover:bg-slate-100 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Save className="h-3.5 w-3.5" />
-          Save Bill to History
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={cart.length === 0}
+            onClick={() => {
+              onHoldBill()
+              setDrawerOpen(false)
+            }}
+            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 text-xs font-bold text-amber-800 transition hover:bg-amber-100 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <PauseCircle className="h-3.5 w-3.5" />
+            Hold Bill
+          </button>
+          <button
+            type="button"
+            disabled={cart.length === 0}
+            onClick={() => {
+              onSaveBill()
+              setDrawerOpen(false)
+            }}
+            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 transition hover:bg-slate-100 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            Save Bill
+          </button>
+        </div>
       </div>
     </div>
   )
@@ -589,22 +639,39 @@ export function RegisterTab({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-[1.2fr_1fr_auto] gap-2">
             <button
               type="button"
               onClick={() => setBulkOpen(true)}
-              className="flex h-11 items-center justify-center gap-2 rounded-2xl border border-teal-200 bg-teal-50/90 px-3 text-xs font-bold text-teal-800 transition hover:bg-teal-100/80 active:scale-[0.98]"
+              className="flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-teal-200 bg-teal-50/90 px-2.5 text-[11.5px] font-bold text-teal-800 transition hover:bg-teal-100/80 active:scale-[0.98]"
             >
               <ListPlus className="h-4 w-4 shrink-0" />
-              Add Item List to Bill
+              <span className="truncate">Bulk Add List</span>
             </button>
             <button
               type="button"
               onClick={() => setQuickOpen(true)}
-              className="flex h-11 items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-800 shadow-2xs transition hover:border-slate-300 hover:bg-slate-50 active:scale-[0.98]"
+              className="flex h-11 items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-2.5 text-[11.5px] font-bold text-slate-800 shadow-2xs transition hover:border-slate-300 hover:bg-slate-50 active:scale-[0.98]"
             >
               <PlusCircle className="h-4 w-4 shrink-0 text-teal-700" />
-              Quick Item Entry
+              <span className="truncate">Quick Item</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHeldOpen(true)}
+              className={`relative flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl border px-3 text-[11.5px] font-bold transition active:scale-[0.98] ${
+                heldBills.length > 0
+                  ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <PauseCircle className="h-4 w-4 shrink-0" />
+              <span>Held</span>
+              {heldBills.length > 0 && (
+                <span className="tabular-nums flex h-5 min-w-[20px] items-center justify-center rounded-full bg-amber-600 px-1 text-[10px] font-extrabold text-white">
+                  {heldBills.length}
+                </span>
+              )}
             </button>
           </div>
 
@@ -809,6 +876,16 @@ export function RegisterTab({
         open={quickOpen}
         onClose={() => setQuickOpen(false)}
         onSubmit={onQuickAddItem}
+      />
+      <HeldBillsModal
+        open={heldOpen}
+        heldBills={heldBills}
+        onClose={() => setHeldOpen(false)}
+        onResume={(bill) => {
+          onResumeHeldBill(bill)
+          if (window.innerWidth < 1024) setDrawerOpen(true)
+        }}
+        onDelete={onDeleteHeldBill}
       />
     </div>
   )

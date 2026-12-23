@@ -1,11 +1,13 @@
 import {
   Package,
+  Printer,
   ReceiptText,
   Settings,
   ShoppingCart,
   WifiOff,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { PrintQueueModal } from './components/modals/PrintQueueModal'
 import { Toast, type ToastMessage } from './components/Toast'
 import { ditherImageToMonochrome } from './lib/dithering'
 import { printViaLanOrFallback } from './lib/escpos'
@@ -16,6 +18,7 @@ import {
   loadAllData,
   resetAllData,
   saveDraft,
+  saveHeldBills,
   saveItems,
   saveReceipts,
   saveSettings,
@@ -27,7 +30,9 @@ import { SettingsTab } from './tabs/SettingsTab'
 import type {
   CartItem,
   CatalogItem,
+  HeldBill,
   PaymentMethod,
+  PrintJob,
   Receipt,
   ReceiptStatus,
   ShopSettings,
@@ -46,17 +51,34 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('register')
   const [catalog, setCatalog] = useState<CatalogItem[]>([])
   const [receipts, setReceipts] = useState<Receipt[]>([])
+  const [heldBills, setHeldBills] = useState<HeldBill[]>([])
   const [settings, setSettings] = useState<ShopSettings>(DEFAULT_SETTINGS)
 
   // Current active bill (draft)
   const [cart, setCart] = useState<CartItem[]>([])
+  const [customerName, setCustomerName] = useState<string>('')
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash')
   const [salesman, setSalesman] = useState<string>(DEFAULT_SETTINGS.defaultSalesman)
   const [customTotal, setCustomTotal] = useState<number | null>(null)
 
+  // Print Queue (centralized view + Cancel support)
+  const [printJobs, setPrintJobs] = useState<PrintJob[]>([])
+  const [queueOpen, setQueueOpen] = useState(false)
+  const processingRef = useRef(false)
+  const printJobsRef = useRef<PrintJob[]>([])
+  const settingsRef = useRef<ShopSettings>(DEFAULT_SETTINGS)
+
   const [isDithering, setIsDithering] = useState(false)
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const toastTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    printJobsRef.current = printJobs
+  }, [printJobs])
+
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
 
   const showToast = useCallback(
     (text: string, tone: 'success' | 'info' | 'error' = 'info') => {
@@ -74,9 +96,11 @@ export function App() {
       if (!active) return
       setCatalog(data.items)
       setReceipts(data.receipts)
+      setHeldBills(data.heldBills || [])
       setSettings(data.settings)
       if (data.draft) {
         setCart(data.draft.items || [])
+        setCustomerName(data.draft.customerName || '')
         setPaymentMethod(data.draft.paymentMethod || 'Cash')
         setSalesman(data.draft.salesman || data.settings.defaultSalesman)
         setCustomTotal(data.draft.customTotal ?? null)
@@ -103,13 +127,18 @@ export function App() {
 
   useEffect(() => {
     if (!hydrated) return
+    void saveHeldBills(heldBills)
+  }, [heldBills, hydrated])
+
+  useEffect(() => {
+    if (!hydrated) return
     void saveSettings(settings)
   }, [settings, hydrated])
 
   useEffect(() => {
     if (!hydrated) return
-    void saveDraft({ items: cart, paymentMethod, salesman, customTotal })
-  }, [cart, paymentMethod, salesman, customTotal, hydrated])
+    void saveDraft({ items: cart, customerName, paymentMethod, salesman, customTotal })
+  }, [cart, customerName, paymentMethod, salesman, customTotal, hydrated])
 
   // Keep valid salesman selected if staff list changes
   useEffect(() => {
@@ -118,13 +147,13 @@ export function App() {
     }
   }, [settings.salesmen, settings.defaultSalesman, salesman])
 
-  // Live 1-bit monochrome logo dithering pipeline
+  // Live 1-bit monochrome logo dithering pipeline (high-res for bigger receipt logo)
   useEffect(() => {
     if (!hydrated || !settings.originalLogoUrl) return
     let cancelled = false
     setIsDithering(true)
     ditherImageToMonochrome(settings.originalLogoUrl, {
-      targetWidth: 220,
+      targetWidth: 320,
       threshold: settings.ditherThreshold,
       mode: settings.ditherMode,
     })
@@ -146,6 +175,148 @@ export function App() {
       cancelled = true
     }
   }, [hydrated, settings.originalLogoUrl, settings.ditherThreshold, settings.ditherMode])
+
+  // Sequential Print Queue processor (gives a brief cancel window before dispatching TCP print)
+  const processPrintQueue = useCallback(async () => {
+    if (processingRef.current) return
+    processingRef.current = true
+    try {
+      while (true) {
+        const nextJob = printJobsRef.current.find((j) => j.status === 'queued')
+        if (!nextJob) break
+
+        // Brief 700ms window so rapid duplicate taps can be seen and canceled before printing
+        await new Promise((r) => window.setTimeout(r, 700))
+
+        // Re-check if user canceled it during the buffer window
+        const stillQueued = printJobsRef.current.find(
+          (j) => j.id === nextJob.id && j.status === 'queued',
+        )
+        if (!stillQueued) continue
+
+        setPrintJobs((prev) =>
+          prev.map((j) => (j.id === nextJob.id ? { ...j, status: 'printing' } : j)),
+        )
+
+        const currentSettings = settingsRef.current
+        const result = await printViaLanOrFallback(nextJob.receipt, currentSettings, {
+          isTestPrint: nextJob.isTestPrint,
+          allowBrowserDialog: false,
+        })
+
+        // Update job status
+        setPrintJobs((prev) =>
+          prev.map((j) =>
+            j.id === nextJob.id
+              ? {
+                  ...j,
+                  status: result.ok ? 'printed' : 'failed',
+                  message: result.message,
+                  bytesLength: result.bytesLength,
+                }
+              : j,
+          ),
+        )
+
+        // Reflect print result on receipt history if not a test print
+        if (!nextJob.isTestPrint) {
+          setReceipts((prev) =>
+            prev.map((r) =>
+              r.id === nextJob.receiptId ? { ...r, status: result.status } : r,
+            ),
+          )
+        }
+
+        if (!result.ok) {
+          showToast(result.message, 'error')
+        }
+      }
+    } finally {
+      processingRef.current = false
+    }
+  }, [showToast])
+
+  useEffect(() => {
+    const hasQueued = printJobs.some((j) => j.status === 'queued')
+    if (hasQueued && !processingRef.current) {
+      void processPrintQueue()
+    }
+  }, [printJobs, processPrintQueue])
+
+  const enqueuePrintJob = useCallback(
+    (receipt: Receipt, options?: { isTestPrint?: boolean }) => {
+      const job: PrintJob = {
+        id: generateId('job'),
+        receiptId: receipt.id,
+        invoiceNumber: receipt.invoiceNumber,
+        customerName: receipt.customerName,
+        total: receipt.total,
+        isTestPrint: options?.isTestPrint,
+        receipt,
+        status: 'queued',
+        createdAt: Date.now(),
+        message: 'Queued — tap Cancel to stop before printing',
+      }
+      setPrintJobs((prev) => [job, ...prev])
+      showToast(
+        options?.isTestPrint
+          ? 'Test print added to queue.'
+          : `${receipt.invoiceNumber} added to Print Queue`,
+        'info',
+      )
+    },
+    [showToast],
+  )
+
+  const handleCancelPrintJob = useCallback(
+    (id: string) => {
+      setPrintJobs((prev) =>
+        prev.map((j) =>
+          j.id === id && j.status === 'queued'
+            ? { ...j, status: 'canceled', message: 'Canceled before printing' }
+            : j,
+        ),
+      )
+      showToast('Print job canceled.', 'info')
+    },
+    [showToast],
+  )
+
+  const handleCancelAllQueued = useCallback(() => {
+    setPrintJobs((prev) =>
+      prev.map((j) =>
+        j.status === 'queued'
+          ? { ...j, status: 'canceled', message: 'Canceled before printing' }
+          : j,
+      ),
+    )
+    showToast('All waiting print jobs canceled.', 'info')
+  }, [showToast])
+
+  const handleRetryPrintJob = useCallback(
+    (id: string) => {
+      setPrintJobs((prev) =>
+        prev.map((j) =>
+          j.id === id && (j.status === 'failed' || j.status === 'canceled')
+            ? { ...j, status: 'queued', message: 'Re-queued for printing' }
+            : j,
+        ),
+      )
+      showToast('Print job re-queued.', 'info')
+    },
+    [showToast],
+  )
+
+  const handleClearFinishedJobs = useCallback(() => {
+    setPrintJobs((prev) =>
+      prev.filter((j) => j.status === 'queued' || j.status === 'printing'),
+    )
+  }, [])
+
+  const activeQueueCount = useMemo(
+    () => printJobs.filter((j) => j.status === 'queued' || j.status === 'printing').length,
+    [printJobs],
+  )
 
   const nextInvoiceNumber = useMemo(
     () => formatInvoiceNumber(settings.invoicePrefix, settings.nextInvoiceSeq),
@@ -245,9 +416,74 @@ export function App() {
 
   const handleClearCart = useCallback(() => {
     setCart([])
+    setCustomerName('')
     setCustomTotal(null)
     showToast('Bill cleared.', 'info')
   }, [showToast])
+
+  // Held Bills Operations
+  const handleHoldBill = useCallback(() => {
+    if (cart.length === 0) return
+    const nextNum = heldBills.length + 1
+    const newHeld: HeldBill = {
+      id: generateId('held'),
+      label: customerName.trim() || `Held Bill #${nextNum}`,
+      customerName: customerName.trim(),
+      items: cart.map((i) => ({ ...i })),
+      paymentMethod,
+      salesman,
+      customTotal,
+      heldAt: Date.now(),
+    }
+    setHeldBills((prev) => [newHeld, ...prev])
+    setCart([])
+    setCustomerName('')
+    setCustomTotal(null)
+    showToast(`Bill parked in Held Bills (${newHeld.label})`, 'success')
+  }, [cart, heldBills.length, customerName, paymentMethod, salesman, customTotal, showToast])
+
+  const handleResumeHeldBill = useCallback(
+    (bill: HeldBill) => {
+      setHeldBills((prev) => {
+        const withoutTarget = prev.filter((b) => b.id !== bill.id)
+        // Auto-hold current active cart so nothing is lost
+        if (cart.length > 0) {
+          const autoParked: HeldBill = {
+            id: generateId('held'),
+            label: customerName.trim() || `Held Bill #${withoutTarget.length + 1}`,
+            customerName: customerName.trim(),
+            items: cart.map((i) => ({ ...i })),
+            paymentMethod,
+            salesman,
+            customTotal,
+            heldAt: Date.now(),
+          }
+          return [autoParked, ...withoutTarget]
+        }
+        return withoutTarget
+      })
+      setCart(bill.items.map((i) => ({ ...i })))
+      setCustomerName(bill.customerName || '')
+      setPaymentMethod(bill.paymentMethod || 'Cash')
+      setSalesman(bill.salesman || settings.defaultSalesman)
+      setCustomTotal(bill.customTotal ?? null)
+      showToast(
+        cart.length > 0
+          ? `Resumed "${bill.customerName || bill.label}" (previous bill held)`
+          : `Resumed "${bill.customerName || bill.label}"`,
+        'success',
+      )
+    },
+    [cart, customerName, paymentMethod, salesman, customTotal, settings.defaultSalesman, showToast],
+  )
+
+  const handleDeleteHeldBill = useCallback(
+    (id: string) => {
+      setHeldBills((prev) => prev.filter((b) => b.id !== id))
+      showToast('Held bill removed.', 'info')
+    },
+    [showToast],
+  )
 
   const buildCurrentReceipt = useCallback(
     (status: ReceiptStatus): Receipt => {
@@ -257,6 +493,7 @@ export function App() {
         id: generateId('rcp'),
         invoiceNumber: nextInvoiceNumber,
         createdAt: Date.now(),
+        customerName: customerName.trim() || undefined,
         salesman: salesman || settings.salesmen[0] || 'Staff',
         paymentMethod,
         items: cart.map((i) => ({ ...i })),
@@ -268,7 +505,7 @@ export function App() {
         marginMm: settings.paper.marginMm,
       }
     },
-    [cart, customTotal, nextInvoiceNumber, salesman, paymentMethod, settings],
+    [cart, customTotal, nextInvoiceNumber, customerName, salesman, paymentMethod, settings],
   )
 
   const commitReceipt = useCallback(
@@ -277,6 +514,7 @@ export function App() {
       setSettings((prev) => ({ ...prev, nextInvoiceSeq: prev.nextInvoiceSeq + 1 }))
       if (clearAfter) {
         setCart([])
+        setCustomerName('')
         setCustomTotal(null)
       }
     },
@@ -291,17 +529,14 @@ export function App() {
   }, [cart.length, buildCurrentReceipt, commitReceipt, showToast])
 
   const handlePrintLan = useCallback(
-    async (receiptNode: HTMLElement | null) => {
+    (receiptNode: HTMLElement | null) => {
       if (cart.length === 0) return
+      void receiptNode
       const draftReceipt = buildCurrentReceipt('Sent to Print')
-      const result = await printViaLanOrFallback(draftReceipt, settings, {
-        allowBrowserDialog: Boolean(receiptNode),
-      })
-      const finalReceipt: Receipt = { ...draftReceipt, status: result.status }
-      commitReceipt(finalReceipt, false)
-      showToast(result.message, result.ok ? 'success' : 'error')
+      commitReceipt(draftReceipt, false)
+      enqueuePrintJob(draftReceipt)
     },
-    [cart.length, buildCurrentReceipt, settings, commitReceipt, showToast],
+    [cart.length, buildCurrentReceipt, commitReceipt, enqueuePrintJob],
   )
 
   const handleShareReceipt = useCallback(
@@ -325,16 +560,10 @@ export function App() {
 
   // Past Receipt Actions
   const handleReprint = useCallback(
-    async (receipt: Receipt) => {
-      const result = await printViaLanOrFallback(receipt, settings, {
-        allowBrowserDialog: true,
-      })
-      setReceipts((prev) =>
-        prev.map((r) => (r.id === receipt.id ? { ...r, status: result.status } : r)),
-      )
-      showToast(result.message, result.ok ? 'success' : 'error')
+    (receipt: Receipt) => {
+      enqueuePrintJob(receipt)
     },
-    [settings, showToast],
+    [enqueuePrintJob],
   )
 
   const handleReshare = useCallback(
@@ -382,7 +611,7 @@ export function App() {
     [showToast],
   )
 
-  const handleTestPrint = useCallback(async () => {
+  const handleTestPrint = useCallback(() => {
     const dummyReceipt: Receipt = {
       id: 'test-print',
       invoiceNumber: 'TEST-PRINT',
@@ -397,20 +626,19 @@ export function App() {
       paperWidthMm: settings.paper.widthMm,
       marginMm: settings.paper.marginMm,
     }
-    const result = await printViaLanOrFallback(dummyReceipt, settings, {
-      isTestPrint: true,
-      allowBrowserDialog: false,
-    })
-    showToast(result.message, result.ok ? 'success' : 'error')
-  }, [salesman, settings, showToast])
+    enqueuePrintJob(dummyReceipt, { isTestPrint: true })
+  }, [salesman, settings, enqueuePrintJob])
 
   const handleResetAllData = useCallback(async () => {
     const fresh = await resetAllData()
     setCatalog(fresh.items)
     setReceipts(fresh.receipts)
+    setHeldBills([])
     setSettings(fresh.settings)
     setCart([])
+    setCustomerName('')
     setCustomTotal(null)
+    setPrintJobs([])
     setSalesman(fresh.settings.defaultSalesman)
     showToast('Restored default shop items, receipts & settings.', 'success')
   }, [showToast])
@@ -421,7 +649,7 @@ export function App() {
 
       {/* Top App Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md pt-safe">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 lg:h-16 lg:px-5">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-4 lg:h-16 lg:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
             <img
               src={settings.ditheredLogoUrl || settings.originalLogoUrl}
@@ -437,7 +665,7 @@ export function App() {
                 <span>•</span>
                 <span className="inline-flex shrink-0 items-center gap-1 text-emerald-700">
                   <WifiOff className="h-2.5 w-2.5" />
-                  Offline Ready
+                  Offline
                 </span>
               </div>
             </div>
@@ -470,15 +698,31 @@ export function App() {
             })}
           </nav>
 
-          {/* Paper / Printer indicator badge */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('settings')}
-            className="hidden shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100 sm:inline-flex"
-          >
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            {settings.paper.widthMm}mm • {settings.printer.ip}
-          </button>
+          {/* Right Header Actions: Print Queue button */}
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setQueueOpen(true)}
+              aria-label="Open print queue"
+              className={`relative flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition active:scale-95 ${
+                activeQueueCount > 0
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Queue</span>
+              {printJobs.length > 0 && (
+                <span
+                  className={`tabular-nums flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[10px] font-extrabold text-white ${
+                    activeQueueCount > 0 ? 'bg-amber-600' : 'bg-slate-500'
+                  }`}
+                >
+                  {activeQueueCount > 0 ? activeQueueCount : printJobs.length}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -492,10 +736,12 @@ export function App() {
           <RegisterTab
             catalog={catalog}
             cart={cart}
+            customerName={customerName}
             paymentMethod={paymentMethod}
             salesman={salesman}
             customTotal={customTotal}
             invoiceNumber={nextInvoiceNumber}
+            heldBills={heldBills}
             settings={settings}
             onAddCatalogItem={handleAddCatalogItem}
             onAddCartItems={handleAddCartItems}
@@ -503,9 +749,13 @@ export function App() {
             onUpdateCartItem={handleUpdateCartItem}
             onRemoveCartItem={handleRemoveCartItem}
             onClearCart={handleClearCart}
+            onChangeCustomerName={setCustomerName}
             onChangePaymentMethod={setPaymentMethod}
             onChangeSalesman={setSalesman}
             onChangeCustomTotal={setCustomTotal}
+            onHoldBill={handleHoldBill}
+            onResumeHeldBill={handleResumeHeldBill}
+            onDeleteHeldBill={handleDeleteHeldBill}
             onSaveBill={handleSaveBill}
             onPrintLan={handlePrintLan}
             onShareReceipt={handleShareReceipt}
@@ -573,6 +823,17 @@ export function App() {
           })}
         </div>
       </nav>
+
+      {/* Global Print Queue Modal */}
+      <PrintQueueModal
+        open={queueOpen}
+        jobs={printJobs}
+        onClose={() => setQueueOpen(false)}
+        onCancelJob={handleCancelPrintJob}
+        onCancelAllQueued={handleCancelAllQueued}
+        onRetryJob={handleRetryPrintJob}
+        onClearFinished={handleClearFinishedJobs}
+      />
     </div>
   )
 }

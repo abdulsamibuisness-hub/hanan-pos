@@ -62,6 +62,7 @@ export function ReceiptsTab({
         if (!q) return true
         return (
           r.invoiceNumber.toLowerCase().includes(q) ||
+          (r.customerName || '').toLowerCase().includes(q) ||
           r.salesman.toLowerCase().includes(q) ||
           r.paymentMethod.toLowerCase().includes(q) ||
           r.items.some((i) => i.name.toLowerCase().includes(q))
@@ -189,6 +190,11 @@ export function ReceiptsTab({
                     <StatusBadge status={receipt.status} />
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                    {receipt.customerName?.trim() && (
+                      <span className="font-bold text-slate-800">
+                        {receipt.customerName.trim()}
+                      </span>
+                    )}
                     <span className="inline-flex items-center gap-1">
                       <Clock className="h-3 w-3" />
                       {dt.time}

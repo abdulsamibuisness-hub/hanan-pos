@@ -31,6 +31,7 @@ export interface Receipt {
   id: string
   invoiceNumber: string
   createdAt: number
+  customerName?: string
   salesman: string
   paymentMethod: PaymentMethod
   items: CartItem[]
@@ -41,6 +42,33 @@ export interface Receipt {
   paperWidthMm: PaperWidthMm
   marginMm: number
   note?: string
+}
+
+export interface HeldBill {
+  id: string
+  label: string
+  customerName: string
+  items: CartItem[]
+  paymentMethod: PaymentMethod
+  salesman: string
+  customTotal: number | null
+  heldAt: number
+}
+
+export type PrintJobStatus = 'queued' | 'printing' | 'printed' | 'failed' | 'canceled'
+
+export interface PrintJob {
+  id: string
+  receiptId: string
+  invoiceNumber: string
+  customerName?: string
+  total: number
+  isTestPrint?: boolean
+  receipt: Receipt
+  status: PrintJobStatus
+  createdAt: number
+  message?: string
+  bytesLength?: number
 }
 
 export interface PrinterConfig {
@@ -66,6 +94,7 @@ export interface ShopSettings {
   ditherThreshold: number
   ditherMode: DitherMode
   showLogoOnReceipt: boolean
+  logoSizePx: number
   salesmen: string[]
   defaultSalesman: string
   paper: PaperConfig

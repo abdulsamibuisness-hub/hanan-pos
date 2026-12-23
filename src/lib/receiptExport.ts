@@ -13,12 +13,15 @@ export function buildReceiptPlainText(receipt: Receipt, settings: ShopSettings):
     `Tel: ${settings.phone}`,
     '--------------------------------',
     `Invoice: ${receipt.invoiceNumber}`,
+    ...(receipt.customerName?.trim() ? [`Customer: ${receipt.customerName.trim()}`] : []),
     `Date: ${dt.full}`,
     `Salesman: ${receipt.salesman}`,
     `Payment: ${receipt.paymentMethod}`,
     '--------------------------------',
-    ...receipt.items.map(
-      (i) => `${i.name}  (${i.qty} x ${Math.round(i.price)}) = ${formatRs(i.price * i.qty)}`,
+    ...receipt.items.map((i) =>
+      i.price > 0
+        ? `${i.name}  (${i.qty} x ${Math.round(i.price)}) = ${formatRs(i.price * i.qty)}`
+        : `${i.name}  (Qty: ${i.qty})`,
     ),
     '--------------------------------',
     `Subtotal: ${formatRs(receipt.subtotal)}`,

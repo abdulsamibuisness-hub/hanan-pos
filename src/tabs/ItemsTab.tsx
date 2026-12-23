@@ -154,7 +154,9 @@ export function ItemsTab({
               <div className="flex shrink-0 items-center gap-2.5">
                 <div className="text-right">
                   <div className="tabular-nums text-sm font-extrabold text-slate-900">
-                    {formatRs(item.price)}
+                    {item.price > 0 ? formatRs(item.price) : (
+                      <span className="text-xs font-semibold text-slate-400">Open price</span>
+                    )}
                   </div>
                 </div>
                 <button

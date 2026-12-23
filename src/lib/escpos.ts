@@ -90,6 +90,11 @@ export function buildEscPosReceipt(
     // Left align metadata
     chunks.push(new Uint8Array([ESC, 0x61, 0x00]))
     chunks.push(encodeText(twoCol(`Inv: ${receipt.invoiceNumber}`, dt.date, cols) + '\n'))
+    if (receipt.customerName?.trim()) {
+      chunks.push(new Uint8Array([ESC, 0x45, 0x01]))
+      chunks.push(encodeText(`Customer: ${receipt.customerName.trim()}\n`))
+      chunks.push(new Uint8Array([ESC, 0x45, 0x00]))
+    }
     chunks.push(encodeText(twoCol(`Salesman: ${receipt.salesman}`, dt.time, cols) + '\n'))
     chunks.push(encodeText(`Payment: ${receipt.paymentMethod}\n`))
     chunks.push(encodeText(rule))
@@ -115,6 +120,8 @@ export function buildEscPosReceipt(
     // Line items
     for (const item of receipt.items) {
       const lineAmt = Math.round(item.price * item.qty)
+      const rateStr = item.price > 0 ? String(Math.round(item.price)) : '-'
+      const amtStr = lineAmt > 0 ? String(lineAmt) : '-'
       const label = item.name
       if (label.length > nameW - 1) {
         chunks.push(encodeText(label.slice(0, cols) + '\n'))
@@ -122,8 +129,8 @@ export function buildEscPosReceipt(
           encodeText(
             padRight('', nameW) +
               padLeft(String(item.qty), qtyW) +
-              padLeft(String(Math.round(item.price)), rateW) +
-              padLeft(String(lineAmt), amtW) +
+              padLeft(rateStr, rateW) +
+              padLeft(amtStr, amtW) +
               '\n',
           ),
         )
@@ -132,8 +139,8 @@ export function buildEscPosReceipt(
           encodeText(
             padRight(label, nameW) +
               padLeft(String(item.qty), qtyW) +
-              padLeft(String(Math.round(item.price)), rateW) +
-              padLeft(String(lineAmt), amtW) +
+              padLeft(rateStr, rateW) +
+              padLeft(amtStr, amtW) +
               '\n',
           ),
         )
