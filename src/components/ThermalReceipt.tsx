@@ -221,7 +221,7 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                               )}
                             </div>
                           </div>
-                          {!hasPrice && item.qty > 1 && (
+                          {!hasPrice && (
                             <span className="shrink-0 whitespace-nowrap rounded border-[1.25px] border-black px-2 py-0.5 text-[11px] font-extrabold leading-tight text-black">
                               QTY {item.qty}
                             </span>

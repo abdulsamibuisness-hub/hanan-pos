@@ -160,7 +160,7 @@ export function buildEscPosReceipt(
       }
       if (hasPrice) {
         chunks.push(encodeText(twoCol(`    ${formatRs(item.price)}  QTY ${item.qty}`, formatRs(lineAmt), cols) + '\n'))
-      } else if (item.qty > 1) {
+      } else {
         chunks.push(encodeText(twoCol('', `QTY ${item.qty}`, cols) + '\n'))
       }
     })
@@ -349,6 +349,33 @@ export async function printViaLanOrFallback(
     status: 'Sent to Print',
     message: `ESC/POS job prepared (${escBytes.length} bytes) for ${ip}:${port}. Direct TCP runs in the Capacitor Android APK.`,
     bytesLength: escBytes.length,
+  }
+}
+
+export async function printRawBytesToLan(
+  escBytes: Uint8Array,
+  settings: ShopSettings,
+): Promise<{ ok: boolean; message: string }> {
+  const { ip, port } = settings.printer as PrinterConfig
+  if (!ip.trim()) {
+    return { ok: false, message: 'Printer IP is empty. Set it in Settings.' }
+  }
+  const bridge = getNativeBridge()
+  if (!bridge?.sendEscPos) {
+    return { ok: false, message: 'Direct LAN TCP runs in the Android APK.' }
+  }
+  try {
+    await bridge.sendEscPos({
+      host: ip.trim(),
+      port: Number(port) || 9100,
+      base64: uint8ToBase64(escBytes),
+    })
+    return { ok: true, message: `Printed slip (${Math.round(escBytes.length / 1024) || 1} KB) to ${ip}:${port}` }
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : `Could not reach ${ip}:${port}`,
+    }
   }
 }
 

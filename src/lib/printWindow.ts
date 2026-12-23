@@ -90,10 +90,9 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
         item.showWarranty && item.warranty?.trim()
           ? `<div style="display:inline-block;margin-top:3px;border:1px solid #000;border-radius:3px;padding:0 5px;font-size:9px;font-weight:700;white-space:nowrap;">Warranty: ${escHtml(item.warranty.trim())}</div>`
           : ''
-      const qtyPillRight =
-        !hasPrice && item.qty > 1
-          ? `<span style="flex-shrink:0;border:1.25px solid #000;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:800;white-space:nowrap;">QTY ${item.qty}</span>`
-          : ''
+      const qtyPillRight = !hasPrice
+        ? `<span style="flex-shrink:0;border:1.25px solid #000;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:800;white-space:nowrap;">QTY ${item.qty}</span>`
+        : ''
       const priceRowHtml = hasPrice
         ? `<div style="display:grid;grid-template-columns:1fr 62px 82px;align-items:center;margin-top:4px;padding-left:16px;">
              <span style="font-size:11.5px;font-weight:700;text-align:left;">${formatReceiptRs(item.price)}</span>

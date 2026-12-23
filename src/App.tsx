@@ -4,6 +4,7 @@ import type { Unsubscribe } from 'firebase/firestore'
 import {
   Cloud,
   CloudOff,
+  Coffee,
   Package,
   Printer,
   ReceiptText,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApprovalsModal } from './components/modals/ApprovalsModal'
+import { ChaiSlipModal } from './components/modals/ChaiSlipModal'
 import { PrintQueueModal } from './components/modals/PrintQueueModal'
 import { ReceiptPreviewModal } from './components/modals/ReceiptPreviewModal'
 import { ThermalReceipt } from './components/ThermalReceipt'
@@ -38,8 +40,17 @@ import {
   upsertCloudItem,
   upsertUserProfiles,
 } from './lib/cloudSync'
+import {
+  buildEscPosChaiSlip,
+  getTodayDateKey,
+  loadAllChaiSlips,
+  printChaiSlipFromComputer,
+  saveAllChaiSlips,
+  type ChaiSlipRecord,
+} from './lib/chaiSlip'
 import { ditherImageToMonochrome } from './lib/dithering'
-import { checkLanPrinterStatus, printViaLanOrFallback } from './lib/escpos'
+import { checkLanPrinterStatus, printRawBytesToLan, printViaLanOrFallback } from './lib/escpos'
+import { buildRasterEscPosFromNode } from './lib/escposRaster'
 import { auth, signInWithGooglePopup, signOutFirebase } from './lib/firebase'
 import { formatInvoiceNumber, generateId } from './lib/format'
 import { playApprovalChime, printReceiptFromComputer } from './lib/printWindow'
@@ -47,7 +58,6 @@ import { shareReceiptImage } from './lib/receiptExport'
 import { DEFAULT_SETTINGS } from './lib/seedData'
 import {
   loadAllData,
-  resetAllData,
   saveDraft,
   saveHeldBills,
   saveItems,
@@ -107,6 +117,8 @@ export function App() {
   const [printJobs, setPrintJobs] = useState<PrintJob[]>([])
   const [queueOpen, setQueueOpen] = useState(false)
   const [approvalsOpen, setApprovalsOpen] = useState(false)
+  const [chaiOpen, setChaiOpen] = useState(false)
+  const [chaiSlips, setChaiSlips] = useState<ChaiSlipRecord[]>(() => loadAllChaiSlips())
   const [rasterReceipt, setRasterReceipt] = useState<Receipt | null>(null)
   const rasterNodeRef = useRef<HTMLDivElement | null>(null)
   const [soundEnabled, setSoundEnabled] = useState(true)
@@ -1021,9 +1033,14 @@ export function App() {
   // Past Receipt Actions
   const handleReprint = useCallback(
     (receipt: Receipt) => {
-      enqueuePrintJob(receipt)
+      if (Capacitor.isNativePlatform()) {
+        enqueuePrintJob(receipt)
+      } else {
+        printReceiptFromComputer(receipt, settingsRef.current)
+        showToast(`Printing ${receipt.invoiceNumber} from computer printer.`, 'success')
+      }
     },
-    [enqueuePrintJob],
+    [enqueuePrintJob, showToast],
   )
 
   const handleReshare = useCallback(
@@ -1080,6 +1097,28 @@ export function App() {
     [cloudRole, showToast],
   )
 
+  const handleBulkSaveCatalogItems = useCallback(
+    (newItems: CatalogItem[]) => {
+      if (cloudRole === 'staff') {
+        showToast('Only the Owner can save shared catalog items.', 'info')
+        return
+      }
+      if (newItems.length === 0) return
+      setCatalog((prev) => [...newItems, ...prev])
+      if (userRef.current && roleRef.current === 'owner') {
+        const uid = userRef.current.uid
+        for (const item of newItems) {
+          void upsertCloudItem(item, uid).catch(() => {})
+        }
+      }
+      showToast(
+        `Saved ${newItems.length} item${newItems.length > 1 ? 's' : ''} to Items Catalog!`,
+        'success',
+      )
+    },
+    [cloudRole, showToast],
+  )
+
   const handleDeleteCatalogItem = useCallback(
     (id: string) => {
       if (cloudRole === 'staff') {
@@ -1113,18 +1152,86 @@ export function App() {
     enqueuePrintJob(dummyReceipt, { isTestPrint: true })
   }, [salesman, settings, enqueuePrintJob])
 
-  const handleResetAllData = useCallback(async () => {
-    const fresh = await resetAllData()
-    setCatalog(fresh.items)
-    setReceipts(fresh.receipts)
-    setHeldBills([])
-    setSettings(fresh.settings)
-    setCart([])
-    setCustomerName('')
-    setCustomTotal(null)
-    setPrintJobs([])
-    setSalesman(fresh.settings.defaultSalesman)
-    showToast('Restored default shop items, receipts & settings.', 'success')
+  const handleTestComputerPrint = useCallback(() => {
+    const sampleReceipt: Receipt = {
+      id: 'pc-test-print',
+      invoiceNumber: 'PC-TEST',
+      createdAt: Date.now(),
+      customerName: 'Printer Test',
+      salesman: salesman || settings.defaultSalesman,
+      paymentMethod: 'Cash',
+      items: [
+        { id: 't1', name: 'Test Glass Set', price: 1500, qty: 1 },
+        { id: 't2', name: 'Test Cup Set (No Price)', price: 0, qty: 1 },
+      ],
+      subtotal: 1500,
+      discount: 0,
+      total: 1500,
+      status: 'Saved',
+      paperWidthMm: settings.paper.widthMm,
+      marginMm: settings.paper.marginMm,
+    }
+    printReceiptFromComputer(sampleReceipt, settingsRef.current)
+    showToast('Sent test receipt to computer printer!', 'success')
+  }, [salesman, settings, showToast])
+
+  // Chai Slip Actions (tracked separately from sales revenue)
+  const handlePrintChaiSlip = useCallback(
+    async (cups: number, note: string, slipNode: HTMLElement | null) => {
+      const dateKey = getTodayDateKey()
+      const todayCount = chaiSlips
+        .filter((s) => s.dateKey === dateKey)
+        .reduce((max, s) => Math.max(max, s.slipNumber), 0)
+      const slip: ChaiSlipRecord = {
+        id: generateId('chai'),
+        slipNumber: todayCount + 1,
+        dateKey,
+        cups,
+        note: note || undefined,
+        createdAt: Date.now(),
+      }
+      setChaiSlips((prev) => {
+        const next = [slip, ...prev]
+        saveAllChaiSlips(next)
+        return next
+      })
+      if (Capacitor.isNativePlatform()) {
+        const raster = await buildRasterEscPosFromNode(slipNode, settingsRef.current)
+        const bytes = raster || buildEscPosChaiSlip(slip, settingsRef.current)
+        const res = await printRawBytesToLan(bytes, settingsRef.current)
+        showToast(
+          res.ok
+            ? `Chai slip #${slip.slipNumber} (${cups} cup${cups > 1 ? 's' : ''}) printed!`
+            : `Slip saved locally — printer error: ${res.message}`,
+          res.ok ? 'success' : 'error',
+        )
+      } else {
+        printChaiSlipFromComputer(slip, settingsRef.current)
+        showToast(
+          `Chai slip #${slip.slipNumber} (${cups} cup${cups > 1 ? 's' : ''}) sent to printer!`,
+          'success',
+        )
+      }
+    },
+    [chaiSlips, showToast],
+  )
+
+  const handleDeleteChaiSlip = useCallback((id: string) => {
+    setChaiSlips((prev) => {
+      const next = prev.filter((s) => s.id !== id)
+      saveAllChaiSlips(next)
+      return next
+    })
+  }, [])
+
+  const handleResetTodayChai = useCallback(() => {
+    const todayKey = getTodayDateKey()
+    setChaiSlips((prev) => {
+      const next = prev.filter((s) => s.dateKey !== todayKey)
+      saveAllChaiSlips(next)
+      return next
+    })
+    showToast("Today's chai tally cleared.", 'info')
   }, [showToast])
 
   return (
@@ -1206,8 +1313,19 @@ export function App() {
             })}
           </nav>
 
-          {/* Right Header Actions: Owner Approvals + Live Printer Status + Print Queue */}
+          {/* Right Header Actions: Chai Slip + Owner Approvals + Live Printer Status + Print Queue */}
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setChaiOpen(true)}
+              aria-label="Open chai slip printer"
+              title="Chai Slip (چائے کی پرچی)"
+              className="flex h-9 items-center gap-1 rounded-xl border border-[#ECCDA5] bg-[#FBEAD6] px-2.5 text-[11px] font-bold text-[#8E5615] transition hover:bg-[#F5DDC0] active:scale-95"
+            >
+              <Coffee className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Chai</span>
+            </button>
+
             {isOwnerCloud && (
               <button
                 type="button"
@@ -1332,6 +1450,7 @@ export function App() {
             catalog={catalog}
             isReadOnly={isStaffReadOnly}
             onSaveItem={handleSaveCatalogItem}
+            onBulkSaveItems={handleBulkSaveCatalogItems}
             onDeleteItem={handleDeleteCatalogItem}
             onQuickAddToCart={handleAddCatalogItem}
           />
@@ -1366,7 +1485,7 @@ export function App() {
             onDeleteStaffInvite={handleDeleteStaffInvite}
             onUpdateSettings={handleUpdateSettings}
             onTestPrint={handleTestPrint}
-            onResetAllData={handleResetAllData}
+            onTestComputerPrint={handleTestComputerPrint}
             onToast={showToast}
           />
         )}
@@ -1438,6 +1557,17 @@ export function App() {
         onApproveOnly={handleApproveOnly}
         onReject={handleRejectReceipt}
         onPreview={(r) => setApprovalPreviewReceipt(r)}
+      />
+
+      {/* Chai Slip Printer Modal */}
+      <ChaiSlipModal
+        open={chaiOpen}
+        slips={chaiSlips}
+        settings={settings}
+        onClose={() => setChaiOpen(false)}
+        onPrintChaiSlip={(cups, note, node) => void handlePrintChaiSlip(cups, note, node)}
+        onDeleteSlip={handleDeleteChaiSlip}
+        onResetToday={handleResetTodayChai}
       />
 
       {/* Thermal Receipt Preview triggered from Approvals */}

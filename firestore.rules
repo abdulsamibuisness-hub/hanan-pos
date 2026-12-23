@@ -36,7 +36,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return hasVerifiedEmail()
-        && request.auth.token.email.lower() == 'abdulsamibuisness@gmail.com';
+        && request.auth.token.email.lower() == 'hanan4611100@gmail.com';
     }
 
     function isShopMember() {

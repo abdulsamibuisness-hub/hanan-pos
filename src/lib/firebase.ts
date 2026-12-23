@@ -19,7 +19,7 @@ import {
 } from 'firebase/firestore'
 import firebaseConfig from '../../firebase-applet-config.json'
 
-export const OWNER_EMAIL = 'abdulsamibuisness@gmail.com'
+export const OWNER_EMAIL = 'hanan4611100@gmail.com'
 export const LIVE_WEB_APP_URL = 'https://hanan-pos-405037770064.asia-east1.run.app'
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig)

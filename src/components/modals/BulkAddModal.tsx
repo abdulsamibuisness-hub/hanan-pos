@@ -110,7 +110,9 @@ export function BulkAddModal({ open, catalog, onClose, onAddItems }: BulkAddModa
               <h2 id="bulk-add-title" className="text-base font-bold text-slate-900">
                 Add Item List to Bill
               </h2>
-              <p className="text-xs text-slate-500">Type one item per line — matches catalog automatically</p>
+              <p className="text-xs text-slate-500">
+                Bill only — saves to current bill ONLY (does NOT save to Items catalog). Repeated lines stay separate QTY 1 rows.
+              </p>
             </div>
           </div>
           <button

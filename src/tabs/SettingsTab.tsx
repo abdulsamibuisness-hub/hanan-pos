@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth'
 import {
   Check,
   Image as ImageIcon,
+  Monitor,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -44,7 +45,7 @@ interface SettingsTabProps {
   onDeleteStaffInvite: (email: string) => void
   onUpdateSettings: (patch: Partial<ShopSettings>) => void
   onTestPrint: () => void
-  onResetAllData: () => void
+  onTestComputerPrint: () => void
   onToast: (text: string, tone?: 'success' | 'info' | 'error') => void
 }
 
@@ -79,11 +80,10 @@ export function SettingsTab({
   onDeleteStaffInvite,
   onUpdateSettings,
   onTestPrint,
-  onResetAllData,
+  onTestComputerPrint,
   onToast,
 }: SettingsTabProps) {
   const [newStaff, setNewStaff] = useState('')
-  const [confirmReset, setConfirmReset] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -672,7 +672,49 @@ export function SettingsTab({
         </button>
       </section>
 
-      {/* 5. Staff Management */}
+      {/* 5. Computer / USB Printer (PC Browser) */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs">
+        <div className="mb-3 flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+            <Monitor className="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Computer / USB Thermal Printer
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Computer ke Chrome/Edge browser se direct USB ya Wi-Fi printer par print nikalein
+            </p>
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5 text-[11.5px] leading-relaxed text-slate-600">
+          <div className="font-bold text-slate-800">1-Time Setup (Windows Chrome):</div>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            <li>Apna thermal printer USB/LAN se PC mein install karein ({settings.paper.widthMm}mm roll).</li>
+            <li>
+              Print dialog mein <strong>Margins: None</strong>, <strong>Headers &amp; footers: OFF</strong>, aur{' '}
+              <strong>Background graphics: ON</strong> rakhein.
+            </li>
+            <li>
+              <strong>Instant 1-click print (bina dialog):</strong> Chrome shortcut Target mein{' '}
+              <code className="rounded bg-white px-1 py-0.5 text-[10.5px] font-bold text-slate-900 ring-1 ring-slate-200">
+                --kiosk-printing
+              </code>{' '}
+              add kar dein.
+            </li>
+          </ul>
+        </div>
+        <button
+          type="button"
+          onClick={onTestComputerPrint}
+          className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[#146356] text-xs font-bold text-white shadow-xs transition hover:bg-[#0F4E44] active:scale-[0.98]"
+        >
+          <Printer className="h-4 w-4" />
+          Test Print (Computer Printer)
+        </button>
+      </section>
+
+      {/* 6. Staff Management */}
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs">
         <div className="mb-4 flex items-center gap-2.5">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
@@ -735,47 +777,6 @@ export function SettingsTab({
             )
           })}
         </ul>
-      </section>
-
-      {/* 6. Offline Reset */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-2xs">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <div className="text-xs font-bold text-slate-800">Offline Demo Data</div>
-            <div className="text-[11px] text-slate-500">
-              Reset catalog, sample bills & settings back to defaults
-            </div>
-          </div>
-          {confirmReset ? (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmReset(false)}
-                className="h-9 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-600"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onResetAllData()
-                  setConfirmReset(false)
-                }}
-                className="h-9 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-700"
-              >
-                Confirm Reset
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="h-9 shrink-0 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
-            >
-              Reset Data
-            </button>
-          )}
-        </div>
       </section>
     </div>
   )

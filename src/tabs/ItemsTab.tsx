@@ -1,5 +1,6 @@
-import { PackagePlus, Pencil, Plus, Search, ShieldCheck, X } from 'lucide-react'
+import { ListPlus, PackagePlus, Pencil, Plus, Search, ShieldCheck, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { BulkAddCatalogModal } from '../components/modals/BulkAddCatalogModal'
 import { ItemFormModal } from '../components/modals/ItemFormModal'
 import { formatRs } from '../lib/format'
 import type { CatalogItem } from '../types'
@@ -8,6 +9,7 @@ interface ItemsTabProps {
   catalog: CatalogItem[]
   isReadOnly?: boolean
   onSaveItem: (item: CatalogItem) => void
+  onBulkSaveItems: (items: CatalogItem[]) => void
   onDeleteItem: (id: string) => void
   onQuickAddToCart: (item: CatalogItem) => void
 }
@@ -16,12 +18,14 @@ export function ItemsTab({
   catalog,
   isReadOnly = false,
   onSaveItem,
+  onBulkSaveItems,
   onDeleteItem,
   onQuickAddToCart,
 }: ItemsTabProps) {
   const [search, setSearch] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('All')
   const [modalOpen, setModalOpen] = useState(false)
+  const [bulkOpen, setBulkOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<CatalogItem | null>(null)
 
   const categories = useMemo(
@@ -60,17 +64,27 @@ export function ItemsTab({
             Synced from Owner
           </span>
         ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setEditingItem(null)
-              setModalOpen(true)
-            }}
-            className="flex h-11 items-center gap-2 rounded-2xl bg-teal-700 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-teal-800 active:scale-[0.97]"
-          >
-            <PackagePlus className="h-4 w-4" />
-            Add Item
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setBulkOpen(true)}
+              className="flex h-11 items-center gap-1.5 rounded-2xl border border-[#ECCDA5] bg-[#FBEAD6] px-3.5 text-xs font-bold text-[#1C211E] transition hover:bg-[#F5DDC0] active:scale-[0.97]"
+            >
+              <ListPlus className="h-4 w-4" />
+              Bulk Add
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingItem(null)
+                setModalOpen(true)
+              }}
+              className="flex h-11 items-center gap-1.5 rounded-2xl bg-teal-700 px-3.5 text-xs font-bold text-white shadow-sm transition hover:bg-teal-800 active:scale-[0.97]"
+            >
+              <PackagePlus className="h-4 w-4" />
+              Add Item
+            </button>
+          </div>
         )}
       </div>
 
@@ -191,6 +205,13 @@ export function ItemsTab({
         onClose={() => setModalOpen(false)}
         onSave={onSaveItem}
         onDelete={onDeleteItem}
+      />
+
+      <BulkAddCatalogModal
+        open={bulkOpen}
+        existingCategories={categories}
+        onClose={() => setBulkOpen(false)}
+        onSaveItems={onBulkSaveItems}
       />
     </div>
   )

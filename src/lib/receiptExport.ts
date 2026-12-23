@@ -22,9 +22,7 @@ export function buildReceiptPlainText(receipt: Receipt, settings: ShopSettings):
       const base =
         i.price > 0
           ? `${i.name}  (${i.qty} x ${Math.round(i.price)}) = ${formatRs(i.price * i.qty)}`
-          : i.qty > 1
-            ? `${i.name}  (QTY ${i.qty})`
-            : i.name
+          : `${i.name}  (QTY ${i.qty})`
       return i.showWarranty && i.warranty?.trim() ? `${base} [Warranty: ${i.warranty.trim()}]` : base
     }),
     '--------------------------------',
