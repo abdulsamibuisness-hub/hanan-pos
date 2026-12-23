@@ -676,9 +676,9 @@ export function RegisterTab({
   )
 
   return (
-    <div className="mx-auto w-full max-w-7xl lg:grid lg:h-[calc(100vh-64px)] lg:grid-cols-[1fr_410px] lg:gap-5 lg:px-5 lg:py-4 xl:grid-cols-[1fr_440px]">
+    <div className="mx-auto w-full max-w-7xl lg:grid lg:h-[calc(100vh-64px)] lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-5 lg:px-5 lg:py-4 xl:grid-cols-[minmax(0,1fr)_430px]">
       {/* Left Column: Catalog matching Screenshot 4 */}
-      <div className="flex min-h-0 flex-col px-4 pt-3 pb-36 lg:p-0">
+      <div className="flex min-h-0 min-w-0 flex-col px-4 pt-3 pb-36 lg:p-0">
         {/* Quick Peach Toolbar Pills + Search Pill */}
         <div className="space-y-3">
           <div className="flex items-center gap-2">
@@ -877,7 +877,7 @@ export function RegisterTab({
       </div>
 
       {/* Right Column (Desktop / Tablet POS Terminal) */}
-      <aside className="hidden min-h-0 flex-col overflow-hidden rounded-3xl border border-[#E5E2D9] bg-[#F6F4EE] shadow-sm lg:flex">
+      <aside className="hidden min-h-0 min-w-0 flex-col overflow-hidden rounded-3xl border border-[#E5E2D9] bg-[#F6F4EE] shadow-sm lg:flex">
         {renderBillAndReceiptBody(false)}
       </aside>
 
