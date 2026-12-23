@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core'
 import type { User } from 'firebase/auth'
 import {
   CheckCircle2,
@@ -12,6 +13,7 @@ import {
   UserPlus,
 } from 'lucide-react'
 import { useState } from 'react'
+import { LIVE_WEB_APP_URL } from '../lib/firebase'
 import type { CloudRole, StaffInvite } from '../types'
 
 interface CloudSyncCardProps {
@@ -56,8 +58,12 @@ export function CloudSyncCard({
     setInviteEmail('')
   }
 
-  const standaloneUrl =
-    typeof window !== 'undefined' ? window.location.href : 'https://localhost'
+  const isNativeApk = Capacitor.isNativePlatform()
+  const standaloneUrl = isNativeApk
+    ? LIVE_WEB_APP_URL
+    : typeof window !== 'undefined' && window.location.hostname !== 'localhost'
+      ? window.location.href
+      : LIVE_WEB_APP_URL
 
   return (
     <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs">
@@ -109,29 +115,56 @@ export function CloudSyncCard({
 
       {!user ? (
         <div className="space-y-3 rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-4">
-          <p className="text-xs leading-relaxed text-slate-600">
-            Apne <strong>Owner Google Account</strong> se sign in karein taake Items catalog aur
-            aapke saare staff mobiles (5, 10, ya jitne chahein!) real-time sync hon. Internet band
-            hone par bhi local cache se billing chalti rehti hai.
-          </p>
-          <button
-            type="button"
-            onClick={onSignIn}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-bold text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.98]"
-          >
-            <LogIn className="h-4 w-4" />
-            Sign in with Google
-          </button>
-          {needsExternalBrowser && (
-            <a
-              href={standaloneUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 text-xs font-bold text-teal-800 hover:bg-teal-100"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Open in Browser to Sign In
-            </a>
+          {isNativeApk ? (
+            <>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11.5px] leading-relaxed text-amber-900">
+                <strong>Android APK Notice:</strong> Google popup sign-in WebView ke andar block
+                hota hai (isi wajah se Chrome mein <em>&ldquo;missing initial state&rdquo;</em> error
+                aata hai).
+              </div>
+              <p className="text-xs leading-relaxed text-slate-600">
+                <strong>Multi-Mobile Sync &amp; Owner Approvals</strong> ke liye neeche button se
+                live app Chrome mein kholein (aur <em>Add to Home Screen</em> kar lein).{' '}
+                <strong>LAN Thermal Printer</strong> (bara logo + stylish Urdu receipt) direct is
+                APK mein chalega!
+              </p>
+              <a
+                href={standaloneUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#146356] text-sm font-bold text-white shadow-xs transition hover:opacity-95 active:scale-[0.98]"
+              >
+                <ExternalLink className="h-4 w-4" />
+                Open Live App in Chrome (Sign In)
+              </a>
+            </>
+          ) : (
+            <>
+              <p className="text-xs leading-relaxed text-slate-600">
+                Apne <strong>Owner Google Account</strong> se sign in karein taake Items catalog aur
+                aapke saare staff mobiles (5, 10, ya jitne chahein!) real-time sync hon. Internet
+                band hone par bhi local cache se billing chalti rehti hai.
+              </p>
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-bold text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.98]"
+              >
+                <LogIn className="h-4 w-4" />
+                Sign in with Google
+              </button>
+              {needsExternalBrowser && (
+                <a
+                  href={standaloneUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 text-xs font-bold text-teal-800 hover:bg-teal-100"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open in Chrome to Sign In
+                </a>
+              )}
+            </>
           )}
         </div>
       ) : (

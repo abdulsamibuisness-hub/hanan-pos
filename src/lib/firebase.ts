@@ -1,7 +1,11 @@
+import { Capacitor } from '@capacitor/core'
 import { initializeApp, getApps, getApp } from 'firebase/app'
 import {
   GoogleAuthProvider,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
   getAuth,
+  setPersistence,
   signInWithPopup,
   signOut,
   type User,
@@ -16,6 +20,7 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json'
 
 export const OWNER_EMAIL = 'abdulsamibuisness@gmail.com'
+export const LIVE_WEB_APP_URL = 'https://hanan-pos-405037770064.asia-east1.run.app'
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig)
 
@@ -36,6 +41,9 @@ try {
 
 export const db = firestoreInstance
 export const auth = getAuth(app)
+
+// Persist auth sessions cleanly in localStorage/IndexedDB across reloads
+void setPersistence(auth, browserLocalPersistence).catch(() => {})
 
 export const OperationType = {
   CREATE: 'create',
@@ -94,7 +102,26 @@ export interface SignInResult {
   needsExternalBrowser?: boolean
 }
 
+function isAndroidInAppWebView(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent || ''
+  return /; wv\)|FBAN|FBAV|Instagram|Line\/|MicroMessenger/i.test(ua)
+}
+
 export async function signInWithGooglePopup(): Promise<SignInResult> {
+  // Never trigger web popup OAuth inside Capacitor Android APK WebView —
+  // Android kicks the popup out to Chrome with empty sessionStorage, causing
+  // "Unable to process request due to missing initial state".
+  if (Capacitor.isNativePlatform() || isAndroidInAppWebView()) {
+    return {
+      ok: false,
+      errorCode: 'auth/webview-unsupported',
+      errorMessage:
+        'APK/WebView mein Google popup block hota hai. Cloud Sync & Approvals ke liye neeche "Open Live App in Chrome" button use karein.',
+      needsExternalBrowser: true,
+    }
+  }
+
   // Normalize 127.0.0.1 to localhost before sign-in
   if (typeof window !== 'undefined' && window.location.hostname === '127.0.0.1') {
     const url = new URL(window.location.href)
@@ -106,7 +133,7 @@ export async function signInWithGooglePopup(): Promise<SignInResult> {
   try {
     const provider = new GoogleAuthProvider()
     provider.setCustomParameters({ prompt: 'select_account' })
-    const cred = await signInWithPopup(auth, provider)
+    const cred = await signInWithPopup(auth, provider, browserPopupRedirectResolver)
     return { ok: true, user: cred.user }
   } catch (err: unknown) {
     const code =
@@ -117,11 +144,15 @@ export async function signInWithGooglePopup(): Promise<SignInResult> {
       code === 'auth/popup-closed-by-user' ||
       code === 'auth/cancelled-popup-request' ||
       code === 'auth/unauthorized-domain' ||
+      code === 'auth/missing-initial-state' ||
       (typeof window !== 'undefined' && window.self !== window.top)
     return {
       ok: false,
       errorCode: code,
-      errorMessage: message,
+      errorMessage:
+        code === 'auth/missing-initial-state'
+          ? 'Browser storage block hua. Regular Chrome tab mein Live Web App khol kar sign in karein.'
+          : message,
       needsExternalBrowser,
     }
   }

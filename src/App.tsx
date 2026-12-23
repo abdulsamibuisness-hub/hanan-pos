@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApprovalsModal } from './components/modals/ApprovalsModal'
 import { PrintQueueModal } from './components/modals/PrintQueueModal'
 import { ReceiptPreviewModal } from './components/modals/ReceiptPreviewModal'
+import { ThermalReceipt } from './components/ThermalReceipt'
 import { Toast, type ToastMessage } from './components/Toast'
 import {
   createCloudReceipt,
@@ -106,6 +107,8 @@ export function App() {
   const [printJobs, setPrintJobs] = useState<PrintJob[]>([])
   const [queueOpen, setQueueOpen] = useState(false)
   const [approvalsOpen, setApprovalsOpen] = useState(false)
+  const [rasterReceipt, setRasterReceipt] = useState<Receipt | null>(null)
+  const rasterNodeRef = useRef<HTMLDivElement | null>(null)
   const [soundEnabled, setSoundEnabled] = useState(true)
   const [approvalPreviewReceipt, setApprovalPreviewReceipt] = useState<Receipt | null>(null)
   const [printerStatus, setPrinterStatus] = useState<PrinterStatus>({
@@ -397,10 +400,38 @@ export function App() {
         )
 
         const currentSettings = settingsRef.current
-        const result = await printViaLanOrFallback(nextJob.receipt, currentSettings, {
-          isTestPrint: nextJob.isTestPrint,
-          allowBrowserDialog: false,
-        })
+        let result
+        try {
+          if (!nextJob.isTestPrint) {
+            setRasterReceipt(nextJob.receipt)
+            // Wait two animation frames + brief settle for DOM paint and image decode
+            await new Promise<void>((resolve) =>
+              window.requestAnimationFrame(() =>
+                window.requestAnimationFrame(() => window.setTimeout(resolve, 140)),
+              ),
+            )
+            const imgs = rasterNodeRef.current?.querySelectorAll('img') ?? []
+            await Promise.all(
+              Array.from(imgs).map(
+                (img) =>
+                  img.complete
+                    ? Promise.resolve()
+                    : new Promise<void>((res) => {
+                        img.addEventListener('load', () => res(), { once: true })
+                        img.addEventListener('error', () => res(), { once: true })
+                        window.setTimeout(res, 600)
+                      }),
+              ),
+            )
+          }
+          result = await printViaLanOrFallback(nextJob.receipt, currentSettings, {
+            isTestPrint: nextJob.isTestPrint,
+            allowBrowserDialog: false,
+            receiptNode: nextJob.isTestPrint ? null : rasterNodeRef.current,
+          })
+        } finally {
+          if (!nextJob.isTestPrint) setRasterReceipt(null)
+        }
 
         setPrintJobs((prev) =>
           prev.map((j) =>
@@ -1421,6 +1452,28 @@ export function App() {
         onReshare={handleReshare}
         onDelete={isOwnerCloud ? handleDeleteReceipt : undefined}
       />
+
+      {/* Offscreen ThermalReceipt used for pixel-perfect ESC/POS raster printing on LAN */}
+      {rasterReceipt && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            left: '-9999px',
+            top: 0,
+            backgroundColor: '#ffffff',
+            pointerEvents: 'none',
+            zIndex: -1,
+          }}
+        >
+          <ThermalReceipt
+            ref={rasterNodeRef}
+            receipt={rasterReceipt}
+            settings={settings}
+            forPrint
+          />
+        </div>
+      )}
     </div>
   )
 }

@@ -6,6 +6,7 @@ interface ThermalReceiptProps {
   settings: ShopSettings
   id?: string
   compact?: boolean
+  forPrint?: boolean
 }
 
 const PAPER_MAX_WIDTH: Record<number, string> = {
@@ -38,10 +39,10 @@ function formatReceiptDate(timestamp: number): string {
 }
 
 export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
-  ({ receipt, settings, id, compact = false }, ref) => {
+  ({ receipt, settings, id, compact = false, forPrint = false }, ref) => {
     const paperWidth = receipt.paperWidthMm || settings.paper.widthMm
     const marginMm = Number.isFinite(receipt.marginMm) ? receipt.marginMm : settings.paper.marginMm
-    const paddingX = Math.max(11, Math.round(marginMm * 3.2))
+    const paddingX = forPrint ? 10 : Math.max(11, Math.round(marginMm * 3.2))
     const logoSrc = settings.ditheredLogoUrl || settings.originalLogoUrl
 
     const isNarrow = paperWidth === 58
@@ -57,13 +58,18 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
       <div
         ref={ref}
         id={id}
-        className="thermal-paper mx-auto w-full select-text overflow-hidden rounded-2xl border border-[#DFDBD0] bg-white text-black shadow-[0_8px_28px_rgba(20,24,22,0.06)]"
+        className={
+          forPrint
+            ? 'mx-auto w-full select-none bg-white text-black'
+            : 'thermal-paper mx-auto w-full select-text overflow-hidden rounded-2xl border border-[#DFDBD0] bg-white text-black shadow-[0_8px_28px_rgba(20,24,22,0.06)]'
+        }
         style={{
-          maxWidth: PAPER_MAX_WIDTH[paperWidth] ?? '326px',
+          maxWidth: forPrint ? undefined : (PAPER_MAX_WIDTH[paperWidth] ?? '326px'),
+          width: forPrint ? (PAPER_MAX_WIDTH[paperWidth] ?? '326px') : undefined,
           paddingLeft: `${paddingX}px`,
           paddingRight: `${paddingX}px`,
-          paddingTop: compact ? '14px' : '20px',
-          paddingBottom: compact ? '18px' : '22px',
+          paddingTop: forPrint ? '8px' : compact ? '14px' : '20px',
+          paddingBottom: forPrint ? '14px' : compact ? '18px' : '22px',
           fontSize: isNarrow ? '11px' : '12px',
           lineHeight: 1.4,
         }}

@@ -7,6 +7,7 @@ import type {
   Receipt,
   ShopSettings,
 } from '../types'
+import { buildRasterEscPosFromNode, uint8ToBase64 } from './escposRaster'
 import { formatDateTime, formatRs } from './format'
 
 const ESC = 0x1b
@@ -36,6 +37,24 @@ function twoCol(left: string, right: string, cols: number): string {
   return left + ' '.repeat(space) + right
 }
 
+function wordWrap(text: string, maxCols: number): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean)
+  const lines: string[] = []
+  let current = ''
+  for (const word of words) {
+    if (!current) {
+      current = word
+    } else if (current.length + 1 + word.length <= maxCols) {
+      current += ` ${word}`
+    } else {
+      lines.push(current)
+      current = word
+    }
+  }
+  if (current) lines.push(current)
+  return lines.length > 0 ? lines : ['']
+}
+
 function concatBytes(chunks: Uint8Array[]): Uint8Array {
   const total = chunks.reduce((sum, c) => sum + c.length, 0)
   const out = new Uint8Array(total)
@@ -51,9 +70,8 @@ const encoder = new TextEncoder()
 const encodeText = (str: string) => encoder.encode(str)
 
 /**
- * Generates authentic ESC/POS binary bytes for a thermal receipt printer.
- * Ready to stream straight to a LAN printer socket (e.g. 192.168.0.102:9100)
- * via a Capacitor TCP plugin on Android.
+ * Text-based ESC/POS fallback (used for Test Print or if raster DOM capture is unavailable).
+ * Uses clean word wrapping so addresses never break mid-word.
  */
 export function buildEscPosReceipt(
   receipt: Receipt,
@@ -71,13 +89,19 @@ export function buildEscPosReceipt(
 
   // Center align header
   chunks.push(new Uint8Array([ESC, 0x61, 0x01]))
-  // Bold + Double height/width for shop name
   chunks.push(new Uint8Array([ESC, 0x45, 0x01, GS, 0x21, 0x11]))
   chunks.push(encodeText(`${settings.shortName}\n`))
   chunks.push(new Uint8Array([GS, 0x21, 0x00, ESC, 0x45, 0x00]))
-  chunks.push(encodeText(`${settings.shopName}\n`))
-  if (settings.address) chunks.push(encodeText(`${settings.address}\n`))
-  if (settings.phone) chunks.push(encodeText(`Tel: ${settings.phone}\n`))
+  if (settings.phone) {
+    chunks.push(new Uint8Array([ESC, 0x45, 0x01]))
+    chunks.push(encodeText(`Ph: ${settings.phone}\n`))
+    chunks.push(new Uint8Array([ESC, 0x45, 0x00]))
+  }
+  if (settings.address) {
+    for (const line of wordWrap(settings.address, cols - 2)) {
+      chunks.push(encodeText(`${line}\n`))
+    }
+  }
 
   if (options?.isTestPrint) {
     chunks.push(encodeText(heavyRule))
@@ -92,79 +116,65 @@ export function buildEscPosReceipt(
     chunks.push(encodeText(`Time: ${dt.full}\n`))
     chunks.push(encodeText(heavyRule))
   } else {
-    chunks.push(encodeText(rule))
+    chunks.push(encodeText(heavyRule))
 
     // Left align metadata
     chunks.push(new Uint8Array([ESC, 0x61, 0x00]))
-    chunks.push(encodeText(twoCol(`Inv: ${receipt.invoiceNumber}`, dt.date, cols) + '\n'))
-    if (receipt.customerName?.trim()) {
-      chunks.push(new Uint8Array([ESC, 0x45, 0x01]))
-      chunks.push(encodeText(`Customer: ${receipt.customerName.trim()}\n`))
-      chunks.push(new Uint8Array([ESC, 0x45, 0x00]))
-    }
+    chunks.push(encodeText(twoCol(`Receipt #${receipt.invoiceNumber}`, dt.date, cols) + '\n'))
     chunks.push(encodeText(twoCol(`Salesman: ${receipt.salesman}`, dt.time, cols) + '\n'))
-    chunks.push(encodeText(`Payment: ${receipt.paymentMethod}\n`))
-    chunks.push(encodeText(rule))
-
-    // Table header
-    const qtyW = 4
-    const rateW = Math.floor(cols * 0.2)
-    const amtW = Math.floor(cols * 0.24)
-    const nameW = cols - qtyW - rateW - amtW
-    chunks.push(new Uint8Array([ESC, 0x45, 0x01]))
     chunks.push(
       encodeText(
-        padRight('ITEM', nameW) +
-          padLeft('QTY', qtyW) +
-          padLeft('RATE', rateW) +
-          padLeft('AMT', amtW) +
-          '\n',
+        twoCol(
+          `Bill To: ${receipt.customerName?.trim() || 'Walk-in Customer'}`,
+          receipt.paymentMethod.toUpperCase(),
+          cols,
+        ) + '\n',
       ),
     )
+    if (receipt.status === 'Approved') {
+      chunks.push(new Uint8Array([ESC, 0x61, 0x01, ESC, 0x45, 0x01]))
+      chunks.push(encodeText('*** OWNER APPROVED ***\n'))
+      chunks.push(new Uint8Array([ESC, 0x45, 0x00, ESC, 0x61, 0x00]))
+    }
+    chunks.push(encodeText(rule))
+
+    // Header
+    chunks.push(new Uint8Array([ESC, 0x45, 0x01]))
+    chunks.push(encodeText(twoCol('ITEM DETAILS', 'AMOUNT', cols) + '\n'))
     chunks.push(new Uint8Array([ESC, 0x45, 0x00]))
     chunks.push(encodeText(rule))
 
-    // Line items
-    for (const item of receipt.items) {
+    // Numbered 2-row items
+    receipt.items.forEach((item, idx) => {
+      const num = String(idx + 1).padStart(2, '0')
       const lineAmt = Math.round(item.price * item.qty)
-      const rateStr = item.price > 0 ? String(Math.round(item.price)) : '-'
-      const amtStr = lineAmt > 0 ? String(lineAmt) : '-'
-      const label = item.name
-      if (label.length > nameW - 1) {
-        chunks.push(encodeText(label.slice(0, cols) + '\n'))
-        chunks.push(
-          encodeText(
-            padRight('', nameW) +
-              padLeft(String(item.qty), qtyW) +
-              padLeft(rateStr, rateW) +
-              padLeft(amtStr, amtW) +
-              '\n',
-          ),
-        )
-      } else {
-        chunks.push(
-          encodeText(
-            padRight(label, nameW) +
-              padLeft(String(item.qty), qtyW) +
-              padLeft(rateStr, rateW) +
-              padLeft(amtStr, amtW) +
-              '\n',
-          ),
-        )
+      const rateStr = item.price > 0 ? formatRs(item.price) : 'Rs 0'
+      const amtStr = lineAmt > 0 ? formatRs(lineAmt) : 'Rs 0'
+      chunks.push(new Uint8Array([ESC, 0x45, 0x01]))
+      for (const line of wordWrap(`${num}. ${item.name}`, cols)) {
+        chunks.push(encodeText(`${line}\n`))
       }
+      chunks.push(new Uint8Array([ESC, 0x45, 0x00]))
       if (item.showWarranty && item.warranty?.trim()) {
-        chunks.push(encodeText(`  W: ${item.warranty.trim().slice(0, cols - 5)}\n`))
+        chunks.push(encodeText(`    Warranty: ${item.warranty.trim().slice(0, cols - 14)}\n`))
       }
-    }
+      chunks.push(encodeText(twoCol(`    ${rateStr} x ${item.qty}`, amtStr, cols) + '\n'))
+    })
 
+    const totalQty = receipt.items.reduce((s, i) => s + (Number(i.qty) || 0), 0)
     chunks.push(encodeText(rule))
-    chunks.push(encodeText(twoCol('Subtotal', formatRs(receipt.subtotal), cols) + '\n'))
+    chunks.push(
+      encodeText(
+        twoCol(`Items: ${receipt.items.length} (${totalQty} qty)`, `Sub: ${formatRs(receipt.subtotal)}`, cols) +
+          '\n',
+      ),
+    )
     if (receipt.discount > 0) {
       chunks.push(encodeText(twoCol('Discount', `- ${formatRs(receipt.discount)}`, cols) + '\n'))
     }
     chunks.push(encodeText(heavyRule))
     chunks.push(new Uint8Array([ESC, 0x45, 0x01, GS, 0x21, 0x01]))
-    chunks.push(encodeText(twoCol('GRAND TOTAL', formatRs(receipt.total), cols) + '\n'))
+    chunks.push(encodeText(twoCol('TOTAL', formatRs(receipt.total), cols) + '\n'))
     chunks.push(new Uint8Array([GS, 0x21, 0x00, ESC, 0x45, 0x00]))
     chunks.push(encodeText(heavyRule))
   }
@@ -172,23 +182,26 @@ export function buildEscPosReceipt(
   // Footer
   chunks.push(new Uint8Array([ESC, 0x61, 0x01]))
   chunks.push(encodeText('Thank you for shopping with us!\n'))
-  chunks.push(encodeText('Powered by Hanan POS\n\n\n'))
+  chunks.push(encodeText(`- ${settings.shortName} -\n\n\n`))
 
-  // Open Cash Drawer (ESC p m t1 t2)
   if (settings.printer.openDrawer) {
     chunks.push(new Uint8Array([ESC, 0x70, 0x00, 0x19, 0xfa]))
   }
-
-  // Auto-Cut Paper (GS V 66 0 — partial feed & cut)
   if (settings.printer.autoCut) {
     chunks.push(new Uint8Array([GS, 0x56, 0x42, 0x00]))
   }
 
+  void padLeft
   return concatBytes(chunks)
 }
 
 interface NativeTcpBridge {
-  sendEscPos: (payload: { host: string; port: number; bytes: number[] }) => Promise<void>
+  sendEscPos: (payload: {
+    host: string
+    port: number
+    bytes?: number[]
+    base64?: string
+  }) => Promise<void>
   checkStatus?: (payload: {
     host: string
     port: number
@@ -243,9 +256,24 @@ export async function checkLanPrinterStatus(config: PrinterConfig): Promise<Prin
 export async function printViaLanOrFallback(
   receipt: Receipt,
   settings: ShopSettings,
-  options?: { isTestPrint?: boolean; allowBrowserDialog?: boolean },
+  options?: {
+    isTestPrint?: boolean
+    allowBrowserDialog?: boolean
+    receiptNode?: HTMLElement | null
+  },
 ): Promise<PrintResult> {
-  const escBytes = buildEscPosReceipt(receipt, settings, options)
+  // Prefer pixel-perfect boutique raster bitmap (exact logo + Urdu + styled ticket)
+  // whenever a rendered ThermalReceipt DOM node is available for a real receipt.
+  let escBytes: Uint8Array | null = null
+  let isRaster = false
+  if (!options?.isTestPrint && options?.receiptNode) {
+    escBytes = await buildRasterEscPosFromNode(options.receiptNode, settings)
+    if (escBytes) isRaster = true
+  }
+  if (!escBytes) {
+    escBytes = buildEscPosReceipt(receipt, settings, options)
+  }
+
   const { ip, port } = settings.printer as PrinterConfig
 
   if (!ip.trim()) {
@@ -265,13 +293,15 @@ export async function printViaLanOrFallback(
       await bridge.sendEscPos({
         host: ip.trim(),
         port: Number(port) || 9100,
-        bytes: Array.from(escBytes),
+        base64: uint8ToBase64(escBytes),
       })
       return {
         ok: true,
         mode: 'capacitor-tcp',
         status: 'Printed (LAN)',
-        message: `Printed ${escBytes.length} bytes to ${ip}:${port}`,
+        message: isRaster
+          ? `Printed styled receipt (${Math.round(escBytes.length / 1024)} KB) to ${ip}:${port}`
+          : `Printed ${escBytes.length} bytes to ${ip}:${port}`,
         bytesLength: escBytes.length,
       }
     } catch (err) {
@@ -288,8 +318,7 @@ export async function printViaLanOrFallback(
     }
   }
 
-  // 2) Web browser mode: raw TCP port 9100 requires native Capacitor socket plugin.
-  // Trigger clean thermal print preview feedback & optional browser print dialog.
+  // 2) Web browser mode
   if (options?.allowBrowserDialog && typeof window.print === 'function') {
     window.print()
   }
