@@ -261,7 +261,9 @@ export async function createCloudReceipt(receipt: Receipt, uid: string): Promise
             name: i.name.slice(0, 200),
             price: Math.max(0, Math.round(i.price)),
             qty: Math.max(1, Math.round(i.qty)),
-            warranty: i.warranty ? i.warranty.slice(0, 160) : undefined,
+            showWarranty: i.showWarranty ? true : undefined,
+            warranty:
+              i.showWarranty && i.warranty?.trim() ? i.warranty.trim().slice(0, 160) : undefined,
           }),
         ),
         subtotal,
@@ -342,6 +344,7 @@ export async function upsertCloudHeldBill(bill: HeldBill, uid: string): Promise<
             name: i.name.slice(0, 200),
             price: Math.max(0, Math.round(i.price)),
             qty: Math.max(1, Math.round(i.qty)),
+            showWarranty: i.showWarranty ? true : undefined,
             warranty: i.warranty ? i.warranty.slice(0, 160) : undefined,
           }),
         ),

@@ -18,11 +18,13 @@ export function buildReceiptPlainText(receipt: Receipt, settings: ShopSettings):
     `Salesman: ${receipt.salesman}`,
     `Payment: ${receipt.paymentMethod}`,
     '--------------------------------',
-    ...receipt.items.map((i) =>
-      i.price > 0
-        ? `${i.name}  (${i.qty} x ${Math.round(i.price)}) = ${formatRs(i.price * i.qty)}`
-        : `${i.name}  (Qty: ${i.qty})`,
-    ),
+    ...receipt.items.map((i) => {
+      const base =
+        i.price > 0
+          ? `${i.name}  (${i.qty} x ${Math.round(i.price)}) = ${formatRs(i.price * i.qty)}`
+          : `${i.name}  (Qty: ${i.qty})`
+      return i.showWarranty && i.warranty?.trim() ? `${base} [W: ${i.warranty.trim()}]` : base
+    }),
     '--------------------------------',
     `Subtotal: ${formatRs(receipt.subtotal)}`,
   ]

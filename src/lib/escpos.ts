@@ -145,6 +145,9 @@ export function buildEscPosReceipt(
           ),
         )
       }
+      if (item.showWarranty && item.warranty?.trim()) {
+        chunks.push(encodeText(`  W: ${item.warranty.trim().slice(0, cols - 5)}\n`))
+      }
     }
 
     chunks.push(encodeText(rule))

@@ -123,9 +123,9 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                   <div className="grid grid-cols-[1fr_28px_46px_54px] items-start gap-1">
                     <div className="break-words pr-1 font-medium">
                       {item.name}
-                      {item.warranty && (
+                      {item.showWarranty && item.warranty?.trim() && (
                         <div className="mt-0.5 text-[8.5px] font-normal uppercase tracking-tight text-neutral-700">
-                          W: {item.warranty}
+                          W: {item.warranty.trim()}
                         </div>
                       )}
                     </div>

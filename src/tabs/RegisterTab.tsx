@@ -18,6 +18,7 @@ import {
   Save,
   Search,
   Share2,
+  ShieldCheck,
   ShoppingBag,
   Trash2,
   User,
@@ -58,7 +59,10 @@ interface RegisterTabProps {
     saveToCatalog: boolean
     category: string
   }) => void
-  onUpdateCartItem: (id: string, patch: Partial<Pick<CartItem, 'price' | 'qty' | 'name'>>) => void
+  onUpdateCartItem: (
+    id: string,
+    patch: Partial<Pick<CartItem, 'price' | 'qty' | 'name' | 'warranty' | 'showWarranty'>>,
+  ) => void
   onRemoveCartItem: (id: string) => void
   onClearCart: () => void
   onChangeCustomerName: (name: string) => void
@@ -278,9 +282,72 @@ export function RegisterTab({
                           aria-label="Item name"
                           className="w-full bg-transparent text-sm font-semibold text-slate-900 focus:outline-none focus:underline focus:decoration-teal-500"
                         />
-                        {item.warranty && (
-                          <div className="mt-0.5 text-[10.5px] font-medium text-teal-700">
-                            Warranty: {item.warranty}
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateCartItem(item.id, {
+                                showWarranty: !item.showWarranty,
+                              })
+                            }
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold transition active:scale-95 ${
+                              item.showWarranty
+                                ? 'bg-teal-700 text-white'
+                                : 'bg-slate-100 text-slate-600 hover:bg-teal-50 hover:text-teal-800'
+                            }`}
+                          >
+                            <ShieldCheck className="h-3 w-3" />
+                            {item.showWarranty
+                              ? item.warranty?.trim()
+                                ? `Warranty: ${item.warranty.trim()}`
+                                : 'Warranty ON'
+                              : '+ Warranty'}
+                          </button>
+                        </div>
+                        {item.showWarranty && (
+                          <div className="mt-2 space-y-1.5 rounded-xl border border-teal-200/80 bg-teal-50/40 p-2">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={item.warranty || ''}
+                                onChange={(e) =>
+                                  onUpdateCartItem(item.id, {
+                                    warranty: e.target.value,
+                                    showWarranty: true,
+                                  })
+                                }
+                                placeholder="e.g., 1 Year Motor Warranty"
+                                aria-label={`Warranty for ${item.name}`}
+                                className="h-8 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11.5px] font-medium text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateCartItem(item.id, { showWarranty: false })
+                                }
+                                aria-label="Hide warranty from receipt"
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {['1 Year Official', '6 Months', '7 Days Check'].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateCartItem(item.id, {
+                                      warranty: preset,
+                                      showWarranty: true,
+                                    })
+                                  }
+                                  className="rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-teal-800 ring-1 ring-teal-200 transition hover:bg-teal-100"
+                                >
+                                  {preset}
+                                </button>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </div>

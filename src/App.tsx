@@ -567,6 +567,7 @@ export function App() {
             price: item.price,
             qty: 1,
             warranty: item.warranty,
+            showWarranty: false,
           },
         ]
       })
@@ -619,6 +620,7 @@ export function App() {
           name: payload.name,
           price: payload.price,
           qty: payload.qty,
+          showWarranty: false,
         },
       ])
       showToast(
@@ -632,7 +634,10 @@ export function App() {
   )
 
   const handleUpdateCartItem = useCallback(
-    (id: string, patch: Partial<Pick<CartItem, 'price' | 'qty' | 'name'>>) => {
+    (
+      id: string,
+      patch: Partial<Pick<CartItem, 'price' | 'qty' | 'name' | 'warranty' | 'showWarranty'>>,
+    ) => {
       setCart((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
     },
     [],
@@ -738,7 +743,11 @@ export function App() {
         customerName: customerName.trim() || undefined,
         salesman: salesman || settings.salesmen[0] || 'Staff',
         paymentMethod,
-        items: cart.map((i) => ({ ...i })),
+        items: cart.map((i) => ({
+          ...i,
+          warranty: i.showWarranty && i.warranty?.trim() ? i.warranty.trim() : undefined,
+          showWarranty: i.showWarranty && i.warranty?.trim() ? true : undefined,
+        })),
         subtotal,
         discount: Math.max(0, subtotal - total),
         total,

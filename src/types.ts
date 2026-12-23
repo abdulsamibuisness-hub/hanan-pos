@@ -25,6 +25,7 @@ export interface CartItem {
   price: number
   qty: number
   warranty?: string
+  showWarranty?: boolean
 }
 
 export interface Receipt {
