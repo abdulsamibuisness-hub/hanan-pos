@@ -109,6 +109,11 @@ export async function loadAllData(): Promise<HydratedState> {
   const items = idbItems ?? lsGet<CatalogItem[]>(LS_KEYS.items) ?? DEFAULT_ITEMS
   const receipts = idbReceipts ?? lsGet<Receipt[]>(LS_KEYS.receipts) ?? DEFAULT_RECEIPTS
   const rawSettings = idbSettings ?? lsGet<ShopSettings>(LS_KEYS.settings)
+  const isLegacyBundledLogo =
+    !rawSettings?.originalLogoUrl ||
+    rawSettings.originalLogoUrl === '/hanan-logo.jpg' ||
+    rawSettings.originalLogoUrl.includes('/assets/hanan-logo') ||
+    rawSettings.originalLogoUrl.includes('/src/assets/hanan-logo')
   const settings: ShopSettings = rawSettings
     ? {
         ...DEFAULT_SETTINGS,
@@ -117,10 +122,17 @@ export async function loadAllData(): Promise<HydratedState> {
           typeof rawSettings.logoSizePx === 'number' && rawSettings.logoSizePx >= 60
             ? rawSettings.logoSizePx
             : DEFAULT_SETTINGS.logoSizePx,
-        originalLogoUrl:
-          !rawSettings.originalLogoUrl || rawSettings.originalLogoUrl === '/hanan-logo.jpg'
-            ? DEFAULT_SETTINGS.originalLogoUrl
-            : rawSettings.originalLogoUrl,
+        originalLogoUrl: isLegacyBundledLogo
+          ? DEFAULT_SETTINGS.originalLogoUrl
+          : rawSettings.originalLogoUrl,
+        ditherThreshold:
+          isLegacyBundledLogo && rawSettings.ditherThreshold === 145
+            ? DEFAULT_SETTINGS.ditherThreshold
+            : rawSettings.ditherThreshold,
+        ditherMode:
+          isLegacyBundledLogo && rawSettings.ditherThreshold === 145
+            ? DEFAULT_SETTINGS.ditherMode
+            : rawSettings.ditherMode,
         paper: { ...DEFAULT_SETTINGS.paper, ...rawSettings.paper },
         printer: { ...DEFAULT_SETTINGS.printer, ...rawSettings.printer },
         salesmen:

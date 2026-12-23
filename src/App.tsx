@@ -930,9 +930,9 @@ export function App() {
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-4 lg:h-16 lg:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
             <img
-              src={settings.ditheredLogoUrl || settings.originalLogoUrl}
+              src={settings.originalLogoUrl}
               alt="Hanan Crockery Centre"
-              className="h-9 w-9 shrink-0 rounded-full border border-slate-200 bg-white object-contain p-0.5"
+              className="h-10 w-10 shrink-0 rounded-xl border border-slate-200 bg-white object-contain p-0.5 shadow-2xs"
             />
             <div className="min-w-0">
               <h1 className="truncate text-sm font-extrabold leading-tight tracking-tight text-slate-900 sm:text-[15px]">

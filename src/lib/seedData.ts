@@ -32,10 +32,10 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   urduPolicy: DEFAULT_URDU_POLICY,
   originalLogoUrl: defaultLogoUrl,
   ditheredLogoUrl: '',
-  ditherThreshold: 145,
-  ditherMode: 'floyd-steinberg',
+  ditherThreshold: 210,
+  ditherMode: 'threshold',
   showLogoOnReceipt: true,
-  logoSizePx: 140,
+  logoSizePx: 160,
   salesmen: DEFAULT_SALESMEN,
   defaultSalesman: 'Abdul Rehman',
   paper: {

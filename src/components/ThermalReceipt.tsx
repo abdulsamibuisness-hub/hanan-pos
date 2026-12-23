@@ -24,8 +24,8 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
     const logoSrc = settings.ditheredLogoUrl || settings.originalLogoUrl
 
     const isNarrow = paperWidth === 58
-    const baseLogoSize = settings.logoSizePx || 140
-    const logoSize = isNarrow ? Math.min(baseLogoSize, 128) : baseLogoSize
+    const baseLogoSize = settings.logoSizePx || 160
+    const logoSize = isNarrow ? Math.min(baseLogoSize, 148) : baseLogoSize
 
     return (
       <div
@@ -48,10 +48,11 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
             <img
               src={logoSrc}
               alt={`${settings.shortName} logo`}
-              className="thermal-dither mb-2.5 object-contain"
+              className="thermal-dither mb-2 object-contain"
               style={{
                 width: `${logoSize}px`,
-                height: `${logoSize}px`,
+                height: 'auto',
+                maxHeight: `${logoSize}px`,
                 filter: settings.ditheredLogoUrl ? undefined : 'grayscale(1) contrast(2.2)',
               }}
             />
