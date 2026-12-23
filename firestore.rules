@@ -3,7 +3,7 @@ rules_version = '2';
 // Assumed Data Model (database: hanan-pos-db):
 // - /users/{userId} (UID): uid (string, immutable), displayName (string <= 100), salesmanName (string <= 80, optional), role ('owner'|'staff'), updatedAt (number) — PII-free
 // - /users_private/{userId} (UID): uid (string, immutable), email (string <= 320, lowercase == verified auth token email), updatedAt (number)
-// - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number)
+// - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number), permissions (optional map: canDirectPrint, canAddItems, canEditItems, canDeleteItems, canShareReceipts — each optional bool)
 // - /config/{configId} (doc id 'shop'): shopName, shortName, address, phone, urduPolicy, salesmen (list 1..100), showLogoOnReceipt, logoSizePx (int 60..240), paperWidthMm, marginMm, printerIp, printerPort (int 1..65535), autoCut, openDrawer, requireApprovalBeforePrint (bool), approvalPrintTarget ('owner-computer'|'staff-phone'), updatedAt
 // - /items/{itemId}: id (string <= 128), name (<= 200), category (<= 80), sku (<= 64), price (number >= 0), warranty (string <= 160, optional), createdByUid (immutable), updatedAt (number)
 // - /receipts/{receiptId}: id, invoiceNumber, createdAt, createdByUid (immutable), customerName (optional <= 120), salesman (<= 80), paymentMethod ('Cash'|'Card'|'Transfer'), items (list 1..200), subtotal, discount, total (== subtotal - discount), status ('Pending Approval'|'Approved'|'Rejected'|'Printed (LAN)'|'Sent to Print'|'Shared'|'Saved'), paperWidthMm, marginMm, note (optional <= 500)
@@ -14,8 +14,8 @@ rules_version = '2';
 // - /users_private/{userId}: get/delete = isOwner or isAdmin; list = isAdmin; create/update = isShopMember() && isOwner (uid immutable, email == verified lowercase token email)
 // - /staff_invites/{email}: get = isAdmin or matching verified lowercase email; list/create/update/delete = isAdmin
 // - /config/shop: get = isShopMember(); list = denied; create/update = isAdmin; delete = denied
-// - /items/{itemId}: get/list = isShopMember(); create/update/delete = isAdmin
-// - /receipts/{receiptId}: get/list = isAdmin or (isShopMember & createdByUid == auth.uid); create = isAdmin (any valid status) OR isShopMember (createdByUid == auth.uid, status in ['Pending Approval','Saved','Shared']); update = isAdmin (immutable id/createdByUid/createdAt/invoiceNumber) OR (isShopMember & createdByUid == auth.uid, status-only: may set 'Pending Approval'/'Saved'/'Shared', or mark 'Printed (LAN)'/'Sent to Print' ONLY when current status is 'Approved'); delete = isAdmin
+// - /items/{itemId}: get/list = isShopMember(); create = isAdmin() || staffHasPermission('canAddItems'); update = isAdmin() || staffHasPermission('canEditItems'); delete = isAdmin() || staffHasPermission('canDeleteItems')
+// - /receipts/{receiptId}: get/list = isAdmin or (isShopMember & createdByUid == auth.uid); create = isAdmin (any valid status) OR isShopMember (createdByUid == auth.uid, status in ['Pending Approval','Saved'], 'Shared' if canShareReceipts (default true), plus 'Sent to Print'/'Printed (LAN)' if canDirectPrint); update = isAdmin (immutable id/createdByUid/createdAt/invoiceNumber) OR (isShopMember & createdByUid == auth.uid, status-only: may set 'Pending Approval'/'Saved' or 'Shared' (if canShareReceipts, default true) from 'Saved'/'Shared', mark 'Printed (LAN)'/'Sent to Print' ONLY when current status is 'Approved', or mark 'Printed (LAN)'/'Saved' from 'Sent to Print' if canDirectPrint); delete = isAdmin
 // - /heldBills/{billId}: get/list/update/delete = isAdmin or (isShopMember & ownerId == auth.uid); create = isShopMember (ownerId == auth.uid)
 
 service cloud.firestore {
@@ -45,6 +45,35 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower()))
         && get(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower())).data.active == true
       );
+    }
+
+    function inviteHasPermission(email, permKey) {
+      let invitePath = /databases/$(database)/documents/staff_invites/$(email);
+      return exists(invitePath)
+        && get(invitePath).data.get('active', false) == true
+        && get(invitePath).data.get('permissions', {}) is map
+        && get(invitePath).data.get('permissions', {}).get(permKey, false) == true;
+    }
+
+    function staffHasPermission(permKey) {
+      return isShopMember()
+        && hasVerifiedEmail()
+        && inviteHasPermission(request.auth.token.email.lower(), permKey);
+    }
+
+    function inviteCanShare(email) {
+      let invitePath = /databases/$(database)/documents/staff_invites/$(email);
+      return exists(invitePath)
+        && get(invitePath).data.get('active', false) == true
+        && get(invitePath).data.get('permissions', {}) is map
+        && get(invitePath).data.get('permissions', {}).get('canShareReceipts', true) is bool
+        && get(invitePath).data.get('permissions', {}).get('canShareReceipts', true) != false;
+    }
+
+    function staffCanShare() {
+      return isShopMember()
+        && hasVerifiedEmail()
+        && inviteCanShare(request.auth.token.email.lower());
     }
 
     function areImmutableFieldsUnchanged(fields) {
@@ -85,15 +114,32 @@ service cloud.firestore {
         && isValidTimestampMs(data.updatedAt);
     }
 
+    function isValidStaffPermissions(perms) {
+      return perms is map
+        && perms.keys().hasOnly([
+          'canDirectPrint',
+          'canAddItems',
+          'canEditItems',
+          'canDeleteItems',
+          'canShareReceipts'
+        ])
+        && (!('canDirectPrint' in perms) || perms.canDirectPrint is bool)
+        && (!('canAddItems' in perms) || perms.canAddItems is bool)
+        && (!('canEditItems' in perms) || perms.canEditItems is bool)
+        && (!('canDeleteItems' in perms) || perms.canDeleteItems is bool)
+        && (!('canShareReceipts' in perms) || perms.canShareReceipts is bool);
+    }
+
     function isValidStaffInvite(data, emailDocId) {
       return data.keys().hasAll(['email', 'salesmanName', 'active', 'addedAt'])
-        && data.keys().hasOnly(['email', 'salesmanName', 'active', 'addedAt'])
+        && data.keys().hasOnly(['email', 'salesmanName', 'active', 'addedAt', 'permissions'])
         && isValidEmail(data.email)
         && data.email == data.email.lower()
         && data.email == emailDocId
         && data.salesmanName is string && data.salesmanName.size() > 0 && data.salesmanName.size() <= 80
         && data.active is bool
-        && isValidTimestampMs(data.addedAt);
+        && isValidTimestampMs(data.addedAt)
+        && (!('permissions' in data) || isValidStaffPermissions(data.permissions));
     }
 
     function isValidShopConfig(data) {
@@ -237,14 +283,14 @@ service cloud.firestore {
 
     match /items/{itemId} {
       allow get, list: if isShopMember();
-      allow create: if isAdmin()
+      allow create: if (isAdmin() || staffHasPermission('canAddItems'))
         && request.resource.data.id == itemId
         && request.resource.data.createdByUid == request.auth.uid
         && isValidCatalogItem(request.resource.data);
-      allow update: if isAdmin()
+      allow update: if (isAdmin() || staffHasPermission('canEditItems'))
         && isValidCatalogItem(request.resource.data)
         && areImmutableFieldsUnchanged(['id', 'createdByUid']);
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || staffHasPermission('canDeleteItems');
     }
 
     match /receipts/{receiptId} {
@@ -255,7 +301,15 @@ service cloud.firestore {
         && isValidReceipt(request.resource.data)
         && (
           isAdmin()
-          || request.resource.data.status in ['Pending Approval', 'Saved', 'Shared']
+          || request.resource.data.status in ['Pending Approval', 'Saved']
+          || (
+            request.resource.data.status == 'Shared'
+            && staffCanShare()
+          )
+          || (
+            staffHasPermission('canDirectPrint')
+            && request.resource.data.status in ['Sent to Print', 'Printed (LAN)']
+          )
         );
       allow update: if isValidReceipt(request.resource.data)
         && areImmutableFieldsUnchanged(['id', 'createdByUid', 'createdAt', 'invoiceNumber'])
@@ -268,11 +322,22 @@ service cloud.firestore {
             && (
               (
                 resource.data.status in ['Saved', 'Shared']
-                && request.resource.data.status in ['Pending Approval', 'Saved', 'Shared']
+                && (
+                  request.resource.data.status in ['Pending Approval', 'Saved']
+                  || (
+                    request.resource.data.status == 'Shared'
+                    && staffCanShare()
+                  )
+                )
               )
               || (
                 resource.data.status == 'Approved'
                 && request.resource.data.status in ['Printed (LAN)', 'Sent to Print']
+              )
+              || (
+                staffHasPermission('canDirectPrint')
+                && resource.data.status == 'Sent to Print'
+                && request.resource.data.status in ['Printed (LAN)', 'Saved']
               )
             )
           )

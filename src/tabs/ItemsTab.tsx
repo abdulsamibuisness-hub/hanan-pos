@@ -7,7 +7,9 @@ import type { CatalogItem } from '../types'
 
 interface ItemsTabProps {
   catalog: CatalogItem[]
-  isReadOnly?: boolean
+  canAdd?: boolean
+  canEdit?: boolean
+  canDelete?: boolean
   onSaveItem: (item: CatalogItem) => void
   onBulkSaveItems: (items: CatalogItem[]) => void
   onDeleteItem: (id: string) => void
@@ -16,7 +18,9 @@ interface ItemsTabProps {
 
 export function ItemsTab({
   catalog,
-  isReadOnly = false,
+  canAdd = true,
+  canEdit = true,
+  canDelete = true,
   onSaveItem,
   onBulkSaveItems,
   onDeleteItem,
@@ -59,7 +63,7 @@ export function ItemsTab({
             {catalog.length} saved product{catalog.length === 1 ? '' : 's'} • Tap + to add to bill
           </p>
         </div>
-        {isReadOnly ? (
+        {!canAdd ? (
           <span className="inline-flex h-9 items-center rounded-full bg-sky-50 px-3 text-[11px] font-bold text-sky-800 ring-1 ring-sky-200">
             Synced from Owner
           </span>
@@ -147,9 +151,9 @@ export function ItemsTab({
             >
               <button
                 type="button"
-                disabled={isReadOnly}
+                disabled={!canEdit}
                 onClick={() => {
-                  if (isReadOnly) return
+                  if (!canEdit) return
                   setEditingItem(item)
                   setModalOpen(true)
                 }}
@@ -159,7 +163,7 @@ export function ItemsTab({
                   <span className="truncate text-sm font-bold text-slate-900">
                     {item.name}
                   </span>
-                  {!isReadOnly && <Pencil className="h-3 w-3 shrink-0 text-slate-300" />}
+                  {canEdit && <Pencil className="h-3 w-3 shrink-0 text-slate-300" />}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
                   <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">
@@ -204,7 +208,7 @@ export function ItemsTab({
         existingCategories={categories}
         onClose={() => setModalOpen(false)}
         onSave={onSaveItem}
-        onDelete={onDeleteItem}
+        onDelete={canDelete ? onDeleteItem : undefined}
       />
 
       <BulkAddCatalogModal

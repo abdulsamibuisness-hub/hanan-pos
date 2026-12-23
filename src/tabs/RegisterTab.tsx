@@ -51,6 +51,7 @@ interface RegisterTabProps {
     saveOptions?: { saveToCatalog: boolean; defaultCategory: string; categoriesById: Record<string, string> },
   ) => void
   canSaveToCatalog?: boolean
+  canShare?: boolean
   onQuickAddItem: (payload: {
     name: string
     price: number
@@ -92,6 +93,7 @@ export function RegisterTab({
   onAddCatalogItem,
   onAddCartItems,
   canSaveToCatalog = true,
+  canShare = true,
   onQuickAddItem,
   onUpdateCartItem,
   onRemoveCartItem,
@@ -690,8 +692,10 @@ export function RegisterTab({
           </button>
           <button
             type="button"
-            disabled={cart.length === 0}
+            disabled={cart.length === 0 || !canShare}
+            title={!canShare ? 'Share disabled by Owner' : undefined}
             onClick={() => {
+              if (!canShare) return
               if (panelTab !== 'receipt') {
                 setPanelTab('receipt')
                 setTimeout(() => onShareReceipt(activeReceiptNode()), 140)

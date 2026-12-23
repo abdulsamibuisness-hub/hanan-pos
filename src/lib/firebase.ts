@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core'
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication'
 import { initializeApp, getApps, getApp } from 'firebase/app'
 import {
   GoogleAuthProvider,
@@ -6,6 +7,7 @@ import {
   browserPopupRedirectResolver,
   getAuth,
   setPersistence,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type User,
@@ -108,16 +110,62 @@ function isAndroidInAppWebView(): boolean {
   return /; wv\)|FBAN|FBAV|Instagram|Line\/|MicroMessenger/i.test(ua)
 }
 
+async function signInNativeAndroidGoogle(): Promise<SignInResult> {
+  try {
+    // Try Android Credential Manager first, falling back to classic Google Sign-In dialog
+    // so both newest and older shop Android phones work seamlessly inside the APK.
+    let nativeResult
+    try {
+      nativeResult = await FirebaseAuthentication.signInWithGoogle({
+        useCredentialManager: true,
+      })
+    } catch (cmErr) {
+      const msg = cmErr instanceof Error ? cmErr.message : String(cmErr)
+      if (/cancel/i.test(msg)) {
+        return { ok: false, errorCode: 'auth/cancelled', errorMessage: 'Sign-in cancelled.' }
+      }
+      nativeResult = await FirebaseAuthentication.signInWithGoogle({
+        useCredentialManager: false,
+      })
+    }
+
+    const idToken = nativeResult.credential?.idToken
+    if (!idToken) {
+      return {
+        ok: false,
+        errorCode: 'auth/no-id-token',
+        errorMessage: 'Google login returned no ID token. Try updating Google Play Services.',
+      }
+    }
+
+    const credential = GoogleAuthProvider.credential(idToken)
+    const userCred = await signInWithCredential(auth, credential)
+    return { ok: true, user: userCred.user }
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err && 'code' in err ? String((err as { code: unknown }).code) : ''
+    const message = err instanceof Error ? err.message : String(err)
+    return {
+      ok: false,
+      errorCode: code,
+      errorMessage: /cancel/i.test(message) ? 'Sign-in cancelled.' : message,
+    }
+  }
+}
+
 export async function signInWithGooglePopup(): Promise<SignInResult> {
-  // Never trigger web popup OAuth inside Capacitor Android APK WebView —
-  // Android kicks the popup out to Chrome with empty sessionStorage, causing
-  // "Unable to process request due to missing initial state".
-  if (Capacitor.isNativePlatform() || isAndroidInAppWebView()) {
+  // Inside the native Capacitor Android APK, use native Google Sign-In SDK directly!
+  if (Capacitor.isNativePlatform()) {
+    return signInNativeAndroidGoogle()
+  }
+
+  // Only block social app in-app browsers (WhatsApp/FB/Instagram WebViews)
+  if (isAndroidInAppWebView()) {
     return {
       ok: false,
       errorCode: 'auth/webview-unsupported',
       errorMessage:
-        'APK/WebView mein Google popup block hota hai. Cloud Sync & Approvals ke liye neeche "Open Live App in Chrome" button use karein.',
+        'In-app browser mein Google popup block hota hai. Neeche "Open in Chrome to Sign In" button dabayein.',
       needsExternalBrowser: true,
     }
   }
@@ -159,5 +207,8 @@ export async function signInWithGooglePopup(): Promise<SignInResult> {
 }
 
 export async function signOutFirebase(): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    await FirebaseAuthentication.signOut().catch(() => {})
+  }
   await signOut(auth)
 }

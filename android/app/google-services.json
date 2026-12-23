@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "405037770064",
+    "project_id": "independent-oath-9skhn",
+    "storage_bucket": "independent-oath-9skhn.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:405037770064:android:f485c2378a43ac7d8db855",
+        "android_client_info": {
+          "package_name": "com.hanancrockery.pos"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "405037770064-9h0stjd3gk3ljvfih0hiao05mni2thcn.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.hanancrockery.pos",
+            "certificate_hash": "c0ab5f470205f02e6c58dd524b6e0e9cdd5e9a06"
+          }
+        },
+        {
+          "client_id": "405037770064-58oc2ijpv71h669pvnjc829n68e31ts7.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDyxryb05fa8S7oCmqGkZ9_MSUejclyXYQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "405037770064-58oc2ijpv71h669pvnjc829n68e31ts7.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

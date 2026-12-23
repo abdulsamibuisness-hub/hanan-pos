@@ -24,6 +24,7 @@ import type {
   PrinterStatus,
   ShopSettings,
   StaffInvite,
+  StaffPermissions,
 } from '../types'
 
 interface SettingsTabProps {
@@ -40,8 +41,9 @@ interface SettingsTabProps {
   onSignIn: () => void
   onSignOut: () => void
   onSyncSeedToCloud: () => void
-  onAddStaffInvite: (email: string, salesmanName: string) => void
+  onAddStaffInvite: (email: string, salesmanName: string, permissions: StaffPermissions) => void
   onToggleStaffInvite: (invite: StaffInvite, active: boolean) => void
+  onUpdateStaffPermissions: (invite: StaffInvite, permissions: StaffPermissions) => void
   onDeleteStaffInvite: (email: string) => void
   onUpdateSettings: (patch: Partial<ShopSettings>) => void
   onTestPrint: () => void
@@ -77,6 +79,7 @@ export function SettingsTab({
   onSyncSeedToCloud,
   onAddStaffInvite,
   onToggleStaffInvite,
+  onUpdateStaffPermissions,
   onDeleteStaffInvite,
   onUpdateSettings,
   onTestPrint,
@@ -150,6 +153,7 @@ export function SettingsTab({
         onSyncSeedToCloud={onSyncSeedToCloud}
         onAddStaffInvite={onAddStaffInvite}
         onToggleStaffInvite={onToggleStaffInvite}
+        onUpdateStaffPermissions={onUpdateStaffPermissions}
         onDeleteStaffInvite={onDeleteStaffInvite}
       />
 

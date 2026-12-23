@@ -20,22 +20,27 @@ import { ReceiptPreviewModal } from './components/modals/ReceiptPreviewModal'
 import { ThermalReceipt } from './components/ThermalReceipt'
 import { Toast, type ToastMessage } from './components/Toast'
 import {
+  DEFAULT_STAFF_PERMISSIONS,
+  FULL_OWNER_PERMISSIONS,
   createCloudReceipt,
   deleteCloudHeldBill,
   deleteCloudItem,
   deleteCloudReceipt,
   deleteStaffInvite,
+  normalizeStaffPermissions,
   resolveUserShopRole,
   saveCloudShopConfig,
   saveStaffInvite,
   subscribeHeldBills,
   subscribeItems,
+  subscribeMyStaffInvite,
   subscribeReceipts,
   subscribeShopConfig,
   subscribeStaffInvites,
   syncLocalItemsAndConfigToCloud,
   toggleStaffInviteActive,
   updateCloudReceiptStatus,
+  updateStaffInvitePermissions,
   upsertCloudHeldBill,
   upsertCloudItem,
   upsertUserProfiles,
@@ -80,6 +85,7 @@ import type {
   ReceiptStatus,
   ShopSettings,
   StaffInvite,
+  StaffPermissions,
   TabId,
 } from './types'
 
@@ -101,6 +107,8 @@ export function App() {
   // Firebase Auth & Cloud Sync State
   const [user, setUser] = useState<User | null>(null)
   const [cloudRole, setCloudRole] = useState<CloudRole>('signed-out')
+  const [staffPermissions, setStaffPermissions] = useState<StaffPermissions>(FULL_OWNER_PERMISSIONS)
+  const permissionsRef = useRef<StaffPermissions>(FULL_OWNER_PERMISSIONS)
   const [assignedSalesman, setAssignedSalesman] = useState<string | undefined>(undefined)
   const [staffInvites, setStaffInvites] = useState<StaffInvite[]>([])
   const [needsExternalBrowser, setNeedsExternalBrowser] = useState(false)
@@ -168,7 +176,11 @@ export function App() {
 
   const isCloudMember = cloudRole === 'owner' || cloudRole === 'staff'
   const isOwnerCloud = cloudRole === 'owner'
-  const isStaffReadOnly = cloudRole === 'staff'
+  const canAddCatalog = cloudRole !== 'staff' || staffPermissions.canAddItems
+  const canEditCatalog = cloudRole !== 'staff' || staffPermissions.canEditItems
+  const canDeleteCatalog = cloudRole !== 'staff' || staffPermissions.canDeleteItems
+  const canShareBill = cloudRole !== 'staff' || staffPermissions.canShareReceipts
+  const staffNeedsApproval = cloudRole === 'staff' && !staffPermissions.canDirectPrint
 
   // Initial offline hydration
   useEffect(() => {
@@ -208,6 +220,8 @@ export function App() {
       setUser(currentUser)
       if (!currentUser) {
         setCloudRole('signed-out')
+        setStaffPermissions(FULL_OWNER_PERMISSIONS)
+        permissionsRef.current = FULL_OWNER_PERMISSIONS
         setAssignedSalesman(undefined)
         setStaffInvites([])
         return
@@ -215,6 +229,8 @@ export function App() {
 
       const resolved = await resolveUserShopRole(currentUser)
       setCloudRole(resolved.role)
+      setStaffPermissions(resolved.permissions)
+      permissionsRef.current = resolved.permissions
       setAssignedSalesman(resolved.salesmanName)
 
       if (resolved.role !== 'owner' && resolved.role !== 'staff') {
@@ -225,6 +241,25 @@ export function App() {
       const ownerFlag = resolved.role === 'owner'
       if (resolved.salesmanName) {
         setSalesman(resolved.salesmanName)
+      }
+
+      // Live permission updates for staff phones when Owner toggles any permission switch
+      if (!ownerFlag && currentUser.email) {
+        unsubs.push(
+          subscribeMyStaffInvite(currentUser.email, (invite) => {
+            if (!invite || invite.active !== true) {
+              setStaffPermissions(DEFAULT_STAFF_PERMISSIONS)
+              permissionsRef.current = DEFAULT_STAFF_PERMISSIONS
+              return
+            }
+            const nextPerms = normalizeStaffPermissions(invite.permissions)
+            setStaffPermissions(nextPerms)
+            permissionsRef.current = nextPerms
+            if (invite.salesmanName) {
+              setAssignedSalesman(invite.salesmanName)
+            }
+          }),
+        )
       }
 
       void upsertUserProfiles(currentUser, resolved.role, resolved.salesmanName).catch(() => {})
@@ -587,10 +622,10 @@ export function App() {
   }, [user, cloudRole, catalog, settings, showToast])
 
   const handleAddStaffInvite = useCallback(
-    async (email: string, salesmanName: string) => {
+    async (email: string, salesmanName: string, permissions: StaffPermissions) => {
       const cleanName = salesmanName.trim()
       try {
-        await saveStaffInvite({ email, salesmanName: cleanName, active: true })
+        await saveStaffInvite({ email, salesmanName: cleanName, active: true, permissions })
         if (
           cleanName &&
           !settingsRef.current.salesmen.some(
@@ -654,6 +689,18 @@ export function App() {
         )
       } catch {
         showToast('Could not update staff access.', 'error')
+      }
+    },
+    [showToast],
+  )
+
+  const handleUpdateStaffPermissions = useCallback(
+    async (invite: StaffInvite, permissions: StaffPermissions) => {
+      try {
+        await updateStaffInvitePermissions(invite, permissions)
+        showToast(`Updated permissions for ${invite.salesmanName}`, 'success')
+      } catch {
+        showToast('Could not update staff permissions.', 'error')
       }
     },
     [showToast],
@@ -727,7 +774,7 @@ export function App() {
     ) => {
       let savedCount = 0
       const updatedItems = items.map((cartItem) => {
-        if (saveOptions?.saveToCatalog && !cartItem.itemId && cloudRole !== 'staff') {
+        if (saveOptions?.saveToCatalog && !cartItem.itemId && canAddCatalog) {
           const now = Date.now()
           const catItem: CatalogItem = {
             id: generateId('itm'),
@@ -739,7 +786,7 @@ export function App() {
           }
           savedCount++
           setCatalog((prev) => [catItem, ...prev])
-          if (userRef.current && roleRef.current === 'owner') {
+          if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
             void upsertCloudItem(catItem, userRef.current.uid).catch(() => {})
           }
           return { ...cartItem, itemId: catItem.id }
@@ -754,7 +801,7 @@ export function App() {
         'success',
       )
     },
-    [cloudRole, showToast],
+    [canAddCatalog, showToast],
   )
 
   const handleQuickAddItem = useCallback(
@@ -767,8 +814,8 @@ export function App() {
     }) => {
       let createdCatalogId: string | undefined
       if (payload.saveToCatalog) {
-        if (cloudRole === 'staff') {
-          showToast('Added to bill (only Owner can save to shared catalog).', 'info')
+        if (!canAddCatalog) {
+          showToast('Added to bill (Owner has not enabled Add Items for this account).', 'info')
         } else {
           const newItem: CatalogItem = {
             id: generateId('itm'),
@@ -780,7 +827,7 @@ export function App() {
           }
           createdCatalogId = newItem.id
           setCatalog((prev) => [newItem, ...prev])
-          if (userRef.current && roleRef.current === 'owner') {
+          if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
             void upsertCloudItem(newItem, userRef.current.uid).catch(() => {})
           }
         }
@@ -961,8 +1008,8 @@ export function App() {
     (receiptNode: HTMLElement | null) => {
       if (cart.length === 0) return
       void receiptNode
-      // Staff always sends bill to Owner for approval before printing
-      if (roleRef.current === 'staff') {
+      // Staff without Direct Print sends bill to Owner for approval before printing
+      if (roleRef.current === 'staff' && !permissionsRef.current.canDirectPrint) {
         const reqReceipt = buildCurrentReceipt('Pending Approval')
         commitReceipt(reqReceipt, true)
         showToast(
@@ -1111,37 +1158,42 @@ export function App() {
     [cloudRole, showToast],
   )
 
-  // Catalog Actions (Owner manages shared cloud catalog)
+  // Catalog Actions (Owner or staff granted specific catalog permissions)
   const handleSaveCatalogItem = useCallback(
     (item: CatalogItem) => {
-      if (cloudRole === 'staff') {
-        showToast('Only the Owner can edit shared catalog items.', 'info')
+      const exists = catalog.some((i) => i.id === item.id)
+      if (exists && !canEditCatalog) {
+        showToast('Owner has not allowed editing catalog items for this account.', 'info')
+        return
+      }
+      if (!exists && !canAddCatalog) {
+        showToast('Owner has not allowed adding catalog items for this account.', 'info')
         return
       }
       setCatalog((prev) => {
-        const exists = prev.some((i) => i.id === item.id)
-        return exists ? prev.map((i) => (i.id === item.id ? item : i)) : [item, ...prev]
+        const found = prev.some((i) => i.id === item.id)
+        return found ? prev.map((i) => (i.id === item.id ? item : i)) : [item, ...prev]
       })
-      if (userRef.current && roleRef.current === 'owner') {
-        void upsertCloudItem(item, userRef.current.uid).catch(() => {})
+      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+        void upsertCloudItem(item, userRef.current.uid, exists).catch(() => {})
       }
       showToast(`Saved "${item.name}"`, 'success')
     },
-    [cloudRole, showToast],
+    [catalog, canAddCatalog, canEditCatalog, showToast],
   )
 
   const handleBulkSaveCatalogItems = useCallback(
     (newItems: CatalogItem[]) => {
-      if (cloudRole === 'staff') {
-        showToast('Only the Owner can save shared catalog items.', 'info')
+      if (!canAddCatalog) {
+        showToast('Owner has not allowed adding catalog items for this account.', 'info')
         return
       }
       if (newItems.length === 0) return
       setCatalog((prev) => [...newItems, ...prev])
-      if (userRef.current && roleRef.current === 'owner') {
+      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
         const uid = userRef.current.uid
         for (const item of newItems) {
-          void upsertCloudItem(item, uid).catch(() => {})
+          void upsertCloudItem(item, uid, false).catch(() => {})
         }
       }
       showToast(
@@ -1149,22 +1201,22 @@ export function App() {
         'success',
       )
     },
-    [cloudRole, showToast],
+    [canAddCatalog, showToast],
   )
 
   const handleDeleteCatalogItem = useCallback(
     (id: string) => {
-      if (cloudRole === 'staff') {
-        showToast('Only the Owner can delete shared catalog items.', 'info')
+      if (!canDeleteCatalog) {
+        showToast('Owner has not allowed deleting catalog items for this account.', 'info')
         return
       }
       setCatalog((prev) => prev.filter((i) => i.id !== id))
-      if (userRef.current && roleRef.current === 'owner') {
+      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
         void deleteCloudItem(id).catch(() => {})
       }
       showToast('Item deleted from catalog.', 'info')
     },
-    [cloudRole, showToast],
+    [canDeleteCatalog, showToast],
   )
 
   const handleTestPrint = useCallback(() => {
@@ -1459,11 +1511,12 @@ export function App() {
             customTotal={customTotal}
             invoiceNumber={nextInvoiceNumber}
             heldBills={heldBills}
-            requiresApproval={cloudRole === 'staff'}
+            requiresApproval={staffNeedsApproval}
             settings={settings}
             onAddCatalogItem={handleAddCatalogItem}
             onAddCartItems={handleAddCartItems}
-            canSaveToCatalog={!isStaffReadOnly}
+            canSaveToCatalog={canAddCatalog}
+            canShare={canShareBill}
             onQuickAddItem={handleQuickAddItem}
             onUpdateCartItem={handleUpdateCartItem}
             onRemoveCartItem={handleRemoveCartItem}
@@ -1482,7 +1535,9 @@ export function App() {
         ) : activeTab === 'items' ? (
           <ItemsTab
             catalog={catalog}
-            isReadOnly={isStaffReadOnly}
+            canAdd={canAddCatalog}
+            canEdit={canEditCatalog}
+            canDelete={canDeleteCatalog}
             onSaveItem={handleSaveCatalogItem}
             onBulkSaveItems={handleBulkSaveCatalogItems}
             onDeleteItem={handleDeleteCatalogItem}
@@ -1497,7 +1552,7 @@ export function App() {
             onOpenApprovals={isOwnerCloud ? () => setApprovalsOpen(true) : undefined}
             onReprint={handleReprint}
             onReshare={handleReshare}
-            onDeleteReceipt={isStaffReadOnly ? undefined : handleDeleteReceipt}
+            onDeleteReceipt={cloudRole === 'staff' ? undefined : handleDeleteReceipt}
           />
         ) : (
           <SettingsTab
@@ -1516,6 +1571,7 @@ export function App() {
             onSyncSeedToCloud={handleSyncSeedToCloud}
             onAddStaffInvite={handleAddStaffInvite}
             onToggleStaffInvite={handleToggleStaffInvite}
+            onUpdateStaffPermissions={handleUpdateStaffPermissions}
             onDeleteStaffInvite={handleDeleteStaffInvite}
             onUpdateSettings={handleUpdateSettings}
             onTestPrint={handleTestPrint}

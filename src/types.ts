@@ -65,11 +65,20 @@ export interface HeldBill {
   heldAt: number
 }
 
+export interface StaffPermissions {
+  canDirectPrint: boolean
+  canAddItems: boolean
+  canEditItems: boolean
+  canDeleteItems: boolean
+  canShareReceipts: boolean
+}
+
 export interface StaffInvite {
   email: string
   salesmanName: string
   active: boolean
   addedAt: number
+  permissions?: Partial<StaffPermissions>
 }
 
 export type CloudRole = 'signed-out' | 'owner' | 'staff' | 'pending'

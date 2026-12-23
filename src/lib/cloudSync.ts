@@ -22,8 +22,37 @@ import type {
   ReceiptStatus,
   ShopSettings,
   StaffInvite,
+  StaffPermissions,
 } from '../types'
 import { db, handleFirestoreError, OWNER_EMAIL, OperationType } from './firebase'
+
+export const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
+  canDirectPrint: false,
+  canAddItems: false,
+  canEditItems: false,
+  canDeleteItems: false,
+  canShareReceipts: true,
+}
+
+export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
+  canDirectPrint: true,
+  canAddItems: true,
+  canEditItems: true,
+  canDeleteItems: true,
+  canShareReceipts: true,
+}
+
+export function normalizeStaffPermissions(
+  raw?: Partial<StaffPermissions> | null,
+): StaffPermissions {
+  return {
+    canDirectPrint: raw?.canDirectPrint === true,
+    canAddItems: raw?.canAddItems === true,
+    canEditItems: raw?.canEditItems === true,
+    canDeleteItems: raw?.canDeleteItems === true,
+    canShareReceipts: raw?.canShareReceipts !== false,
+  }
+}
 
 function cleanUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const out: Record<string, unknown> = {}
@@ -35,26 +64,46 @@ function cleanUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
 
 export async function resolveUserShopRole(
   user: User,
-): Promise<{ role: CloudRole; salesmanName?: string }> {
+): Promise<{ role: CloudRole; salesmanName?: string; permissions: StaffPermissions }> {
   const email = (user.email || '').trim().toLowerCase()
   if (!user.emailVerified || !email) {
-    return { role: 'pending' }
+    return { role: 'pending', permissions: DEFAULT_STAFF_PERMISSIONS }
   }
   if (email === OWNER_EMAIL) {
-    return { role: 'owner' }
+    return { role: 'owner', permissions: FULL_OWNER_PERMISSIONS }
   }
   try {
     const inviteSnap = await getDoc(doc(db, 'staff_invites', email))
     if (inviteSnap.exists()) {
       const data = inviteSnap.data() as StaffInvite
       if (data.active === true) {
-        return { role: 'staff', salesmanName: data.salesmanName }
+        return {
+          role: 'staff',
+          salesmanName: data.salesmanName,
+          permissions: normalizeStaffPermissions(data.permissions),
+        }
       }
     }
-    return { role: 'pending' }
+    return { role: 'pending', permissions: DEFAULT_STAFF_PERMISSIONS }
   } catch {
-    return { role: 'pending' }
+    return { role: 'pending', permissions: DEFAULT_STAFF_PERMISSIONS }
   }
+}
+
+export function subscribeMyStaffInvite(
+  email: string,
+  onData: (invite: StaffInvite | null) => void,
+): Unsubscribe {
+  const cleanEmail = email.trim().toLowerCase()
+  return onSnapshot(
+    doc(db, 'staff_invites', cleanEmail),
+    (snap) => {
+      onData(snap.exists() ? (snap.data() as StaffInvite) : null)
+    },
+    () => {
+      onData(null)
+    },
+  )
 }
 
 export async function upsertUserProfiles(
@@ -119,11 +168,36 @@ export function subscribeItems(
   )
 }
 
-export async function upsertCloudItem(item: CatalogItem, ownerUid: string): Promise<void> {
+export async function upsertCloudItem(
+  item: CatalogItem,
+  actorUid: string,
+  isUpdate = false,
+): Promise<void> {
   const path = `items/${item.id}`
+  const ref = doc(db, 'items', item.id)
   try {
+    if (isUpdate) {
+      const existing = await getDoc(ref)
+      if (existing.exists()) {
+        const current = existing.data()
+        await setDoc(
+          ref,
+          cleanUndefined({
+            id: item.id,
+            name: item.name.slice(0, 200),
+            category: (item.category || 'General').slice(0, 80),
+            sku: (item.sku || 'SKU').slice(0, 64),
+            price: Math.max(0, Math.round(item.price || 0)),
+            warranty: item.warranty ? item.warranty.slice(0, 160) : undefined,
+            createdByUid: current.createdByUid || actorUid,
+            updatedAt: Date.now(),
+          }),
+        )
+        return
+      }
+    }
     await setDoc(
-      doc(db, 'items', item.id),
+      ref,
       cleanUndefined({
         id: item.id,
         name: item.name.slice(0, 200),
@@ -131,7 +205,7 @@ export async function upsertCloudItem(item: CatalogItem, ownerUid: string): Prom
         sku: (item.sku || 'SKU').slice(0, 64),
         price: Math.max(0, Math.round(item.price || 0)),
         warranty: item.warranty ? item.warranty.slice(0, 160) : undefined,
-        createdByUid: ownerUid,
+        createdByUid: actorUid,
         updatedAt: Date.now(),
       }),
     )
@@ -398,6 +472,7 @@ export async function saveStaffInvite(invite: {
   email: string
   salesmanName: string
   active?: boolean
+  permissions?: Partial<StaffPermissions>
 }): Promise<void> {
   const email = invite.email.trim().toLowerCase()
   const path = `staff_invites/${email}`
@@ -407,6 +482,7 @@ export async function saveStaffInvite(invite: {
       salesmanName: invite.salesmanName.trim().slice(0, 80),
       active: invite.active ?? true,
       addedAt: Date.now(),
+      permissions: normalizeStaffPermissions(invite.permissions),
     })
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path)
@@ -426,6 +502,28 @@ export async function toggleStaffInviteActive(
         salesmanName: invite.salesmanName,
         active,
         addedAt: invite.addedAt,
+        permissions: normalizeStaffPermissions(invite.permissions),
+      },
+    )
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path)
+  }
+}
+
+export async function updateStaffInvitePermissions(
+  invite: StaffInvite,
+  permissions: StaffPermissions,
+): Promise<void> {
+  const path = `staff_invites/${invite.email}`
+  try {
+    await setDoc(
+      doc(db, 'staff_invites', invite.email),
+      {
+        email: invite.email,
+        salesmanName: invite.salesmanName,
+        active: invite.active,
+        addedAt: invite.addedAt,
+        permissions: normalizeStaffPermissions(permissions),
       },
     )
   } catch (err) {
