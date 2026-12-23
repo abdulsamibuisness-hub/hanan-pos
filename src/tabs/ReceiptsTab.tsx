@@ -1,0 +1,236 @@
+import {
+  ChevronRight,
+  Clock,
+  ReceiptText,
+  Search,
+  TrendingUp,
+  User,
+  Wallet,
+  X,
+} from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { StatusBadge } from '../components/StatusBadge'
+import { ReceiptPreviewModal } from '../components/modals/ReceiptPreviewModal'
+import { formatDateTime, formatRs, isSameLocalDay } from '../lib/format'
+import type { Receipt, ShopSettings } from '../types'
+
+interface ReceiptsTabProps {
+  receipts: Receipt[]
+  settings: ShopSettings
+  onReprint: (receipt: Receipt) => void
+  onReshare: (receipt: Receipt, node: HTMLElement | null) => void
+  onDeleteReceipt: (id: string) => void
+}
+
+type HistoryFilter = 'all' | 'today' | 'printed' | 'shared'
+
+export function ReceiptsTab({
+  receipts,
+  settings,
+  onReprint,
+  onReshare,
+  onDeleteReceipt,
+}: ReceiptsTabProps) {
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState<HistoryFilter>('all')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  const selectedReceipt = useMemo(
+    () => receipts.find((r) => r.id === selectedId) ?? null,
+    [receipts, selectedId],
+  )
+
+  const todayStats = useMemo(() => {
+    const now = Date.now()
+    const todayBills = receipts.filter((r) => isSameLocalDay(r.createdAt, now))
+    const sales = todayBills.reduce((s, r) => s + r.total, 0)
+    const count = todayBills.length
+    const avg = count > 0 ? Math.round(sales / count) : 0
+    return { sales, count, avg }
+  }, [receipts])
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const now = Date.now()
+    return [...receipts]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .filter((r) => {
+        if (filter === 'today' && !isSameLocalDay(r.createdAt, now)) return false
+        if (filter === 'printed' && r.status !== 'Printed (LAN)' && r.status !== 'Sent to Print')
+          return false
+        if (filter === 'shared' && r.status !== 'Shared') return false
+        if (!q) return true
+        return (
+          r.invoiceNumber.toLowerCase().includes(q) ||
+          r.salesman.toLowerCase().includes(q) ||
+          r.paymentMethod.toLowerCase().includes(q) ||
+          r.items.some((i) => i.name.toLowerCase().includes(q))
+        )
+      })
+  }, [receipts, search, filter])
+
+  return (
+    <div className="mx-auto w-full max-w-4xl px-4 pt-3 pb-24 lg:px-6 lg:py-5">
+      <div>
+        <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
+          Receipts & Daily Summary
+        </h2>
+        <p className="text-xs text-slate-500">
+          Stored offline on this device • Tap any receipt to reprint or re-share
+        </p>
+      </div>
+
+      {/* Top 3 KPI Summary Cards */}
+      <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-3">
+        <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-3.5">
+          <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500 sm:text-[10.5px]">
+            <Wallet className="h-3 w-3 shrink-0 text-teal-700 sm:h-3.5 sm:w-3.5" />
+            <span className="whitespace-nowrap">Today</span>
+          </div>
+          <div className="tabular-nums mt-1.5 text-[13.5px] font-extrabold tracking-tight text-slate-900 sm:mt-2 sm:text-xl">
+            {formatRs(todayStats.sales)}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-3.5">
+          <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500 sm:text-[10.5px]">
+            <ReceiptText className="h-3 w-3 shrink-0 text-teal-700 sm:h-3.5 sm:w-3.5" />
+            <span className="whitespace-nowrap">Receipts</span>
+          </div>
+          <div className="tabular-nums mt-1.5 text-[13.5px] font-extrabold tracking-tight text-slate-900 sm:mt-2 sm:text-xl">
+            {todayStats.count}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-3.5">
+          <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500 sm:text-[10.5px]">
+            <TrendingUp className="h-3 w-3 shrink-0 text-teal-700 sm:h-3.5 sm:w-3.5" />
+            <span className="whitespace-nowrap">Avg Bill</span>
+          </div>
+          <div className="tabular-nums mt-1.5 text-[13.5px] font-extrabold tracking-tight text-slate-900 sm:mt-2 sm:text-xl">
+            {formatRs(todayStats.avg)}
+          </div>
+        </div>
+      </div>
+
+      {/* Search & Filter Pills */}
+      <div className="mt-4 space-y-2.5">
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search invoice #, salesman, or item..."
+            aria-label="Search receipts"
+            className="h-11 w-full rounded-2xl border border-slate-200 bg-white pr-9 pl-10 text-sm font-medium text-slate-900 shadow-2xs placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Clear receipt search"
+              className="absolute top-1/2 right-2.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
+          {(
+            [
+              { id: 'all', label: `All (${receipts.length})` },
+              { id: 'today', label: `Today (${todayStats.count})` },
+              { id: 'printed', label: 'Printed' },
+              { id: 'shared', label: 'Shared' },
+            ] as { id: HistoryFilter; label: string }[]
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFilter(tab.id)}
+              className={`h-8 shrink-0 rounded-full px-3.5 text-xs font-semibold transition ${
+                filter === tab.id
+                  ? 'bg-slate-900 text-white'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Receipt History List */}
+      <div className="mt-4 space-y-2.5">
+        {filtered.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-slate-300 bg-white/70 px-6 py-12 text-center">
+            <p className="text-sm font-semibold text-slate-700">No receipts found</p>
+            <p className="mt-1 text-xs text-slate-500">
+              Saved, printed, and shared bills will appear here chronologically.
+            </p>
+          </div>
+        ) : (
+          filtered.map((receipt) => {
+            const dt = formatDateTime(receipt.createdAt)
+            return (
+              <button
+                key={receipt.id}
+                type="button"
+                onClick={() => setSelectedId(receipt.id)}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-2xs transition hover:border-teal-300 hover:shadow-xs active:scale-[0.99]"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-bold text-slate-900">
+                      {receipt.invoiceNumber}
+                    </span>
+                    <StatusBadge status={receipt.status} />
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="h-3 w-3" />
+                      {dt.time}
+                      {!isSameLocalDay(receipt.createdAt, Date.now()) && ` (${dt.date})`}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <User className="h-3 w-3" />
+                      {receipt.salesman}
+                    </span>
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-600">
+                      {receipt.paymentMethod}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <div className="text-right">
+                    <div className="tabular-nums text-sm font-extrabold text-slate-900 sm:text-base">
+                      {formatRs(receipt.total)}
+                    </div>
+                    {receipt.discount > 0 && (
+                      <div className="tabular-nums text-[10.5px] font-semibold text-amber-700">
+                        Disc -{formatRs(receipt.discount)}
+                      </div>
+                    )}
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-slate-400" />
+                </div>
+              </button>
+            )
+          })
+        )}
+      </div>
+
+      <ReceiptPreviewModal
+        receipt={selectedReceipt}
+        settings={settings}
+        onClose={() => setSelectedId(null)}
+        onReprint={onReprint}
+        onReshare={onReshare}
+        onDelete={onDeleteReceipt}
+      />
+    </div>
+  )
+}
