@@ -128,7 +128,10 @@ export async function loadAllData(): Promise<HydratedState> {
         phone: isLegacyPhone ? DEFAULT_SETTINGS.phone : rawSettings.phone,
         urduPolicy: isLegacyUrdu ? DEFAULT_SETTINGS.urduPolicy : rawSettings.urduPolicy,
         logoSizePx:
-          typeof rawSettings.logoSizePx === 'number' && rawSettings.logoSizePx >= 160
+          typeof rawSettings.logoSizePx === 'number' &&
+          rawSettings.logoSizePx >= 160 &&
+          rawSettings.logoSizePx !== 200 &&
+          rawSettings.logoSizePx !== 215
             ? rawSettings.logoSizePx
             : DEFAULT_SETTINGS.logoSizePx,
         originalLogoUrl: isLegacyBundledLogo

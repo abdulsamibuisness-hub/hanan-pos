@@ -62,14 +62,14 @@ export function playApprovalChime(): void {
 }
 
 /**
- * Prints the stylish boutique monochrome thermal receipt (large logo + ticket card +
- * inverted black header/total + framed Urdu policy) from the Owner's computer browser.
+ * Prints the stylish boutique monochrome thermal receipt (full-width logo + ticket card +
+ * 3-column ITEM | QTY | AMOUNT + big item names + bold TOTAL + Urdu policy) from the Owner's computer.
  */
 export function printReceiptFromComputer(receipt: Receipt, settings: ShopSettings): void {
   const widthMm = receipt.paperWidthMm || settings.paper.widthMm || 72
   const marginMm = Number.isFinite(receipt.marginMm) ? receipt.marginMm : settings.paper.marginMm
   const logoSrc = settings.ditheredLogoUrl || settings.originalLogoUrl
-  const logoSizePx = Math.min(widthMm === 58 ? 185 : 230, Math.max(settings.logoSizePx || 215, 180))
+  const logoSizePx = Math.min(widthMm === 58 ? 240 : 320, settings.logoSizePx || 290)
   const totalQty = receipt.items.reduce((sum, item) => sum + (Number(item.qty) || 0), 0)
   const policyLines = settings.urduPolicy
     .split(/\r?\n/)
@@ -82,20 +82,21 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
       const itemNo = String(idx + 1).padStart(2, '0')
       const warrantyHtml =
         item.showWarranty && item.warranty?.trim()
-          ? `<div style="display:inline-block;margin-top:2px;border:1px solid #000;border-radius:3px;padding:0 5px;font-size:8.5px;font-weight:700;">Warranty: ${escHtml(item.warranty.trim())}</div>`
+          ? `<div style="display:inline-block;margin-top:2px;border:1px solid #000;border-radius:3px;padding:0 5px;font-size:9px;font-weight:700;">Warranty: ${escHtml(item.warranty.trim())}</div>`
           : ''
       return `
-        <div style="padding:6px 0;border-bottom:1px dashed #666;">
+        <div style="padding:7px 0;border-bottom:1px dashed #333;">
           <div style="display:flex;align-items:flex-start;gap:5px;">
-            <span style="font-size:9px;font-weight:700;color:#444;margin-top:1px;flex-shrink:0;">${itemNo}</span>
+            <span style="font-size:10px;font-weight:800;margin-top:2px;flex-shrink:0;">${itemNo}</span>
             <div style="flex:1;min-width:0;">
-              <div style="font-weight:800;font-size:${widthMm === 58 ? '11px' : '12px'};word-break:break-word;line-height:1.25;">${escHtml(item.name)}</div>
+              <div style="font-weight:800;font-size:${widthMm === 58 ? '13px' : '14.5px'};word-break:break-word;line-height:1.25;">${escHtml(item.name)}</div>
               ${warrantyHtml}
-              <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:${widthMm === 58 ? '10px' : '11px'};margin-top:2px;">
-                <span style="font-weight:600;color:#222;">${formatReceiptRs(item.price)} &times; ${item.qty}</span>
-                <span style="font-weight:800;color:#000;">${formatReceiptRs(amount)}</span>
-              </div>
             </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 62px 82px;align-items:center;margin-top:4px;padding-left:16px;">
+            <span style="font-size:11.5px;font-weight:700;text-align:left;">${formatReceiptRs(item.price)}</span>
+            <span style="text-align:center;"><span style="display:inline-block;border:1.25px solid #000;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:800;white-space:nowrap;">QTY ${item.qty}</span></span>
+            <span style="font-size:13px;font-weight:800;text-align:right;">${formatReceiptRs(amount)}</span>
           </div>
         </div>`
     })
@@ -104,7 +105,7 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
   const policyHtml = policyLines
     .map(
       (line) =>
-        `<p style="margin:3px 0;font-size:${widthMm === 58 ? '9.5px' : '10.5px'};line-height:2.05;">${escHtml(line)}</p>`,
+        `<p style="margin:3px 0;font-size:${widthMm === 58 ? '10px' : '11px'};font-weight:700;line-height:2.1;">${escHtml(line)}</p>`,
     )
     .join('')
 
@@ -119,7 +120,7 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body {
     margin: 0;
-    padding: 4mm ${Math.max(1, marginMm)}mm 6mm;
+    padding: 0 ${Math.max(1, marginMm)}mm 5mm;
     width: ${widthMm}mm;
     font-family: "Inter", system-ui, sans-serif;
     color: #000;
@@ -127,46 +128,41 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
     line-height: 1.38;
   }
   .center { text-align: center; }
-  .phone-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 6px;
-  }
-  .phone-line { flex: 1; height: 1px; background: #000; }
+  .phone-row { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+  .phone-line { flex: 1; height: 1.5px; background: #000; }
   .phone-pill {
-    border: 1.5px solid #000;
+    border: 1.75px solid #000;
     border-radius: 999px;
     padding: 1px 10px;
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 800;
     letter-spacing: 0.03em;
     white-space: nowrap;
   }
   .addr-box {
-    border: 1px dashed #000;
+    border: 1.25px dashed #000;
     border-radius: 6px;
     padding: 5px 7px;
     font-weight: 700;
-    font-size: ${widthMm === 58 ? '9.5px' : '10.5px'};
+    font-size: ${widthMm === 58 ? '10px' : '11px'};
     line-height: 1.35;
     text-align: center;
     margin-top: 6px;
   }
   .ticket {
-    margin-top: 9px;
-    border: 1.5px solid #000;
+    margin-top: 8px;
+    border: 1.75px solid #000;
     border-radius: 7px;
     overflow: hidden;
   }
   .t-grid-2 { display: grid; grid-template-columns: 1fr 1fr; }
-  .t-grid-date { display: grid; grid-template-columns: 1.45fr 0.9fr; border-top: 1px solid #000; }
+  .t-grid-date { display: grid; grid-template-columns: 1.5fr 0.9fr; border-top: 1.5px solid #000; }
   .t-cell { padding: 4px 7px; }
-  .t-cell + .t-cell { border-left: 1px solid #000; }
-  .t-label { font-size: 7.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.13em; color: #333; }
+  .t-cell + .t-cell { border-left: 1.5px solid #000; }
+  .t-label { font-size: 8px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.12em; white-space: nowrap; }
   .t-val { font-size: 11px; font-weight: 800; line-height: 1.25; }
   .t-billto {
-    border-top: 1px dashed #000;
+    border-top: 1.25px dashed #000;
     padding: 4px 7px;
     display: flex;
     justify-content: space-between;
@@ -174,17 +170,18 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
     gap: 6px;
   }
   .inv-bar {
-    margin-top: 9px;
+    margin-top: 8px;
     background: #000;
     color: #fff;
     border-radius: 5px;
-    padding: 4px 8px;
-    display: flex;
-    justify-content: space-between;
-    font-size: 8.5px;
+    padding: 5px 8px;
+    display: grid;
+    grid-template-columns: 1fr 62px 82px;
+    font-size: 9.5px;
     font-weight: 800;
     text-transform: uppercase;
-    letter-spacing: 0.15em;
+    letter-spacing: 0.11em;
+    white-space: nowrap;
   }
   .total-bar {
     margin-top: 6px;
@@ -197,25 +194,23 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
     align-items: center;
   }
   .policy-card {
-    margin-top: 9px;
-    border: 1px dashed #000;
+    margin-top: 8px;
+    border: 1.25px dashed #000;
     border-radius: 7px;
     padding: 6px 8px;
     font-family: "Noto Nastaliq Urdu", Tahoma, sans-serif;
     direction: rtl;
     text-align: center;
   }
-  .footer {
-    margin-top: 9px;
-    text-align: center;
-  }
+  .policy-sep { width: 80px; height: 1px; background: #000; margin: 5px auto 6px; }
+  .footer { margin-top: 8px; text-align: center; }
 </style>
 </head>
 <body>
   <div class="center">
     ${
       settings.showLogoOnReceipt && logoSrc
-        ? `<img src="${logoSrc}" alt="logo" style="width:${logoSizePx}px;max-width:94%;height:auto;image-rendering:pixelated;margin:0 auto;display:block;" />`
+        ? `<img src="${logoSrc}" alt="logo" style="width:${logoSizePx}px;max-width:98%;height:auto;image-rendering:pixelated;margin:0 auto 4px;display:block;" />`
         : ''
     }
     ${
@@ -240,63 +235,65 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
     <div class="t-grid-date">
       <div class="t-cell">
         <div class="t-label">Date &amp; Time</div>
-        <div class="t-val" style="font-size:9.5px;font-weight:700;">${escHtml(formatReceiptDate(receipt.createdAt))}</div>
+        <div class="t-val" style="font-size:10px;font-weight:700;white-space:nowrap;">${escHtml(formatReceiptDate(receipt.createdAt))}</div>
       </div>
       <div class="t-cell">
         <div class="t-label">Payment</div>
-        <div class="t-val" style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;">${escHtml(receipt.paymentMethod)}</div>
+        <div class="t-val" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.06em;">${escHtml(receipt.paymentMethod)}</div>
       </div>
     </div>
     <div class="t-billto">
       <span class="t-label">Bill To</span>
-      <span style="font-size:10.5px;font-weight:800;text-align:right;">${escHtml(receipt.customerName?.trim() || 'Walk-in Customer')}</span>
+      <span style="font-size:11px;font-weight:800;text-align:right;">${escHtml(receipt.customerName?.trim() || 'Walk-in Customer')}</span>
     </div>
   </div>
 
   ${
     receipt.status === 'Approved'
-      ? `<div class="center" style="margin-top:6px;border:1.5px dashed #000;border-radius:5px;padding:2px 0;font-size:9px;font-weight:800;letter-spacing:0.16em;text-transform:uppercase;">★ Owner Approved ★</div>`
+      ? `<div class="center" style="margin-top:6px;border:1.5px dashed #000;border-radius:5px;padding:2px 0;font-size:9.5px;font-weight:800;letter-spacing:0.16em;text-transform:uppercase;">★ Owner Approved ★</div>`
       : ''
   }
 
   <div class="inv-bar">
-    <span>Item Details</span>
-    <span>Amount</span>
+    <span style="text-align:left;">Item</span>
+    <span style="text-align:center;">Qty</span>
+    <span style="text-align:right;">Amount</span>
   </div>
 
   <div style="padding:0 1px;">${itemsHtml}</div>
 
-  <div style="margin-top:4px;border-top:1.5px solid #000;padding-top:6px;">
-    <div style="display:flex;justify-content:space-between;font-size:10.5px;font-weight:700;">
-      <span style="font-size:9.5px;text-transform:uppercase;letter-spacing:0.08em;color:#333;">Items: ${receipt.items.length} (${totalQty} qty)</span>
-      <span>Subtotal: ${formatReceiptRs(receipt.subtotal)}</span>
+  <div style="margin-top:4px;border-top:1.75px solid #000;padding-top:6px;">
+    <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;">
+      <span style="font-size:9.5px;text-transform:uppercase;letter-spacing:0.08em;white-space:nowrap;">Items: ${receipt.items.length} (${totalQty} qty)</span>
+      <span style="white-space:nowrap;">Subtotal: ${formatReceiptRs(receipt.subtotal)}</span>
     </div>
     ${
       receipt.discount > 0
-        ? `<div style="display:flex;justify-content:space-between;font-size:10.5px;font-weight:700;margin-top:2px;">
-             <span style="font-size:9.5px;text-transform:uppercase;letter-spacing:0.08em;color:#333;">Discount</span>
+        ? `<div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;margin-top:2px;">
+             <span style="font-size:9.5px;text-transform:uppercase;letter-spacing:0.08em;">Discount</span>
              <span>-${formatReceiptRs(receipt.discount)}</span>
            </div>`
         : ''
     }
     <div class="total-bar">
-      <span style="font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.16em;">Total</span>
-      <span style="font-size:16px;font-weight:800;line-height:1;">${formatReceiptRs(receipt.total)}</span>
+      <span style="font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.16em;">Total</span>
+      <span style="font-size:17px;font-weight:800;line-height:1;">${formatReceiptRs(receipt.total)}</span>
     </div>
   </div>
 
   ${
     policyLines.length > 0
       ? `<div class="policy-card" dir="rtl" lang="ur">
-           <div style="font-weight:700;font-size:12.5px;border-bottom:1px solid #666;padding-bottom:3px;margin-bottom:4px;">ریٹرن / ایکسچینج پالیسی</div>
+           <div style="font-weight:700;font-size:13px;line-height:2.0;">ریٹرن / ایکسچینج پالیسی</div>
+           <div class="policy-sep"></div>
            ${policyHtml}
          </div>`
       : ''
   }
 
   <div class="footer">
-    <div style="font-size:10px;font-weight:800;letter-spacing:0.02em;">Thank you for shopping with us!</div>
-    <div style="margin-top:3px;font-size:8.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.18em;color:#333;">— ${escHtml(settings.shortName)} —</div>
+    <div style="font-size:10.5px;font-weight:800;">Thank you for shopping with us!</div>
+    <div style="margin-top:3px;font-size:8.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.18em;">— ${escHtml(settings.shortName)} —</div>
   </div>
 </body>
 </html>`

@@ -423,14 +423,14 @@ export function SettingsTab({
           <div>
             <div className="mb-1 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
               <span>Receipt Logo Size</span>
-              <span className="tabular-nums text-slate-900">{settings.logoSizePx || 215} px</span>
+              <span className="tabular-nums text-slate-900">{settings.logoSizePx || 290} px</span>
             </div>
             <input
               type="range"
               min={80}
-              max={260}
+              max={340}
               step={5}
-              value={settings.logoSizePx || 215}
+              value={settings.logoSizePx || 290}
               onChange={(e) => onUpdateSettings({ logoSizePx: Number(e.target.value) })}
               aria-label="Receipt logo size in pixels"
               className="h-8 w-full accent-teal-700"

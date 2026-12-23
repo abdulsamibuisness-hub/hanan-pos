@@ -105,9 +105,40 @@ function canvasToEscPosRaster(
   const bytesPerRow = width / 8
   const imgData = ctx.getImageData(0, 0, width, height).data
 
-  const threshold = 185
+  const threshold = 212
   const sliceHeight = 180
   let blackDots = 0
+  let firstDarkRow = -1
+  let lastDarkRow = -1
+
+  // Pre-scan vertical bounds so ZERO leading blank rows waste paper above the logo
+  for (let y = 0; y < height; y++) {
+    let rowHasDark = false
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4
+      const a = imgData[idx + 3] / 255
+      const wr = imgData[idx] * a + 255 * (1 - a)
+      const wg = imgData[idx + 1] * a + 255 * (1 - a)
+      const wb = imgData[idx + 2] * a + 255 * (1 - a)
+      const lum = 0.299 * wr + 0.587 * wg + 0.114 * wb
+      if (lum < threshold) {
+        rowHasDark = true
+        break
+      }
+    }
+    if (rowHasDark) {
+      if (firstDarkRow === -1) firstDarkRow = y
+      lastDarkRow = y
+    }
+  }
+
+  if (firstDarkRow === -1) {
+    return { bytes: new Uint8Array(0), blackDots: 0 }
+  }
+
+  const yMin = Math.max(0, firstDarkRow - 2)
+  const yMax = Math.min(height, lastDarkRow + 4)
+
   const chunks: Uint8Array[] = []
 
   // Initialize printer
@@ -117,8 +148,8 @@ function canvasToEscPosRaster(
   // Zero line spacing between raster slices so there are no horizontal white gaps
   chunks.push(new Uint8Array([ESC, 0x33, 0x00]))
 
-  for (let yStart = 0; yStart < height; yStart += sliceHeight) {
-    const h = Math.min(sliceHeight, height - yStart)
+  for (let yStart = yMin; yStart < yMax; yStart += sliceHeight) {
+    const h = Math.min(sliceHeight, yMax - yStart)
     const header = new Uint8Array([
       GS,
       0x76,
@@ -161,9 +192,9 @@ function canvasToEscPosRaster(
     chunks.push(raster)
   }
 
-  // Restore default line spacing and feed 4 lines past cutter
+  // Restore default line spacing and feed 3 lines past cutter
   chunks.push(new Uint8Array([ESC, 0x32]))
-  chunks.push(new Uint8Array([ESC, 0x64, 0x04]))
+  chunks.push(new Uint8Array([ESC, 0x64, 0x03]))
 
   // Open Cash Drawer (ESC p m t1 t2)
   if (settings.printer.openDrawer) {

@@ -35,7 +35,7 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   ditherThreshold: 210,
   ditherMode: 'threshold',
   showLogoOnReceipt: true,
-  logoSizePx: 215,
+  logoSizePx: 290,
   salesmen: DEFAULT_SALESMEN,
   defaultSalesman: 'Abdul Rehman',
   requireApprovalBeforePrint: true,
