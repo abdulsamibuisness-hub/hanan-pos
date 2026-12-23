@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from '@capacitor/core'
 import type { PaperWidthMm, PrintResult, PrinterConfig, Receipt, ShopSettings } from '../types'
 import { formatDateTime, formatRs } from './format'
 
@@ -170,15 +171,19 @@ export function buildEscPosReceipt(
 }
 
 interface NativeTcpBridge {
-  sendEscPos?: (payload: { host: string; port: number; bytes: number[] }) => Promise<void>
+  sendEscPos: (payload: { host: string; port: number; bytes: number[] }) => Promise<void>
 }
 
+const NativeThermalPrinter = registerPlugin<NativeTcpBridge>('ThermalPrinter')
+
 function getNativeBridge(): NativeTcpBridge | undefined {
+  if (Capacitor.isNativePlatform()) {
+    return NativeThermalPrinter
+  }
   const w = window as unknown as {
-    Capacitor?: { Plugins?: { ThermalPrinter?: NativeTcpBridge } }
     HananThermalBridge?: NativeTcpBridge
   }
-  return w.Capacitor?.Plugins?.ThermalPrinter ?? w.HananThermalBridge
+  return w.HananThermalBridge
 }
 
 export async function printViaLanOrFallback(
