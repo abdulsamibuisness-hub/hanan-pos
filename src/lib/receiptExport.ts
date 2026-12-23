@@ -22,17 +22,22 @@ export function buildReceiptPlainText(receipt: Receipt, settings: ShopSettings):
       const base =
         i.price > 0
           ? `${i.name}  (${i.qty} x ${Math.round(i.price)}) = ${formatRs(i.price * i.qty)}`
-          : `${i.name}  (Qty: ${i.qty})`
-      return i.showWarranty && i.warranty?.trim() ? `${base} [W: ${i.warranty.trim()}]` : base
+          : i.qty > 1
+            ? `${i.name}  (QTY ${i.qty})`
+            : i.name
+      return i.showWarranty && i.warranty?.trim() ? `${base} [Warranty: ${i.warranty.trim()}]` : base
     }),
     '--------------------------------',
-    `Subtotal: ${formatRs(receipt.subtotal)}`,
   ]
-  if (receipt.discount > 0) {
+  const hasPricedItems = receipt.items.some((i) => i.price > 0)
+  if (hasPricedItems && receipt.discount > 0) {
+    lines.push(`Subtotal: ${formatRs(receipt.subtotal)}`)
     lines.push(`Discount: - ${formatRs(receipt.discount)}`)
   }
-  lines.push(`*GRAND TOTAL: ${formatRs(receipt.total)}*`)
-  lines.push('--------------------------------')
+  if (receipt.total > 0 || hasPricedItems) {
+    lines.push(`*GRAND TOTAL: ${formatRs(receipt.total)}*`)
+    lines.push('--------------------------------')
+  }
   if (settings.urduPolicy) {
     lines.push(settings.urduPolicy)
   }

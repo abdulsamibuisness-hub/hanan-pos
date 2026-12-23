@@ -152,9 +152,10 @@ export function RegisterTab({
     [cart],
   )
   const totalPcs = useMemo(() => cart.reduce((sum, i) => sum + i.qty, 0), [cart])
-  const effectiveTotal =
-    customTotal !== null ? Math.max(0, Math.min(customTotal, subtotal)) : subtotal
-  const discount = Math.max(0, subtotal - effectiveTotal)
+  const effectiveTotal = customTotal !== null ? Math.max(0, customTotal) : subtotal
+  const discount =
+    customTotal !== null && customTotal < subtotal ? Math.max(0, subtotal - customTotal) : 0
+  const receiptSubtotal = effectiveTotal > subtotal ? effectiveTotal : subtotal
 
   const liveReceipt: Receipt = useMemo(
     () => ({
@@ -165,7 +166,7 @@ export function RegisterTab({
       salesman: salesman || settings.salesmen[0] || 'Staff',
       paymentMethod,
       items: cart,
-      subtotal,
+      subtotal: receiptSubtotal,
       discount,
       total: effectiveTotal,
       status: 'Saved',
@@ -178,7 +179,7 @@ export function RegisterTab({
       salesman,
       paymentMethod,
       cart,
-      subtotal,
+      receiptSubtotal,
       discount,
       effectiveTotal,
       settings,
@@ -203,11 +204,8 @@ export function RegisterTab({
       return
     }
     const target = Math.max(0, Math.round(sanitizeNumberInput(raw)))
-    if (target >= subtotal) {
-      onChangeCustomTotal(null)
-    } else {
-      onChangeCustomTotal(target)
-    }
+    // Allow lump-sum Grand Total even when item prices are 0 (target > subtotal)
+    onChangeCustomTotal(target)
   }
 
   const renderBillAndReceiptBody = (isMobileDrawer: boolean) => (
@@ -633,9 +631,10 @@ export function RegisterTab({
                     inputMode="numeric"
                     min="0"
                     aria-label="Custom Grand Total"
-                    value={effectiveTotal === 0 && cart.length === 0 ? 0 : effectiveTotal}
+                    value={customTotal !== null ? customTotal : effectiveTotal > 0 ? effectiveTotal : ''}
+                    placeholder="0"
                     onChange={(e) => handleGrandTotalInput(e.target.value)}
-                    className="tabular-nums w-20 bg-transparent text-right text-base font-extrabold text-[#1C211E] focus:outline-none"
+                    className="tabular-nums w-24 bg-transparent text-right text-base font-extrabold text-[#1C211E] placeholder:text-[#757E78] focus:outline-none"
                   />
                 </div>
               </div>

@@ -144,12 +144,12 @@ export function buildEscPosReceipt(
     chunks.push(new Uint8Array([ESC, 0x45, 0x00]))
     chunks.push(encodeText(rule))
 
-    // Numbered 2-row items
+    // Numbered items — hide price/amount line completely when item.price <= 0
+    const hasPricedItems = receipt.items.some((i) => i.price > 0)
     receipt.items.forEach((item, idx) => {
       const num = String(idx + 1).padStart(2, '0')
+      const hasPrice = item.price > 0
       const lineAmt = Math.round(item.price * item.qty)
-      const rateStr = item.price > 0 ? formatRs(item.price) : 'Rs 0'
-      const amtStr = lineAmt > 0 ? formatRs(lineAmt) : 'Rs 0'
       chunks.push(new Uint8Array([ESC, 0x45, 0x01]))
       for (const line of wordWrap(`${num}. ${item.name}`, cols)) {
         chunks.push(encodeText(`${line}\n`))
@@ -158,25 +158,35 @@ export function buildEscPosReceipt(
       if (item.showWarranty && item.warranty?.trim()) {
         chunks.push(encodeText(`    Warranty: ${item.warranty.trim().slice(0, cols - 14)}\n`))
       }
-      chunks.push(encodeText(twoCol(`    ${rateStr} x ${item.qty}`, amtStr, cols) + '\n'))
+      if (hasPrice) {
+        chunks.push(encodeText(twoCol(`    ${formatRs(item.price)}  QTY ${item.qty}`, formatRs(lineAmt), cols) + '\n'))
+      } else if (item.qty > 1) {
+        chunks.push(encodeText(twoCol('', `QTY ${item.qty}`, cols) + '\n'))
+      }
     })
 
     const totalQty = receipt.items.reduce((s, i) => s + (Number(i.qty) || 0), 0)
     chunks.push(encodeText(rule))
+    const showSub = hasPricedItems && receipt.subtotal > 0 && (receipt.discount > 0 || receipt.subtotal !== receipt.total)
     chunks.push(
       encodeText(
-        twoCol(`Items: ${receipt.items.length} (${totalQty} qty)`, `Sub: ${formatRs(receipt.subtotal)}`, cols) +
-          '\n',
+        twoCol(
+          `Items: ${receipt.items.length} (${totalQty} qty)`,
+          showSub ? `Sub: ${formatRs(receipt.subtotal)}` : '',
+          cols,
+        ) + '\n',
       ),
     )
-    if (receipt.discount > 0) {
+    if (receipt.discount > 0 && hasPricedItems) {
       chunks.push(encodeText(twoCol('Discount', `- ${formatRs(receipt.discount)}`, cols) + '\n'))
     }
-    chunks.push(encodeText(heavyRule))
-    chunks.push(new Uint8Array([ESC, 0x45, 0x01, GS, 0x21, 0x01]))
-    chunks.push(encodeText(twoCol('TOTAL', formatRs(receipt.total), cols) + '\n'))
-    chunks.push(new Uint8Array([GS, 0x21, 0x00, ESC, 0x45, 0x00]))
-    chunks.push(encodeText(heavyRule))
+    if (receipt.total > 0 || hasPricedItems) {
+      chunks.push(encodeText(heavyRule))
+      chunks.push(new Uint8Array([ESC, 0x45, 0x01, GS, 0x21, 0x01]))
+      chunks.push(encodeText(twoCol('TOTAL', formatRs(receipt.total), cols) + '\n'))
+      chunks.push(new Uint8Array([GS, 0x21, 0x00, ESC, 0x45, 0x00]))
+      chunks.push(encodeText(heavyRule))
+    }
   }
 
   // Footer

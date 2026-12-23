@@ -862,7 +862,9 @@ export function App() {
   const buildCurrentReceipt = useCallback(
     (status: ReceiptStatus): Receipt => {
       const subtotal = Math.round(cart.reduce((s, i) => s + i.price * i.qty, 0))
-      const total = customTotal !== null ? Math.max(0, Math.min(customTotal, subtotal)) : subtotal
+      const total = customTotal !== null ? Math.max(0, Math.round(customTotal)) : subtotal
+      const discount = total < subtotal ? Math.max(0, subtotal - total) : 0
+      const receiptSubtotal = total > subtotal ? total : subtotal
       return {
         id: generateId('rcp'),
         invoiceNumber: nextInvoiceNumber,
@@ -876,8 +878,8 @@ export function App() {
           warranty: i.showWarranty && i.warranty?.trim() ? i.warranty.trim() : undefined,
           showWarranty: i.showWarranty && i.warranty?.trim() ? true : undefined,
         })),
-        subtotal,
-        discount: Math.max(0, subtotal - total),
+        subtotal: receiptSubtotal,
+        discount,
         total,
         status,
         paperWidthMm: settings.paper.widthMm,

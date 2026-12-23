@@ -166,94 +166,124 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
           </div>
         )}
 
-        {/* Solid Black 3-Column Header Bar (ITEM | QTY | AMOUNT) — never wraps */}
-        <div className="mt-2.5 grid grid-cols-[1fr_64px_86px] items-center rounded-md bg-black px-2.5 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.12em] text-white">
-          <span className="whitespace-nowrap text-left">Item</span>
-          <span className="whitespace-nowrap text-center">Qty</span>
-          <span className="whitespace-nowrap text-right">Amount</span>
-        </div>
+        {/* Solid Black Header Bar — 3-col if any item has a price, clean single heading otherwise */}
+        {(() => {
+          const hasPricedItems = receipt.items.some((i) => i.price > 0)
+          const showSubtotal = hasPricedItems && receipt.subtotal > 0 && (receipt.discount > 0 || receipt.subtotal !== receipt.total)
+          const showTotalBar = receipt.total > 0 || hasPricedItems
 
-        {/* Numbered Line Items — BIG Item Name + Separate Rate / QTY / Amount Columns */}
-        {receipt.items.length === 0 ? (
-          <div className="py-5 text-center text-[11px] font-medium text-neutral-500">
-            No items added yet
-          </div>
-        ) : (
-          <div className="divide-y divide-dashed divide-black/60 px-0.5 py-0.5">
-            {receipt.items.map((item, idx) => {
-              const amount = item.price * item.qty
-              const itemNo = String(idx + 1).padStart(2, '0')
-              return (
-                <div key={item.id} className="py-2 text-black">
-                  {/* Line 1: Bold Large Item Name */}
-                  <div className="flex items-start gap-1.5">
-                    <span className="tabular-nums mt-[2px] shrink-0 text-[10.5px] font-extrabold text-black">
-                      {itemNo}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className={`break-words font-extrabold leading-snug text-black ${
-                          isNarrow ? 'text-[13.5px]' : 'text-[15px]'
-                        }`}
-                      >
-                        {item.name}
-                      </div>
-                      {item.showWarranty && item.warranty?.trim() && (
-                        <div className="mt-0.5 inline-block rounded border border-black px-1.5 py-px text-[9.5px] font-bold leading-tight text-black">
-                          Warranty: {item.warranty.trim()}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Line 2: Separate Rate | QTY Pill | Line Amount */}
-                  <div className="tabular-nums mt-1.5 grid grid-cols-[1fr_64px_86px] items-center pl-4">
-                    <span className="text-left text-[12px] font-bold text-black">
-                      {formatReceiptRs(item.price)}
-                    </span>
-                    <span className="flex justify-center">
-                      <span className="whitespace-nowrap rounded border-[1.25px] border-black px-2 py-px text-[11px] font-extrabold leading-tight text-black">
-                        QTY {item.qty}
-                      </span>
-                    </span>
-                    <span className="text-right text-[13.5px] font-extrabold text-black">
-                      {formatReceiptRs(amount)}
-                    </span>
-                  </div>
+          return (
+            <>
+              {hasPricedItems ? (
+                <div className="mt-2.5 grid grid-cols-[1fr_64px_86px] items-center rounded-md bg-black px-2.5 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.12em] text-white">
+                  <span className="whitespace-nowrap text-left">Item</span>
+                  <span className="whitespace-nowrap text-center">Qty</span>
+                  <span className="whitespace-nowrap text-right">Amount</span>
                 </div>
-              )
-            })}
-          </div>
-        )}
+              ) : (
+                <div className="mt-2.5 flex items-center justify-between rounded-md bg-black px-2.5 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.12em] text-white">
+                  <span className="whitespace-nowrap">Item List</span>
+                  <span className="whitespace-nowrap">{receipt.items.length} Items</span>
+                </div>
+              )}
 
-        {/* Totals Section */}
-        <div className="mt-1 border-t-[1.75px] border-black pt-2 text-black">
-          <div className="flex items-center justify-between text-[11.5px] font-extrabold">
-            <span className="whitespace-nowrap text-[10px] uppercase tracking-[0.08em]">
-              Items: {receipt.items.length} ({totalQty} qty)
-            </span>
-            <span className="tabular-nums whitespace-nowrap">
-              Subtotal: {formatReceiptRs(receipt.subtotal)}
-            </span>
-          </div>
+              {/* Numbered Line Items — hide all price/Rs/0x1 text when item.price <= 0 */}
+              {receipt.items.length === 0 ? (
+                <div className="py-5 text-center text-[11px] font-medium text-neutral-500">
+                  No items added yet
+                </div>
+              ) : (
+                <div className="divide-y divide-dashed divide-black/60 px-0.5 py-0.5">
+                  {receipt.items.map((item, idx) => {
+                    const hasPrice = item.price > 0
+                    const amount = item.price * item.qty
+                    const itemNo = String(idx + 1).padStart(2, '0')
+                    return (
+                      <div key={item.id} className="py-2 text-black">
+                        {/* Line 1: Bold Large Item Name */}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 flex-1 items-start gap-1.5">
+                            <span className="tabular-nums mt-[2px] shrink-0 text-[10.5px] font-extrabold text-black">
+                              {itemNo}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div
+                                className={`break-words font-extrabold leading-snug text-black ${
+                                  isNarrow ? 'text-[14px]' : 'text-[15.5px]'
+                                }`}
+                              >
+                                {item.name}
+                              </div>
+                              {item.showWarranty && item.warranty?.trim() && (
+                                <div className="mt-1 inline-block whitespace-nowrap rounded border border-black px-1.5 py-px text-[9.5px] font-bold leading-tight text-black">
+                                  Warranty: {item.warranty.trim()}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          {!hasPrice && item.qty > 1 && (
+                            <span className="shrink-0 whitespace-nowrap rounded border-[1.25px] border-black px-2 py-0.5 text-[11px] font-extrabold leading-tight text-black">
+                              QTY {item.qty}
+                            </span>
+                          )}
+                        </div>
 
-          {receipt.discount > 0 && (
-            <div className="mt-1 flex items-center justify-between text-[11.5px] font-extrabold">
-              <span className="text-[10px] uppercase tracking-[0.08em]">Discount</span>
-              <span className="tabular-nums">-{formatReceiptRs(receipt.discount)}</span>
-            </div>
-          )}
+                        {/* Line 2: ONLY shown when item has a price (> 0) */}
+                        {hasPrice && (
+                          <div className="tabular-nums mt-1.5 grid grid-cols-[1fr_64px_86px] items-center pl-4">
+                            <span className="text-left text-[12px] font-bold text-black">
+                              {formatReceiptRs(item.price)}
+                            </span>
+                            <span className="flex justify-center">
+                              <span className="whitespace-nowrap rounded border-[1.25px] border-black px-2 py-px text-[11px] font-extrabold leading-tight text-black">
+                                QTY {item.qty}
+                              </span>
+                            </span>
+                            <span className="text-right text-[13.5px] font-extrabold text-black">
+                              {formatReceiptRs(amount)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
 
-          {/* Bold Inverted Grand Total Pill */}
-          <div className="mt-2 flex items-center justify-between rounded-lg bg-black px-3 py-2 text-white">
-            <span className="whitespace-nowrap text-[11px] font-extrabold uppercase tracking-[0.16em]">
-              Total
-            </span>
-            <span className="tabular-nums whitespace-nowrap text-[18px] font-extrabold tracking-tight leading-none">
-              {formatReceiptRs(receipt.total)}
-            </span>
-          </div>
-        </div>
+              {/* Totals Section */}
+              <div className="mt-1 border-t-[1.75px] border-black pt-2 text-black">
+                <div className="flex items-center justify-between text-[11.5px] font-extrabold">
+                  <span className="whitespace-nowrap text-[10px] uppercase tracking-[0.08em]">
+                    Items: {receipt.items.length} ({totalQty} qty)
+                  </span>
+                  {showSubtotal && (
+                    <span className="tabular-nums whitespace-nowrap">
+                      Subtotal: {formatReceiptRs(receipt.subtotal)}
+                    </span>
+                  )}
+                </div>
+
+                {receipt.discount > 0 && hasPricedItems && (
+                  <div className="mt-1 flex items-center justify-between text-[11.5px] font-extrabold">
+                    <span className="text-[10px] uppercase tracking-[0.08em]">Discount</span>
+                    <span className="tabular-nums">-{formatReceiptRs(receipt.discount)}</span>
+                  </div>
+                )}
+
+                {showTotalBar && (
+                  <div className="mt-2 flex items-center justify-between rounded-lg bg-black px-3 py-2 text-white">
+                    <span className="whitespace-nowrap text-[11px] font-extrabold uppercase tracking-[0.16em]">
+                      Total
+                    </span>
+                    <span className="tabular-nums whitespace-nowrap text-[18px] font-extrabold tracking-tight leading-none">
+                      {formatReceiptRs(receipt.total)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </>
+          )
+        })()}
 
         {/* Framed Urdu Return / Exchange Policy Card — generous Nastaliq clearance */}
         {policyLines.length > 0 && (

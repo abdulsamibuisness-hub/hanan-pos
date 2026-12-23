@@ -76,28 +76,44 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
     .map((l) => l.trim())
     .filter(Boolean)
 
+  const hasPricedItems = receipt.items.some((i) => i.price > 0)
+  const showSubtotal =
+    hasPricedItems && receipt.subtotal > 0 && (receipt.discount > 0 || receipt.subtotal !== receipt.total)
+  const showTotalBar = receipt.total > 0 || hasPricedItems
+
   const itemsHtml = receipt.items
     .map((item, idx) => {
+      const hasPrice = item.price > 0
       const amount = item.price * item.qty
       const itemNo = String(idx + 1).padStart(2, '0')
       const warrantyHtml =
         item.showWarranty && item.warranty?.trim()
-          ? `<div style="display:inline-block;margin-top:2px;border:1px solid #000;border-radius:3px;padding:0 5px;font-size:9px;font-weight:700;">Warranty: ${escHtml(item.warranty.trim())}</div>`
+          ? `<div style="display:inline-block;margin-top:3px;border:1px solid #000;border-radius:3px;padding:0 5px;font-size:9px;font-weight:700;white-space:nowrap;">Warranty: ${escHtml(item.warranty.trim())}</div>`
           : ''
+      const qtyPillRight =
+        !hasPrice && item.qty > 1
+          ? `<span style="flex-shrink:0;border:1.25px solid #000;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:800;white-space:nowrap;">QTY ${item.qty}</span>`
+          : ''
+      const priceRowHtml = hasPrice
+        ? `<div style="display:grid;grid-template-columns:1fr 62px 82px;align-items:center;margin-top:4px;padding-left:16px;">
+             <span style="font-size:11.5px;font-weight:700;text-align:left;">${formatReceiptRs(item.price)}</span>
+             <span style="text-align:center;"><span style="display:inline-block;border:1.25px solid #000;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:800;white-space:nowrap;">QTY ${item.qty}</span></span>
+             <span style="font-size:13px;font-weight:800;text-align:right;">${formatReceiptRs(amount)}</span>
+           </div>`
+        : ''
       return `
         <div style="padding:7px 0;border-bottom:1px dashed #333;">
-          <div style="display:flex;align-items:flex-start;gap:5px;">
-            <span style="font-size:10px;font-weight:800;margin-top:2px;flex-shrink:0;">${itemNo}</span>
-            <div style="flex:1;min-width:0;">
-              <div style="font-weight:800;font-size:${widthMm === 58 ? '13px' : '14.5px'};word-break:break-word;line-height:1.25;">${escHtml(item.name)}</div>
-              ${warrantyHtml}
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:6px;">
+            <div style="display:flex;align-items:flex-start;gap:5px;flex:1;min-width:0;">
+              <span style="font-size:10px;font-weight:800;margin-top:2px;flex-shrink:0;">${itemNo}</span>
+              <div style="flex:1;min-width:0;">
+                <div style="font-weight:800;font-size:${widthMm === 58 ? '13.5px' : '15px'};word-break:break-word;line-height:1.25;">${escHtml(item.name)}</div>
+                ${warrantyHtml}
+              </div>
             </div>
+            ${qtyPillRight}
           </div>
-          <div style="display:grid;grid-template-columns:1fr 62px 82px;align-items:center;margin-top:4px;padding-left:16px;">
-            <span style="font-size:11.5px;font-weight:700;text-align:left;">${formatReceiptRs(item.price)}</span>
-            <span style="text-align:center;"><span style="display:inline-block;border:1.25px solid #000;border-radius:4px;padding:1px 6px;font-size:10px;font-weight:800;white-space:nowrap;">QTY ${item.qty}</span></span>
-            <span style="font-size:13px;font-weight:800;text-align:right;">${formatReceiptRs(amount)}</span>
-          </div>
+          ${priceRowHtml}
         </div>`
     })
     .join('')
@@ -254,31 +270,42 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
       : ''
   }
 
-  <div class="inv-bar">
-    <span style="text-align:left;">Item</span>
-    <span style="text-align:center;">Qty</span>
-    <span style="text-align:right;">Amount</span>
-  </div>
+  ${
+    hasPricedItems
+      ? `<div class="inv-bar">
+           <span style="text-align:left;">Item</span>
+           <span style="text-align:center;">Qty</span>
+           <span style="text-align:right;">Amount</span>
+         </div>`
+      : `<div style="margin-top:8px;background:#000;color:#fff;border-radius:5px;padding:5px 8px;display:flex;justify-content:space-between;font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.11em;white-space:nowrap;">
+           <span>Item List</span>
+           <span>${receipt.items.length} Items</span>
+         </div>`
+  }
 
   <div style="padding:0 1px;">${itemsHtml}</div>
 
   <div style="margin-top:4px;border-top:1.75px solid #000;padding-top:6px;">
     <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;">
       <span style="font-size:9.5px;text-transform:uppercase;letter-spacing:0.08em;white-space:nowrap;">Items: ${receipt.items.length} (${totalQty} qty)</span>
-      <span style="white-space:nowrap;">Subtotal: ${formatReceiptRs(receipt.subtotal)}</span>
+      ${showSubtotal ? `<span style="white-space:nowrap;">Subtotal: ${formatReceiptRs(receipt.subtotal)}</span>` : ''}
     </div>
     ${
-      receipt.discount > 0
+      receipt.discount > 0 && hasPricedItems
         ? `<div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;margin-top:2px;">
              <span style="font-size:9.5px;text-transform:uppercase;letter-spacing:0.08em;">Discount</span>
              <span>-${formatReceiptRs(receipt.discount)}</span>
            </div>`
         : ''
     }
-    <div class="total-bar">
-      <span style="font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.16em;">Total</span>
-      <span style="font-size:17px;font-weight:800;line-height:1;">${formatReceiptRs(receipt.total)}</span>
-    </div>
+    ${
+      showTotalBar
+        ? `<div class="total-bar">
+             <span style="font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.16em;">Total</span>
+             <span style="font-size:17px;font-weight:800;line-height:1;">${formatReceiptRs(receipt.total)}</span>
+           </div>`
+        : ''
+    }
   </div>
 
   ${
