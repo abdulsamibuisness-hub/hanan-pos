@@ -717,11 +717,44 @@ export function App() {
   )
 
   const handleAddCartItems = useCallback(
-    (items: CartItem[]) => {
-      setCart((prev) => [...prev, ...items])
-      showToast(`Added ${items.length} item${items.length > 1 ? 's' : ''} to bill`, 'success')
+    (
+      items: CartItem[],
+      saveOptions?: {
+        saveToCatalog: boolean
+        defaultCategory: string
+        categoriesById: Record<string, string>
+      },
+    ) => {
+      let savedCount = 0
+      const updatedItems = items.map((cartItem) => {
+        if (saveOptions?.saveToCatalog && !cartItem.itemId && cloudRole !== 'staff') {
+          const now = Date.now()
+          const catItem: CatalogItem = {
+            id: generateId('itm'),
+            name: cartItem.name,
+            category: saveOptions.categoriesById[cartItem.id] || saveOptions.defaultCategory || 'Crockery',
+            sku: `BK-${String(now).slice(-4)}-${savedCount + 1}`,
+            price: cartItem.price,
+            updatedAt: now + savedCount,
+          }
+          savedCount++
+          setCatalog((prev) => [catItem, ...prev])
+          if (userRef.current && roleRef.current === 'owner') {
+            void upsertCloudItem(catItem, userRef.current.uid).catch(() => {})
+          }
+          return { ...cartItem, itemId: catItem.id }
+        }
+        return cartItem
+      })
+      setCart((prev) => [...prev, ...updatedItems])
+      showToast(
+        savedCount > 0
+          ? `Added ${items.length} to bill & saved ${savedCount} new item${savedCount > 1 ? 's' : ''} to catalog!`
+          : `Added ${items.length} item${items.length > 1 ? 's' : ''} to bill`,
+        'success',
+      )
     },
-    [showToast],
+    [cloudRole, showToast],
   )
 
   const handleQuickAddItem = useCallback(
@@ -1430,6 +1463,7 @@ export function App() {
             settings={settings}
             onAddCatalogItem={handleAddCatalogItem}
             onAddCartItems={handleAddCartItems}
+            canSaveToCatalog={!isStaffReadOnly}
             onQuickAddItem={handleQuickAddItem}
             onUpdateCartItem={handleUpdateCartItem}
             onRemoveCartItem={handleRemoveCartItem}

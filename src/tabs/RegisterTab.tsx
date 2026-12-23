@@ -46,7 +46,11 @@ interface RegisterTabProps {
   requiresApproval?: boolean
   settings: ShopSettings
   onAddCatalogItem: (item: CatalogItem) => void
-  onAddCartItems: (items: CartItem[]) => void
+  onAddCartItems: (
+    items: CartItem[],
+    saveOptions?: { saveToCatalog: boolean; defaultCategory: string; categoriesById: Record<string, string> },
+  ) => void
+  canSaveToCatalog?: boolean
   onQuickAddItem: (payload: {
     name: string
     price: number
@@ -87,6 +91,7 @@ export function RegisterTab({
   settings,
   onAddCatalogItem,
   onAddCartItems,
+  canSaveToCatalog = true,
   onQuickAddItem,
   onUpdateCartItem,
   onRemoveCartItem,
@@ -1001,9 +1006,10 @@ export function RegisterTab({
       <BulkAddModal
         open={bulkOpen}
         catalog={catalog}
+        canSaveToCatalog={canSaveToCatalog}
         onClose={() => setBulkOpen(false)}
-        onAddItems={(items) => {
-          onAddCartItems(items)
+        onAddItems={(items, saveOptions) => {
+          onAddCartItems(items, saveOptions)
           if (window.innerWidth < 1024) setDrawerOpen(true)
         }}
       />
