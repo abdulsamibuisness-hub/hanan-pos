@@ -1,16 +1,41 @@
+import { onAuthStateChanged, type User } from 'firebase/auth'
+import type { Unsubscribe } from 'firebase/firestore'
 import {
+  Cloud,
+  CloudOff,
   Package,
   Printer,
   ReceiptText,
   Settings,
   ShoppingCart,
-  WifiOff,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PrintQueueModal } from './components/modals/PrintQueueModal'
 import { Toast, type ToastMessage } from './components/Toast'
+import {
+  createCloudReceipt,
+  deleteCloudHeldBill,
+  deleteCloudItem,
+  deleteCloudReceipt,
+  deleteStaffInvite,
+  resolveUserShopRole,
+  saveCloudShopConfig,
+  saveStaffInvite,
+  subscribeHeldBills,
+  subscribeItems,
+  subscribeReceipts,
+  subscribeShopConfig,
+  subscribeStaffInvites,
+  syncLocalItemsAndConfigToCloud,
+  toggleStaffInviteActive,
+  updateCloudReceiptStatus,
+  upsertCloudHeldBill,
+  upsertCloudItem,
+  upsertUserProfiles,
+} from './lib/cloudSync'
 import { ditherImageToMonochrome } from './lib/dithering'
 import { printViaLanOrFallback } from './lib/escpos'
+import { auth, signInWithGooglePopup, signOutFirebase } from './lib/firebase'
 import { formatInvoiceNumber, generateId } from './lib/format'
 import { shareReceiptImage } from './lib/receiptExport'
 import { DEFAULT_SETTINGS } from './lib/seedData'
@@ -30,12 +55,14 @@ import { SettingsTab } from './tabs/SettingsTab'
 import type {
   CartItem,
   CatalogItem,
+  CloudRole,
   HeldBill,
   PaymentMethod,
   PrintJob,
   Receipt,
   ReceiptStatus,
   ShopSettings,
+  StaffInvite,
   TabId,
 } from './types'
 
@@ -54,6 +81,14 @@ export function App() {
   const [heldBills, setHeldBills] = useState<HeldBill[]>([])
   const [settings, setSettings] = useState<ShopSettings>(DEFAULT_SETTINGS)
 
+  // Firebase Auth & Cloud Sync State
+  const [user, setUser] = useState<User | null>(null)
+  const [cloudRole, setCloudRole] = useState<CloudRole>('signed-out')
+  const [assignedSalesman, setAssignedSalesman] = useState<string | undefined>(undefined)
+  const [staffInvites, setStaffInvites] = useState<StaffInvite[]>([])
+  const [needsExternalBrowser, setNeedsExternalBrowser] = useState(false)
+  const [isSyncingSeed, setIsSyncingSeed] = useState(false)
+
   // Current active bill (draft)
   const [cart, setCart] = useState<CartItem[]>([])
   const [customerName, setCustomerName] = useState<string>('')
@@ -67,6 +102,8 @@ export function App() {
   const processingRef = useRef(false)
   const printJobsRef = useRef<PrintJob[]>([])
   const settingsRef = useRef<ShopSettings>(DEFAULT_SETTINGS)
+  const userRef = useRef<User | null>(null)
+  const roleRef = useRef<CloudRole>('signed-out')
 
   const [isDithering, setIsDithering] = useState(false)
   const [toast, setToast] = useState<ToastMessage | null>(null)
@@ -80,6 +117,11 @@ export function App() {
     settingsRef.current = settings
   }, [settings])
 
+  useEffect(() => {
+    userRef.current = user
+    roleRef.current = cloudRole
+  }, [user, cloudRole])
+
   const showToast = useCallback(
     (text: string, tone: 'success' | 'info' | 'error' = 'info') => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
@@ -88,6 +130,10 @@ export function App() {
     },
     [],
   )
+
+  const isCloudMember = cloudRole === 'owner' || cloudRole === 'staff'
+  const isOwnerCloud = cloudRole === 'owner'
+  const isStaffReadOnly = cloudRole === 'staff'
 
   // Initial offline hydration
   useEffect(() => {
@@ -114,7 +160,104 @@ export function App() {
     }
   }, [])
 
-  // Persist changes to IndexedDB + localStorage
+  // Firebase Auth & scoped Firestore real-time listeners
+  useEffect(() => {
+    let unsubs: Unsubscribe[] = []
+    const cleanupSubs = () => {
+      for (const u of unsubs) u()
+      unsubs = []
+    }
+
+    const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
+      cleanupSubs()
+      setUser(currentUser)
+      if (!currentUser) {
+        setCloudRole('signed-out')
+        setAssignedSalesman(undefined)
+        setStaffInvites([])
+        return
+      }
+
+      const resolved = await resolveUserShopRole(currentUser)
+      setCloudRole(resolved.role)
+      setAssignedSalesman(resolved.salesmanName)
+
+      if (resolved.role !== 'owner' && resolved.role !== 'staff') {
+        showToast('Account pending approval by shop Owner.', 'info')
+        return
+      }
+
+      const ownerFlag = resolved.role === 'owner'
+      if (resolved.salesmanName) {
+        setSalesman(resolved.salesmanName)
+      }
+
+      void upsertUserProfiles(currentUser, resolved.role, resolved.salesmanName).catch(() => {})
+
+      unsubs.push(
+        subscribeItems(
+          (cloudItems) => {
+            if (cloudItems.length > 0) {
+              setCatalog(cloudItems)
+            }
+          },
+          () => showToast('Cloud catalog sync error.', 'error'),
+        ),
+      )
+
+      unsubs.push(
+        subscribeShopConfig((cfg) => {
+          setSettings((prev) => ({
+            ...prev,
+            shopName: cfg.shopName || prev.shopName,
+            shortName: cfg.shortName || prev.shortName,
+            address: cfg.address ?? prev.address,
+            phone: cfg.phone ?? prev.phone,
+            urduPolicy: cfg.urduPolicy ?? prev.urduPolicy,
+            salesmen:
+              Array.isArray(cfg.salesmen) && cfg.salesmen.length > 0
+                ? cfg.salesmen
+                : prev.salesmen,
+            showLogoOnReceipt: cfg.showLogoOnReceipt ?? prev.showLogoOnReceipt,
+            logoSizePx: cfg.logoSizePx ?? prev.logoSizePx,
+            paper: {
+              widthMm: cfg.paperWidthMm ?? prev.paper.widthMm,
+              marginMm: cfg.marginMm ?? prev.paper.marginMm,
+            },
+            printer: {
+              ip: cfg.printerIp ?? prev.printer.ip,
+              port: cfg.printerPort ?? prev.printer.port,
+              autoCut: cfg.autoCut ?? prev.printer.autoCut,
+              openDrawer: cfg.openDrawer ?? prev.printer.openDrawer,
+            },
+          }))
+        }),
+      )
+
+      unsubs.push(
+        subscribeReceipts(currentUser.uid, ownerFlag, (cloudReceipts) => {
+          setReceipts(cloudReceipts)
+        }),
+      )
+
+      unsubs.push(
+        subscribeHeldBills(currentUser.uid, ownerFlag, (cloudHeld) => {
+          setHeldBills(cloudHeld)
+        }),
+      )
+
+      if (ownerFlag) {
+        unsubs.push(subscribeStaffInvites((invites) => setStaffInvites(invites)))
+      }
+    })
+
+    return () => {
+      cleanupSubs()
+      unsubAuth()
+    }
+  }, [showToast])
+
+  // Persist changes to IndexedDB + localStorage (offline cache)
   useEffect(() => {
     if (!hydrated) return
     void saveItems(catalog)
@@ -176,7 +319,7 @@ export function App() {
     }
   }, [hydrated, settings.originalLogoUrl, settings.ditherThreshold, settings.ditherMode])
 
-  // Sequential Print Queue processor (gives a brief cancel window before dispatching TCP print)
+  // Sequential Print Queue processor (brief 700ms cancel buffer before TCP send)
   const processPrintQueue = useCallback(async () => {
     if (processingRef.current) return
     processingRef.current = true
@@ -185,10 +328,8 @@ export function App() {
         const nextJob = printJobsRef.current.find((j) => j.status === 'queued')
         if (!nextJob) break
 
-        // Brief 700ms window so rapid duplicate taps can be seen and canceled before printing
         await new Promise((r) => window.setTimeout(r, 700))
 
-        // Re-check if user canceled it during the buffer window
         const stillQueued = printJobsRef.current.find(
           (j) => j.id === nextJob.id && j.status === 'queued',
         )
@@ -204,7 +345,6 @@ export function App() {
           allowBrowserDialog: false,
         })
 
-        // Update job status
         setPrintJobs((prev) =>
           prev.map((j) =>
             j.id === nextJob.id
@@ -218,13 +358,16 @@ export function App() {
           ),
         )
 
-        // Reflect print result on receipt history if not a test print
         if (!nextJob.isTestPrint) {
           setReceipts((prev) =>
             prev.map((r) =>
               r.id === nextJob.receiptId ? { ...r, status: result.status } : r,
             ),
           )
+          const u = userRef.current
+          if (u && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+            void updateCloudReceiptStatus(nextJob.receiptId, result.status).catch(() => {})
+          }
         }
 
         if (!result.ok) {
@@ -313,6 +456,75 @@ export function App() {
     )
   }, [])
 
+  // Cloud Auth & Staff Actions
+  const handleSignIn = useCallback(async () => {
+    const res = await signInWithGooglePopup()
+    if (res.ok && res.user) {
+      setNeedsExternalBrowser(false)
+      showToast(`Signed in as ${res.user.email}`, 'success')
+    } else {
+      if (res.needsExternalBrowser) setNeedsExternalBrowser(true)
+      showToast(res.errorMessage || 'Sign-in cancelled.', 'info')
+    }
+  }, [showToast])
+
+  const handleSignOut = useCallback(async () => {
+    await signOutFirebase()
+    showToast('Signed out. Local offline mode active.', 'info')
+  }, [showToast])
+
+  const handleSyncSeedToCloud = useCallback(async () => {
+    if (!user || cloudRole !== 'owner') return
+    setIsSyncingSeed(true)
+    try {
+      const count = await syncLocalItemsAndConfigToCloud(catalog, settings, user.uid, false)
+      showToast(`Synced ${count} items & shop settings to cloud!`, 'success')
+    } catch {
+      showToast('Failed to push items to cloud.', 'error')
+    } finally {
+      setIsSyncingSeed(false)
+    }
+  }, [user, cloudRole, catalog, settings, showToast])
+
+  const handleAddStaffInvite = useCallback(
+    async (email: string, salesmanName: string) => {
+      try {
+        await saveStaffInvite({ email, salesmanName, active: true })
+        showToast(`Approved ${salesmanName} (${email})`, 'success')
+      } catch {
+        showToast('Could not approve staff email.', 'error')
+      }
+    },
+    [showToast],
+  )
+
+  const handleToggleStaffInvite = useCallback(
+    async (invite: StaffInvite, active: boolean) => {
+      try {
+        await toggleStaffInviteActive(invite, active)
+        showToast(
+          active ? `Enabled ${invite.salesmanName}` : `Disabled ${invite.salesmanName}`,
+          'info',
+        )
+      } catch {
+        showToast('Could not update staff access.', 'error')
+      }
+    },
+    [showToast],
+  )
+
+  const handleDeleteStaffInvite = useCallback(
+    async (email: string) => {
+      try {
+        await deleteStaffInvite(email)
+        showToast('Removed staff access.', 'info')
+      } catch {
+        showToast('Could not remove staff invite.', 'error')
+      }
+    },
+    [showToast],
+  )
+
   const activeQueueCount = useMemo(
     () => printJobs.filter((j) => j.status === 'queued' || j.status === 'printing').length,
     [printJobs],
@@ -325,9 +537,18 @@ export function App() {
 
   const totalCartPcs = useMemo(() => cart.reduce((s, i) => s + i.qty, 0), [cart])
 
-  const handleUpdateSettings = useCallback((patch: Partial<ShopSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }))
-  }, [])
+  const handleUpdateSettings = useCallback(
+    (patch: Partial<ShopSettings>) => {
+      setSettings((prev) => {
+        const next = { ...prev, ...patch }
+        if (userRef.current && roleRef.current === 'owner') {
+          void saveCloudShopConfig(next).catch(() => {})
+        }
+        return next
+      })
+    },
+    [],
+  )
 
   // Cart Operations
   const handleAddCatalogItem = useCallback(
@@ -372,16 +593,23 @@ export function App() {
     }) => {
       let createdCatalogId: string | undefined
       if (payload.saveToCatalog) {
-        const newItem: CatalogItem = {
-          id: generateId('itm'),
-          name: payload.name,
-          price: payload.price,
-          category: payload.category,
-          sku: `QK-${Date.now().toString().slice(-4)}`,
-          updatedAt: Date.now(),
+        if (cloudRole === 'staff') {
+          showToast('Added to bill (only Owner can save to shared catalog).', 'info')
+        } else {
+          const newItem: CatalogItem = {
+            id: generateId('itm'),
+            name: payload.name,
+            price: payload.price,
+            category: payload.category,
+            sku: `QK-${Date.now().toString().slice(-4)}`,
+            updatedAt: Date.now(),
+          }
+          createdCatalogId = newItem.id
+          setCatalog((prev) => [newItem, ...prev])
+          if (userRef.current && roleRef.current === 'owner') {
+            void upsertCloudItem(newItem, userRef.current.uid).catch(() => {})
+          }
         }
-        createdCatalogId = newItem.id
-        setCatalog((prev) => [newItem, ...prev])
       }
       setCart((prev) => [
         ...prev,
@@ -394,13 +622,13 @@ export function App() {
         },
       ])
       showToast(
-        payload.saveToCatalog
+        payload.saveToCatalog && cloudRole !== 'staff'
           ? `Added & saved "${payload.name}" to catalog`
           : `Added "${payload.name}" to bill`,
         'success',
       )
     },
-    [showToast],
+    [cloudRole, showToast],
   )
 
   const handleUpdateCartItem = useCallback(
@@ -427,6 +655,7 @@ export function App() {
     const nextNum = heldBills.length + 1
     const newHeld: HeldBill = {
       id: generateId('held'),
+      ownerId: userRef.current?.uid,
       label: customerName.trim() || `Held Bill #${nextNum}`,
       customerName: customerName.trim(),
       items: cart.map((i) => ({ ...i })),
@@ -436,20 +665,23 @@ export function App() {
       heldAt: Date.now(),
     }
     setHeldBills((prev) => [newHeld, ...prev])
+    if (userRef.current && isCloudMember) {
+      void upsertCloudHeldBill(newHeld, userRef.current.uid).catch(() => {})
+    }
     setCart([])
     setCustomerName('')
     setCustomTotal(null)
     showToast(`Bill parked in Held Bills (${newHeld.label})`, 'success')
-  }, [cart, heldBills.length, customerName, paymentMethod, salesman, customTotal, showToast])
+  }, [cart, heldBills.length, customerName, paymentMethod, salesman, customTotal, isCloudMember, showToast])
 
   const handleResumeHeldBill = useCallback(
     (bill: HeldBill) => {
       setHeldBills((prev) => {
         const withoutTarget = prev.filter((b) => b.id !== bill.id)
-        // Auto-hold current active cart so nothing is lost
         if (cart.length > 0) {
           const autoParked: HeldBill = {
             id: generateId('held'),
+            ownerId: userRef.current?.uid,
             label: customerName.trim() || `Held Bill #${withoutTarget.length + 1}`,
             customerName: customerName.trim(),
             items: cart.map((i) => ({ ...i })),
@@ -458,10 +690,16 @@ export function App() {
             customTotal,
             heldAt: Date.now(),
           }
+          if (userRef.current && isCloudMember) {
+            void upsertCloudHeldBill(autoParked, userRef.current.uid).catch(() => {})
+          }
           return [autoParked, ...withoutTarget]
         }
         return withoutTarget
       })
+      if (userRef.current && isCloudMember) {
+        void deleteCloudHeldBill(bill.id).catch(() => {})
+      }
       setCart(bill.items.map((i) => ({ ...i })))
       setCustomerName(bill.customerName || '')
       setPaymentMethod(bill.paymentMethod || 'Cash')
@@ -474,15 +712,18 @@ export function App() {
         'success',
       )
     },
-    [cart, customerName, paymentMethod, salesman, customTotal, settings.defaultSalesman, showToast],
+    [cart, customerName, paymentMethod, salesman, customTotal, settings.defaultSalesman, isCloudMember, showToast],
   )
 
   const handleDeleteHeldBill = useCallback(
     (id: string) => {
       setHeldBills((prev) => prev.filter((b) => b.id !== id))
+      if (userRef.current && isCloudMember) {
+        void deleteCloudHeldBill(id).catch(() => {})
+      }
       showToast('Held bill removed.', 'info')
     },
-    [showToast],
+    [isCloudMember, showToast],
   )
 
   const buildCurrentReceipt = useCallback(
@@ -493,6 +734,7 @@ export function App() {
         id: generateId('rcp'),
         invoiceNumber: nextInvoiceNumber,
         createdAt: Date.now(),
+        createdByUid: userRef.current?.uid,
         customerName: customerName.trim() || undefined,
         salesman: salesman || settings.salesmen[0] || 'Staff',
         paymentMethod,
@@ -512,6 +754,9 @@ export function App() {
     (receipt: Receipt, clearAfter: boolean) => {
       setReceipts((prev) => [receipt, ...prev])
       setSettings((prev) => ({ ...prev, nextInvoiceSeq: prev.nextInvoiceSeq + 1 }))
+      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+        void createCloudReceipt(receipt, userRef.current.uid).catch(() => {})
+      }
       if (clearAfter) {
         setCart([])
         setCustomerName('')
@@ -574,6 +819,9 @@ export function App() {
           setReceipts((prev) =>
             prev.map((r) => (r.id === receipt.id ? { ...r, status: 'Shared' } : r)),
           )
+          if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+            void updateCloudReceiptStatus(receipt.id, 'Shared').catch(() => {})
+          }
           showToast(res.message, 'success')
         }
       } catch {
@@ -585,30 +833,51 @@ export function App() {
 
   const handleDeleteReceipt = useCallback(
     (id: string) => {
+      if (cloudRole === 'staff') {
+        showToast('Only the Owner can delete receipts.', 'info')
+        return
+      }
       setReceipts((prev) => prev.filter((r) => r.id !== id))
+      if (userRef.current && roleRef.current === 'owner') {
+        void deleteCloudReceipt(id).catch(() => {})
+      }
       showToast('Receipt removed from history.', 'info')
     },
-    [showToast],
+    [cloudRole, showToast],
   )
 
-  // Catalog Actions
+  // Catalog Actions (Owner manages shared cloud catalog)
   const handleSaveCatalogItem = useCallback(
     (item: CatalogItem) => {
+      if (cloudRole === 'staff') {
+        showToast('Only the Owner can edit shared catalog items.', 'info')
+        return
+      }
       setCatalog((prev) => {
         const exists = prev.some((i) => i.id === item.id)
         return exists ? prev.map((i) => (i.id === item.id ? item : i)) : [item, ...prev]
       })
+      if (userRef.current && roleRef.current === 'owner') {
+        void upsertCloudItem(item, userRef.current.uid).catch(() => {})
+      }
       showToast(`Saved "${item.name}"`, 'success')
     },
-    [showToast],
+    [cloudRole, showToast],
   )
 
   const handleDeleteCatalogItem = useCallback(
     (id: string) => {
+      if (cloudRole === 'staff') {
+        showToast('Only the Owner can delete shared catalog items.', 'info')
+        return
+      }
       setCatalog((prev) => prev.filter((i) => i.id !== id))
+      if (userRef.current && roleRef.current === 'owner') {
+        void deleteCloudItem(id).catch(() => {})
+      }
       showToast('Item deleted from catalog.', 'info')
     },
-    [showToast],
+    [cloudRole, showToast],
   )
 
   const handleTestPrint = useCallback(() => {
@@ -663,10 +932,34 @@ export function App() {
               <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-500">
                 <span className="truncate font-mono">{nextInvoiceNumber}</span>
                 <span>•</span>
-                <span className="inline-flex shrink-0 items-center gap-1 text-emerald-700">
-                  <WifiOff className="h-2.5 w-2.5" />
-                  Offline
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('settings')}
+                  className={`inline-flex shrink-0 items-center gap-1 font-semibold ${
+                    isCloudMember
+                      ? 'text-emerald-700'
+                      : cloudRole === 'pending'
+                        ? 'text-amber-700'
+                        : 'text-slate-500'
+                  }`}
+                >
+                  {isCloudMember ? (
+                    <>
+                      <Cloud className="h-2.5 w-2.5" />
+                      {isOwnerCloud ? 'Synced (Owner)' : 'Synced (Staff)'}
+                    </>
+                  ) : cloudRole === 'pending' ? (
+                    <>
+                      <CloudOff className="h-2.5 w-2.5" />
+                      Pending
+                    </>
+                  ) : (
+                    <>
+                      <CloudOff className="h-2.5 w-2.5" />
+                      Offline
+                    </>
+                  )}
+                </button>
               </div>
             </div>
           </div>
@@ -763,6 +1056,7 @@ export function App() {
         ) : activeTab === 'items' ? (
           <ItemsTab
             catalog={catalog}
+            isReadOnly={isStaffReadOnly}
             onSaveItem={handleSaveCatalogItem}
             onDeleteItem={handleDeleteCatalogItem}
             onQuickAddToCart={handleAddCatalogItem}
@@ -771,14 +1065,27 @@ export function App() {
           <ReceiptsTab
             receipts={receipts}
             settings={settings}
+            isCloudSynced={isCloudMember}
             onReprint={handleReprint}
             onReshare={handleReshare}
-            onDeleteReceipt={handleDeleteReceipt}
+            onDeleteReceipt={isStaffReadOnly ? undefined : handleDeleteReceipt}
           />
         ) : (
           <SettingsTab
             settings={settings}
             isDithering={isDithering}
+            user={user}
+            cloudRole={cloudRole}
+            assignedSalesman={assignedSalesman}
+            staffInvites={staffInvites}
+            needsExternalBrowser={needsExternalBrowser}
+            isSyncingSeed={isSyncingSeed}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+            onSyncSeedToCloud={handleSyncSeedToCloud}
+            onAddStaffInvite={handleAddStaffInvite}
+            onToggleStaffInvite={handleToggleStaffInvite}
+            onDeleteStaffInvite={handleDeleteStaffInvite}
             onUpdateSettings={handleUpdateSettings}
             onTestPrint={handleTestPrint}
             onResetAllData={handleResetAllData}

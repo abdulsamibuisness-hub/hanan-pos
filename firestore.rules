@@ -1,0 +1,282 @@
+rules_version = '2';
+
+// Assumed Data Model (database: hanan-pos-db):
+// - /users/{userId} (UID): uid (string, immutable), displayName (string <= 100), salesmanName (string <= 80, optional), role ('owner'|'staff'), updatedAt (number) — PII-free
+// - /users_private/{userId} (UID): uid (string, immutable), email (string <= 320, lowercase == verified auth token email), updatedAt (number)
+// - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number)
+// - /config/{configId} (doc id 'shop'): shopName, shortName, address, phone, urduPolicy, salesmen (list 1..30), showLogoOnReceipt, logoSizePx (int 60..240), paperWidthMm, marginMm, printerIp, printerPort (int 1..65535), autoCut, openDrawer, updatedAt
+// - /items/{itemId}: id (string <= 128), name (<= 200), category (<= 80), sku (<= 64), price (number >= 0), warranty (string <= 160, optional), createdByUid (immutable), updatedAt (number)
+// - /receipts/{receiptId}: id, invoiceNumber, createdAt, createdByUid (immutable), customerName (optional <= 120), salesman (<= 80), paymentMethod ('Cash'|'Card'|'Transfer'), items (list 1..200), subtotal, discount, total (== subtotal - discount), status, paperWidthMm, marginMm, note (optional <= 500)
+// - /heldBills/{billId}: id, ownerId (immutable), label (<= 120), customerName (optional <= 120), items (list 0..200), paymentMethod, salesman, customTotal (number or null), heldAt (immutable)
+//
+// Access Matrix:
+// - /users/{userId}: get/list = isShopMember(); create = isShopMember() && isOwner (role=='staff' unless isAdmin); update = isAdmin() or (isShopMember() && isOwner with role immutable); delete = isOwner or isAdmin
+// - /users_private/{userId}: get/delete = isOwner or isAdmin; list = isAdmin; create/update = isShopMember() && isOwner (uid immutable, email == verified lowercase token email)
+// - /staff_invites/{email}: get = isAdmin or matching verified lowercase email; list/create/update/delete = isAdmin
+// - /config/shop: get = isShopMember(); list = denied; create/update = isAdmin; delete = denied
+// - /items/{itemId}: get/list = isShopMember(); create/update/delete = isAdmin
+// - /receipts/{receiptId}: get/list = isAdmin or (isShopMember & createdByUid == auth.uid); create = isShopMember (createdByUid == auth.uid, total == subtotal - discount); update = isAdmin (immutable id/createdByUid/createdAt/invoiceNumber) or (isShopMember & createdByUid == auth.uid, status field only); delete = isAdmin
+// - /heldBills/{billId}: get/list/update/delete = isAdmin or (isShopMember & ownerId == auth.uid); create = isShopMember (ownerId == auth.uid)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasVerifiedEmail() {
+      return isAuthenticated()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function isAdmin() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() == 'abdulsamibuisness@gmail.com';
+    }
+
+    function isShopMember() {
+      return isAdmin() || (
+        hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower())).data.active == true
+      );
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidTimestampMs(ts) {
+      return ts is number && ts >= 0 && ts <= 4102444800000;
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 320
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'salesmanName', 'role', 'updatedAt'])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() <= 100
+        && isValidOptionalString(data, 'salesmanName', 80)
+        && data.role in ['owner', 'staff']
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'updatedAt'])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
+        && isValidEmail(data.email)
+        && data.email == data.email.lower()
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidStaffInvite(data, emailDocId) {
+      return data.keys().hasAll(['email', 'salesmanName', 'active', 'addedAt'])
+        && data.keys().hasOnly(['email', 'salesmanName', 'active', 'addedAt'])
+        && isValidEmail(data.email)
+        && data.email == data.email.lower()
+        && data.email == emailDocId
+        && data.salesmanName is string && data.salesmanName.size() > 0 && data.salesmanName.size() <= 80
+        && data.active is bool
+        && isValidTimestampMs(data.addedAt);
+    }
+
+    function isValidShopConfig(data) {
+      return data.keys().hasAll(['shopName', 'shortName', 'salesmen', 'updatedAt'])
+        && data.keys().hasOnly([
+          'shopName', 'shortName', 'address', 'phone', 'urduPolicy',
+          'salesmen', 'showLogoOnReceipt', 'logoSizePx',
+          'paperWidthMm', 'marginMm', 'printerIp', 'printerPort',
+          'autoCut', 'openDrawer', 'updatedAt'
+        ])
+        && data.shopName is string && data.shopName.size() > 0 && data.shopName.size() <= 160
+        && data.shortName is string && data.shortName.size() > 0 && data.shortName.size() <= 80
+        && isValidOptionalString(data, 'address', 240)
+        && isValidOptionalString(data, 'phone', 40)
+        && isValidOptionalString(data, 'urduPolicy', 1000)
+        && data.salesmen is list && data.salesmen.size() >= 1 && data.salesmen.size() <= 30
+        && (!('showLogoOnReceipt' in data) || data.showLogoOnReceipt is bool)
+        && (!('logoSizePx' in data) || (data.logoSizePx is int && data.logoSizePx >= 60 && data.logoSizePx <= 240))
+        && (!('paperWidthMm' in data) || data.paperWidthMm in [58, 72, 80])
+        && (!('marginMm' in data) || (data.marginMm is number && data.marginMm >= 0 && data.marginMm <= 20))
+        && isValidOptionalString(data, 'printerIp', 64)
+        && (!('printerPort' in data) || (data.printerPort is int && data.printerPort >= 1 && data.printerPort <= 65535))
+        && (!('autoCut' in data) || data.autoCut is bool)
+        && (!('openDrawer' in data) || data.openDrawer is bool)
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidCatalogItem(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'sku', 'price', 'createdByUid', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'sku', 'price', 'warranty', 'createdByUid', 'updatedAt'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.category is string && data.category.size() <= 80
+        && data.sku is string && data.sku.size() <= 64
+        && data.price is number && data.price >= 0 && data.price <= 100000000
+        && isValidOptionalString(data, 'warranty', 160)
+        && data.createdByUid is string && data.createdByUid.size() > 0 && data.createdByUid.size() <= 128
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidReceipt(data) {
+      return data.keys().hasAll([
+          'id', 'invoiceNumber', 'createdAt', 'createdByUid',
+          'salesman', 'paymentMethod', 'items',
+          'subtotal', 'discount', 'total', 'status',
+          'paperWidthMm', 'marginMm'
+        ])
+        && data.keys().hasOnly([
+          'id', 'invoiceNumber', 'createdAt', 'createdByUid',
+          'customerName', 'salesman', 'paymentMethod', 'items',
+          'subtotal', 'discount', 'total', 'status',
+          'paperWidthMm', 'marginMm', 'note'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.invoiceNumber is string && data.invoiceNumber.size() > 0 && data.invoiceNumber.size() <= 64
+        && isValidTimestampMs(data.createdAt)
+        && data.createdByUid is string && data.createdByUid.size() > 0 && data.createdByUid.size() <= 128
+        && isValidOptionalString(data, 'customerName', 120)
+        && data.salesman is string && data.salesman.size() > 0 && data.salesman.size() <= 80
+        && data.paymentMethod in ['Cash', 'Card', 'Transfer']
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 200
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000000
+        && data.discount is number && data.discount >= 0 && data.discount <= data.subtotal
+        && data.total is number && data.total >= 0 && data.total <= data.subtotal
+        && data.total == data.subtotal - data.discount
+        && data.status in ['Printed (LAN)', 'Sent to Print', 'Shared', 'Saved']
+        && data.paperWidthMm in [58, 72, 80]
+        && data.marginMm is number && data.marginMm >= 0 && data.marginMm <= 20
+        && isValidOptionalString(data, 'note', 500);
+    }
+
+    function isValidHeldBill(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'label', 'items', 'paymentMethod', 'salesman', 'heldAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'label', 'customerName', 'items', 'paymentMethod', 'salesman', 'customTotal', 'heldAt'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.label is string && data.label.size() > 0 && data.label.size() <= 120
+        && isValidOptionalString(data, 'customerName', 120)
+        && data.items is list && data.items.size() <= 200
+        && data.paymentMethod in ['Cash', 'Card', 'Transfer']
+        && data.salesman is string && data.salesman.size() > 0 && data.salesman.size() <= 80
+        && (!('customTotal' in data) || data.customTotal == null || (data.customTotal is number && data.customTotal >= 0 && data.customTotal <= 1000000000))
+        && isValidTimestampMs(data.heldAt);
+    }
+
+    match /users/{userId} {
+      allow get, list: if isShopMember();
+      allow create: if isShopMember()
+        && isOwner(userId)
+        && request.resource.data.uid == userId
+        && isValidUserProfile(request.resource.data)
+        && (request.resource.data.role == 'staff' || isAdmin());
+      allow update: if isValidUserProfile(request.resource.data)
+        && areImmutableFieldsUnchanged(['uid'])
+        && (
+          (isAdmin() && (request.resource.data.role == 'staff' || isOwner(userId)))
+          || (isShopMember() && isOwner(userId) && areImmutableFieldsUnchanged(['role']))
+        );
+      allow delete: if isAdmin() || isOwner(userId);
+    }
+
+    match /users_private/{userId} {
+      allow get, delete: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isShopMember()
+        && isOwner(userId)
+        && hasVerifiedEmail()
+        && request.resource.data.uid == userId
+        && request.resource.data.email == request.auth.token.email.lower()
+        && isValidUserPrivate(request.resource.data);
+      allow update: if isShopMember()
+        && isOwner(userId)
+        && hasVerifiedEmail()
+        && areImmutableFieldsUnchanged(['uid'])
+        && request.resource.data.email == request.auth.token.email.lower()
+        && isValidUserPrivate(request.resource.data);
+    }
+
+    match /staff_invites/{email} {
+      allow get: if isAdmin() || (
+        hasVerifiedEmail()
+        && request.auth.token.email.lower() == email
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidStaffInvite(request.resource.data, email);
+      allow update: if isAdmin()
+        && isValidStaffInvite(request.resource.data, email)
+        && areImmutableFieldsUnchanged(['email', 'addedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /config/{configId} {
+      allow get: if configId == 'shop' && isShopMember();
+      allow list: if false;
+      allow create, update: if configId == 'shop' && isAdmin() && isValidShopConfig(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /items/{itemId} {
+      allow get, list: if isShopMember();
+      allow create: if isAdmin()
+        && request.resource.data.id == itemId
+        && request.resource.data.createdByUid == request.auth.uid
+        && isValidCatalogItem(request.resource.data);
+      allow update: if isAdmin()
+        && isValidCatalogItem(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'createdByUid']);
+      allow delete: if isAdmin();
+    }
+
+    match /receipts/{receiptId} {
+      allow get, list: if isAdmin() || (isShopMember() && resource.data.createdByUid == request.auth.uid);
+      allow create: if isShopMember()
+        && request.resource.data.id == receiptId
+        && request.resource.data.createdByUid == request.auth.uid
+        && isValidReceipt(request.resource.data);
+      allow update: if isValidReceipt(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'createdByUid', 'createdAt', 'invoiceNumber'])
+        && (
+          isAdmin()
+          || (
+            isShopMember()
+            && resource.data.createdByUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /heldBills/{billId} {
+      allow get, list: if isAdmin() || (isShopMember() && resource.data.ownerId == request.auth.uid);
+      allow create: if isShopMember()
+        && request.resource.data.id == billId
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidHeldBill(request.resource.data);
+      allow update: if isValidHeldBill(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'ownerId', 'heldAt'])
+        && (isAdmin() || (isShopMember() && resource.data.ownerId == request.auth.uid));
+      allow delete: if isAdmin() || (isShopMember() && resource.data.ownerId == request.auth.uid);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

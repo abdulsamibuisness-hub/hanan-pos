@@ -1,0 +1,142 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "PII-free shop user profile for display and salesman attribution",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "salesmanName": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["owner", "staff"] },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "displayName", "role", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "User Private Info",
+      "description": "Private PII visible only to the account owner",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 320 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "Staff Invite",
+      "description": "Owner-managed allowlist of approved shop staff Gmail accounts (doc ID is lowercase email)",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 320 },
+        "salesmanName": { "type": "string", "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "addedAt": { "type": "number" }
+      },
+      "required": ["email", "salesmanName", "active", "addedAt"]
+    },
+    "ShopConfig": {
+      "title": "Shared Shop Config",
+      "description": "Shared shop branding, Urdu policy, salesman list, and thermal defaults",
+      "type": "object",
+      "properties": {
+        "shopName": { "type": "string", "maxLength": 160 },
+        "shortName": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 240 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "urduPolicy": { "type": "string", "maxLength": 1000 },
+        "salesmen": { "type": "array", "maxItems": 30 },
+        "showLogoOnReceipt": { "type": "boolean" },
+        "logoSizePx": { "type": "number" },
+        "paperWidthMm": { "type": "number" },
+        "marginMm": { "type": "number" },
+        "printerIp": { "type": "string", "maxLength": 64 },
+        "printerPort": { "type": "number" },
+        "autoCut": { "type": "boolean" },
+        "openDrawer": { "type": "boolean" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["shopName", "shortName", "salesmen", "updatedAt"]
+    },
+    "CatalogItem": {
+      "title": "Catalog Item",
+      "description": "Shared product catalog item synced across all shop mobiles",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "price": { "type": "number" },
+        "warranty": { "type": "string", "maxLength": 160 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "name", "category", "sku", "price", "createdByUid", "updatedAt"]
+    },
+    "Receipt": {
+      "title": "Receipt",
+      "description": "Sales receipt synced live to owner mobile; staff see their own bills",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "number" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "salesman": { "type": "string", "maxLength": 80 },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "Card", "Transfer"] },
+        "items": { "type": "array", "maxItems": 200 },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "total": { "type": "number" },
+        "status": { "type": "string", "enum": ["Printed (LAN)", "Sent to Print", "Shared", "Saved"] },
+        "paperWidthMm": { "type": "number" },
+        "marginMm": { "type": "number" },
+        "note": { "type": "string", "maxLength": 500 }
+      },
+      "required": [
+        "id",
+        "invoiceNumber",
+        "createdAt",
+        "createdByUid",
+        "salesman",
+        "paymentMethod",
+        "items",
+        "subtotal",
+        "discount",
+        "total",
+        "status",
+        "paperWidthMm",
+        "marginMm"
+      ]
+    },
+    "HeldBill": {
+      "title": "Held Bill",
+      "description": "Parked bill owned by the salesman who held it",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 120 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "items": { "type": "array", "maxItems": 200 },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "Card", "Transfer"] },
+        "salesman": { "type": "string", "maxLength": 80 },
+        "customTotal": { "type": ["number", "null"] },
+        "heldAt": { "type": "number" }
+      },
+      "required": ["id", "ownerId", "label", "items", "paymentMethod", "salesman", "heldAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": "UserProfile", "description": "PII-free shop user profiles" },
+    "/users_private/{userId}": { "schema": "UserPrivate", "description": "Private user email" },
+    "/staff_invites/{email}": { "schema": "StaffInvite", "description": "Owner-approved staff email allowlist" },
+    "/config/{configId}": { "schema": "ShopConfig", "description": "Shared shop settings (doc id: shop)" },
+    "/items/{itemId}": { "schema": "CatalogItem", "description": "Shared product catalog across all 6 mobiles" },
+    "/receipts/{receiptId}": { "schema": "Receipt", "description": "Bills synced live across owner and staff" },
+    "/heldBills/{billId}": { "schema": "HeldBill", "description": "Per-user parked bills" }
+  }
+}

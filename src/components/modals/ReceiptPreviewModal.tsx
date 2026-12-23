@@ -13,7 +13,7 @@ interface ReceiptPreviewModalProps {
   onClose: () => void
   onReprint: (receipt: Receipt) => void
   onReshare: (receipt: Receipt, node: HTMLElement | null) => void
-  onDelete: (id: string) => void
+  onDelete?: (id: string) => void
 }
 
 export function ReceiptPreviewModal({
@@ -113,17 +113,19 @@ export function ReceiptPreviewModal({
               <Download className="h-3.5 w-3.5 text-slate-600" />
               ESC/POS .bin
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                onDelete(receipt.id)
-                onClose()
-              }}
-              aria-label="Delete receipt"
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 transition hover:bg-rose-100"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
+            {onDelete && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDelete(receipt.id)
+                  onClose()
+                }}
+                aria-label="Delete receipt"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 transition hover:bg-rose-100"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
       </div>

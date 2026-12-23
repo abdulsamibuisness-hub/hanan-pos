@@ -6,6 +6,7 @@ import type { CatalogItem } from '../types'
 
 interface ItemsTabProps {
   catalog: CatalogItem[]
+  isReadOnly?: boolean
   onSaveItem: (item: CatalogItem) => void
   onDeleteItem: (id: string) => void
   onQuickAddToCart: (item: CatalogItem) => void
@@ -13,6 +14,7 @@ interface ItemsTabProps {
 
 export function ItemsTab({
   catalog,
+  isReadOnly = false,
   onSaveItem,
   onDeleteItem,
   onQuickAddToCart,
@@ -53,17 +55,23 @@ export function ItemsTab({
             {catalog.length} saved product{catalog.length === 1 ? '' : 's'} • Tap + to add to bill
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setEditingItem(null)
-            setModalOpen(true)
-          }}
-          className="flex h-11 items-center gap-2 rounded-2xl bg-teal-700 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-teal-800 active:scale-[0.97]"
-        >
-          <PackagePlus className="h-4 w-4" />
-          Add Item
-        </button>
+        {isReadOnly ? (
+          <span className="inline-flex h-9 items-center rounded-full bg-sky-50 px-3 text-[11px] font-bold text-sky-800 ring-1 ring-sky-200">
+            Synced from Owner
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setEditingItem(null)
+              setModalOpen(true)
+            }}
+            className="flex h-11 items-center gap-2 rounded-2xl bg-teal-700 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-teal-800 active:scale-[0.97]"
+          >
+            <PackagePlus className="h-4 w-4" />
+            Add Item
+          </button>
+        )}
       </div>
 
       {/* Search & Category Filters */}
@@ -125,17 +133,19 @@ export function ItemsTab({
             >
               <button
                 type="button"
+                disabled={isReadOnly}
                 onClick={() => {
+                  if (isReadOnly) return
                   setEditingItem(item)
                   setModalOpen(true)
                 }}
-                className="min-w-0 flex-1 text-left"
+                className="min-w-0 flex-1 text-left disabled:cursor-default"
               >
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-bold text-slate-900">
                     {item.name}
                   </span>
-                  <Pencil className="h-3 w-3 shrink-0 text-slate-300" />
+                  {!isReadOnly && <Pencil className="h-3 w-3 shrink-0 text-slate-300" />}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
                   <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">

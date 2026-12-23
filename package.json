@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "start": "node server.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },
@@ -14,6 +15,7 @@
     "@capacitor/filesystem": "^8.1.7",
     "@capacitor/share": "^8.0.4",
     "@tailwindcss/vite": "^4.3.5",
+    "firebase": "^13.5.1",
     "html-to-image": "^2.3.3",
     "lucide-react": "^1.95.0",
     "react": "^19.3.1",

@@ -17,9 +17,10 @@ import type { Receipt, ShopSettings } from '../types'
 interface ReceiptsTabProps {
   receipts: Receipt[]
   settings: ShopSettings
+  isCloudSynced?: boolean
   onReprint: (receipt: Receipt) => void
   onReshare: (receipt: Receipt, node: HTMLElement | null) => void
-  onDeleteReceipt: (id: string) => void
+  onDeleteReceipt?: (id: string) => void
 }
 
 type HistoryFilter = 'all' | 'today' | 'printed' | 'shared'
@@ -27,6 +28,7 @@ type HistoryFilter = 'all' | 'today' | 'printed' | 'shared'
 export function ReceiptsTab({
   receipts,
   settings,
+  isCloudSynced = false,
   onReprint,
   onReshare,
   onDeleteReceipt,
@@ -46,7 +48,16 @@ export function ReceiptsTab({
     const sales = todayBills.reduce((s, r) => s + r.total, 0)
     const count = todayBills.length
     const avg = count > 0 ? Math.round(sales / count) : 0
-    return { sales, count, avg }
+    const byMap = new Map<string, { name: string; sales: number; count: number }>()
+    for (const r of todayBills) {
+      const key = r.salesman || 'Staff'
+      const cur = byMap.get(key) || { name: key, sales: 0, count: 0 }
+      cur.sales += r.total
+      cur.count += 1
+      byMap.set(key, cur)
+    }
+    const bySalesman = Array.from(byMap.values()).sort((a, b) => b.sales - a.sales)
+    return { sales, count, avg, bySalesman }
   }, [receipts])
 
   const filtered = useMemo(() => {
@@ -77,7 +88,9 @@ export function ReceiptsTab({
           Receipts & Daily Summary
         </h2>
         <p className="text-xs text-slate-500">
-          Stored offline on this device • Tap any receipt to reprint or re-share
+          {isCloudSynced
+            ? 'Synced live with Firebase Firestore • Tap any receipt to reprint or re-share'
+            : 'Stored offline on this device • Tap any receipt to reprint or re-share'}
         </p>
       </div>
 
@@ -113,6 +126,34 @@ export function ReceiptsTab({
           </div>
         </div>
       </div>
+
+      {/* Live Salesman-wise Breakdown */}
+      {todayStats.bySalesman.length > 0 && (
+        <div className="mt-3">
+          <div className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+            Today by Salesman
+          </div>
+          <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+            {todayStats.bySalesman.map((s) => (
+              <button
+                key={s.name}
+                type="button"
+                onClick={() => setSearch(search === s.name ? '' : s.name)}
+                className={`shrink-0 rounded-2xl border px-3 py-2 text-left transition active:scale-[0.98] ${
+                  search === s.name
+                    ? 'border-teal-600 bg-teal-50 ring-1 ring-teal-600/20'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                }`}
+              >
+                <div className="text-[11px] font-bold text-slate-900">{s.name}</div>
+                <div className="tabular-nums text-[10.5px] font-semibold text-teal-800">
+                  {formatRs(s.sales)} <span className="text-slate-400">({s.count})</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Search & Filter Pills */}
       <div className="mt-4 space-y-2.5">

@@ -31,6 +31,7 @@ export interface Receipt {
   id: string
   invoiceNumber: string
   createdAt: number
+  createdByUid?: string
   customerName?: string
   salesman: string
   paymentMethod: PaymentMethod
@@ -46,6 +47,7 @@ export interface Receipt {
 
 export interface HeldBill {
   id: string
+  ownerId?: string
   label: string
   customerName: string
   items: CartItem[]
@@ -54,6 +56,15 @@ export interface HeldBill {
   customTotal: number | null
   heldAt: number
 }
+
+export interface StaffInvite {
+  email: string
+  salesmanName: string
+  active: boolean
+  addedAt: number
+}
+
+export type CloudRole = 'signed-out' | 'owner' | 'staff' | 'pending'
 
 export type PrintJobStatus = 'queued' | 'printing' | 'printed' | 'failed' | 'canceled'
 

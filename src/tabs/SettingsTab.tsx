@@ -1,3 +1,4 @@
+import type { User } from 'firebase/auth'
 import {
   Check,
   Image as ImageIcon,
@@ -11,13 +12,26 @@ import {
   Users,
 } from 'lucide-react'
 import { useRef, useState } from 'react'
+import { CloudSyncCard } from '../components/CloudSyncCard'
 import { readFileAsDataUrl } from '../lib/dithering'
 import { DEFAULT_SETTINGS, DEFAULT_URDU_POLICY } from '../lib/seedData'
-import type { DitherMode, PaperWidthMm, ShopSettings } from '../types'
+import type { CloudRole, DitherMode, PaperWidthMm, ShopSettings, StaffInvite } from '../types'
 
 interface SettingsTabProps {
   settings: ShopSettings
   isDithering: boolean
+  user: User | null
+  cloudRole: CloudRole
+  assignedSalesman?: string
+  staffInvites: StaffInvite[]
+  needsExternalBrowser: boolean
+  isSyncingSeed: boolean
+  onSignIn: () => void
+  onSignOut: () => void
+  onSyncSeedToCloud: () => void
+  onAddStaffInvite: (email: string, salesmanName: string) => void
+  onToggleStaffInvite: (invite: StaffInvite, active: boolean) => void
+  onDeleteStaffInvite: (email: string) => void
   onUpdateSettings: (patch: Partial<ShopSettings>) => void
   onTestPrint: () => void
   onResetAllData: () => void
@@ -39,6 +53,18 @@ const DITHER_MODES: { value: DitherMode; label: string }[] = [
 export function SettingsTab({
   settings,
   isDithering,
+  user,
+  cloudRole,
+  assignedSalesman,
+  staffInvites,
+  needsExternalBrowser,
+  isSyncingSeed,
+  onSignIn,
+  onSignOut,
+  onSyncSeedToCloud,
+  onAddStaffInvite,
+  onToggleStaffInvite,
+  onDeleteStaffInvite,
   onUpdateSettings,
   onTestPrint,
   onResetAllData,
@@ -91,12 +117,29 @@ export function SettingsTab({
     <div className="mx-auto w-full max-w-3xl space-y-4 px-4 pt-3 pb-24 lg:px-6 lg:py-5">
       <div>
         <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
-          Shop, Staff & Printer Settings
+          Shop, Staff &amp; Printer Settings
         </h2>
         <p className="text-xs text-slate-500">
-          All changes save automatically to offline device storage
+          Changes save offline &amp; sync across connected shop mobiles
         </p>
       </div>
+
+      {/* 0. Cloud Sync & 5 Staff Mobiles */}
+      <CloudSyncCard
+        user={user}
+        cloudRole={cloudRole}
+        assignedSalesman={assignedSalesman}
+        salesmen={settings.salesmen}
+        staffInvites={staffInvites}
+        needsExternalBrowser={needsExternalBrowser}
+        isSyncingSeed={isSyncingSeed}
+        onSignIn={onSignIn}
+        onSignOut={onSignOut}
+        onSyncSeedToCloud={onSyncSeedToCloud}
+        onAddStaffInvite={onAddStaffInvite}
+        onToggleStaffInvite={onToggleStaffInvite}
+        onDeleteStaffInvite={onDeleteStaffInvite}
+      />
 
       {/* 1. Shop Details */}
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs">
