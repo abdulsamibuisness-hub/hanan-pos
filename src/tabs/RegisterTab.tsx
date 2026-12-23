@@ -111,6 +111,7 @@ export function RegisterTab({
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [panelTab, setPanelTab] = useState<'bill' | 'receipt'>('bill')
   const [editingNameId, setEditingNameId] = useState<string | null>(null)
+  const [expandedWarrantyId, setExpandedWarrantyId] = useState<string | null>(null)
   const [paidInput, setPaidInput] = useState('')
 
   const desktopReceiptRef = useRef<HTMLDivElement>(null)
@@ -268,19 +269,23 @@ export function RegisterTab({
                 <div className="divide-y divide-[#F0EDE5]">
                   {cart.map((item) => {
                     const isEditingName = editingNameId === item.id
+                    const isWarrantyOpen = expandedWarrantyId === item.id
+                    const hasActiveWarranty = Boolean(item.showWarranty && item.warranty?.trim())
                     const lineAmt = Math.round(item.price * item.qty)
+                    const toggleWarrantyOpen = () =>
+                      setExpandedWarrantyId((prev) => (prev === item.id ? null : item.id))
                     return (
                       <div
                         key={item.id}
                         className="p-3.5 transition"
                         onClick={(e) => {
-                          // Tapping the empty card surface toggles Warranty (Screenshot 3 -> Screenshot 2!)
+                          // Tapping the empty card surface toggles the Warranty editor
                           const target = e.target as HTMLElement
                           if (target.closest('input, button')) return
-                          onUpdateCartItem(item.id, { showWarranty: !item.showWarranty })
+                          toggleWarrantyOpen()
                         }}
                       >
-                        {/* Row 1: Editable Item Name + Line Total */}
+                        {/* Row 1: Editable Item Name + Active Warranty Shield Badge + Line Total */}
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             {isEditingName ? (
@@ -304,16 +309,40 @@ export function RegisterTab({
                               <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    onUpdateCartItem(item.id, {
-                                      showWarranty: !item.showWarranty,
-                                    })
-                                  }
+                                  onClick={toggleWarrantyOpen}
                                   title="Tap to show/hide warranty"
                                   className="min-w-0 truncate text-left text-[14.5px] font-semibold text-[#1C211E] hover:text-[#146356]"
                                 >
                                   {item.name}
                                 </button>
+                                {hasActiveWarranty && (
+                                  <button
+                                    type="button"
+                                    onClick={toggleWarrantyOpen}
+                                    title={`Warranty: ${item.warranty?.trim()} (tap to edit)`}
+                                    aria-label={`Warranty active: ${item.warranty?.trim()}`}
+                                    className="flex shrink-0 items-center justify-center transition hover:scale-110 active:scale-95"
+                                  >
+                                    <svg
+                                      viewBox="0 0 24 24"
+                                      className="h-[17px] w-[17px]"
+                                      aria-hidden="true"
+                                    >
+                                      <path
+                                        d="M12 2.5L4.5 5.6v5.7c0 5 3.2 9.4 7.5 10.7 4.3-1.3 7.5-5.7 7.5-10.7V5.6L12 2.5z"
+                                        fill="#C86D24"
+                                      />
+                                      <path
+                                        d="M9 12.2l2.1 2.1 4.1-4.3"
+                                        fill="none"
+                                        stroke="#ffffff"
+                                        strokeWidth="2.3"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                      />
+                                    </svg>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setEditingNameId(item.id)}
@@ -328,9 +357,7 @@ export function RegisterTab({
                           </div>
                           <button
                             type="button"
-                            onClick={() =>
-                              onUpdateCartItem(item.id, { showWarranty: !item.showWarranty })
-                            }
+                            onClick={toggleWarrantyOpen}
                             title="Tap to show/hide warranty"
                             className="tabular-nums shrink-0 text-[14.5px] font-bold text-[#146356]"
                           >
@@ -414,28 +441,50 @@ export function RegisterTab({
                           </div>
                         </div>
 
-                        {/* Warranty input — ONLY visible after clicking product (Screenshot 2!) */}
-                        {item.showWarranty && (
+                        {/* Warranty input — ONLY visible after clicking product; closing keeps orange shield badge */}
+                        {isWarrantyOpen && (
                           <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-[#CFCBC2] bg-[#FAF9F5] px-3 py-2 focus-within:border-[#146356] focus-within:bg-white">
-                            <ShieldCheck className="h-4 w-4 shrink-0 text-[#7C857F]" />
+                            <ShieldCheck
+                              className={`h-4 w-4 shrink-0 ${
+                                hasActiveWarranty ? 'text-[#C86D24]' : 'text-[#7C857F]'
+                              }`}
+                            />
                             <input
                               type="text"
                               autoFocus
                               value={item.warranty || ''}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                const val = e.target.value
                                 onUpdateCartItem(item.id, {
-                                  warranty: e.target.value,
-                                  showWarranty: true,
+                                  warranty: val,
+                                  showWarranty: val.trim().length > 0,
                                 })
-                              }
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === 'Escape') {
+                                  setExpandedWarrantyId(null)
+                                }
+                              }}
                               placeholder="Warranty note (optional, e.g. 1 Year)"
                               aria-label={`Warranty for ${item.name}`}
                               className="w-full bg-transparent text-xs font-medium text-[#1C211E] placeholder:text-[#88908B] focus:outline-none"
                             />
+                            {Boolean(item.warranty?.trim()) && !item.showWarranty && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onUpdateCartItem(item.id, { showWarranty: true })
+                                  setExpandedWarrantyId(null)
+                                }}
+                                className="shrink-0 rounded-lg bg-[#C86D24] px-2 py-0.5 text-[10.5px] font-bold text-white hover:opacity-90"
+                              >
+                                Apply
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => onUpdateCartItem(item.id, { showWarranty: false })}
-                              aria-label="Hide warranty"
+                              onClick={() => setExpandedWarrantyId(null)}
+                              aria-label="Hide warranty input"
                               className="text-[#88908B] hover:text-[#1C211E]"
                             >
                               <X className="h-3.5 w-3.5" />
