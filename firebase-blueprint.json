@@ -55,6 +55,8 @@
         "printerPort": { "type": "number" },
         "autoCut": { "type": "boolean" },
         "openDrawer": { "type": "boolean" },
+        "requireApprovalBeforePrint": { "type": "boolean" },
+        "approvalPrintTarget": { "type": "string", "enum": ["owner-computer", "staff-phone"] },
         "updatedAt": { "type": "number" }
       },
       "required": ["shopName", "shortName", "salesmen", "updatedAt"]
@@ -91,7 +93,10 @@
         "subtotal": { "type": "number" },
         "discount": { "type": "number" },
         "total": { "type": "number" },
-        "status": { "type": "string", "enum": ["Printed (LAN)", "Sent to Print", "Shared", "Saved"] },
+        "status": {
+          "type": "string",
+          "enum": ["Pending Approval", "Approved", "Rejected", "Printed (LAN)", "Sent to Print", "Shared", "Saved"]
+        },
         "paperWidthMm": { "type": "number" },
         "marginMm": { "type": "number" },
         "note": { "type": "string", "maxLength": 500 }

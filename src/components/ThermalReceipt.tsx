@@ -1,5 +1,4 @@
 import { forwardRef } from 'react'
-import { formatAmountPlain, formatDateTime, formatRs } from '../lib/format'
 import type { Receipt, ShopSettings } from '../types'
 
 interface ThermalReceiptProps {
@@ -10,133 +9,197 @@ interface ThermalReceiptProps {
 }
 
 const PAPER_MAX_WIDTH: Record<number, string> = {
-  58: '248px',
-  72: '306px',
-  80: '342px',
+  58: '264px',
+  72: '326px',
+  80: '360px',
+}
+
+function formatReceiptRs(amount: number): string {
+  const num = Number.isFinite(amount) ? amount : 0
+  return `Rs ${num.toLocaleString('en-US', {
+    minimumFractionDigits: num % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`
+}
+
+function formatReceiptDate(timestamp: number): string {
+  const d = new Date(timestamp)
+  const day = String(d.getDate()).padStart(2, '0')
+  const month = String(d.getMonth() + 1).padStart(2, '0')
+  const year = d.getFullYear()
+  const time = d
+    .toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    })
+    .toLowerCase()
+  return `${day}/${month}/${year} • ${time}`
 }
 
 export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
   ({ receipt, settings, id, compact = false }, ref) => {
     const paperWidth = receipt.paperWidthMm || settings.paper.widthMm
     const marginMm = Number.isFinite(receipt.marginMm) ? receipt.marginMm : settings.paper.marginMm
-    const paddingX = Math.max(8, Math.round(marginMm * 3.2))
-    const dt = formatDateTime(receipt.createdAt)
+    const paddingX = Math.max(11, Math.round(marginMm * 3.2))
     const logoSrc = settings.ditheredLogoUrl || settings.originalLogoUrl
 
     const isNarrow = paperWidth === 58
-    const baseLogoSize = settings.logoSizePx || 160
-    const logoSize = isNarrow ? Math.min(baseLogoSize, 148) : baseLogoSize
+    const baseLogoSize = settings.logoSizePx || 215
+    const logoSize = isNarrow ? Math.min(baseLogoSize, 185) : Math.max(baseLogoSize, 180)
+    const totalQty = receipt.items.reduce((sum, item) => sum + (Number(item.qty) || 0), 0)
+    const policyLines = settings.urduPolicy
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
 
     return (
       <div
         ref={ref}
         id={id}
-        className="thermal-paper mx-auto w-full select-text overflow-hidden rounded-t-sm text-black"
+        className="thermal-paper mx-auto w-full select-text overflow-hidden rounded-2xl border border-[#DFDBD0] bg-white text-black shadow-[0_8px_28px_rgba(20,24,22,0.06)]"
         style={{
-          maxWidth: PAPER_MAX_WIDTH[paperWidth] ?? '306px',
+          maxWidth: PAPER_MAX_WIDTH[paperWidth] ?? '326px',
           paddingLeft: `${paddingX}px`,
           paddingRight: `${paddingX}px`,
-          paddingTop: compact ? '14px' : '18px',
-          paddingBottom: compact ? '20px' : '24px',
-          fontSize: isNarrow ? '10.5px' : '11.5px',
+          paddingTop: compact ? '14px' : '20px',
+          paddingBottom: compact ? '18px' : '22px',
+          fontSize: isNarrow ? '11px' : '12px',
           lineHeight: 1.4,
         }}
       >
-        {/* Header with Dithered Logo */}
+        {/* Hero Centered Shop Logo (Extra Large) */}
         <div className="flex flex-col items-center text-center">
           {settings.showLogoOnReceipt && logoSrc && (
             <img
               src={logoSrc}
               alt={`${settings.shortName} logo`}
-              className="thermal-dither mb-2 object-contain"
+              className="thermal-dither mb-2.5 object-contain"
               style={{
                 width: `${logoSize}px`,
+                maxWidth: '94%',
                 height: 'auto',
-                maxHeight: `${logoSize}px`,
                 filter: settings.ditheredLogoUrl ? undefined : 'grayscale(1) contrast(2.2)',
               }}
             />
           )}
-          <div
-            className="font-bold uppercase tracking-tight text-black"
-            style={{ fontSize: isNarrow ? '12.5px' : '14.5px', lineHeight: 1.2 }}
-          >
-            {settings.shopName}
-          </div>
-          {settings.address && (
-            <div className="mt-1 text-[10px] leading-snug text-black">{settings.address}</div>
-          )}
+
+          {/* Sleek Contact Pill with Flanking Hairlines */}
           {settings.phone && (
-            <div className="mt-0.5 text-[10px] font-semibold tracking-wide text-black">
-              TEL: {settings.phone}
-            </div>
-          )}
-        </div>
-
-        <div className="thermal-rule my-2.5" />
-
-        {/* Invoice Metadata */}
-        <div className="space-y-0.5 text-[10px] text-black">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-bold">INV: {receipt.invoiceNumber}</span>
-            <span className="tabular-nums">{dt.date}</span>
-          </div>
-          {receipt.customerName?.trim() && (
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              <span className="font-bold uppercase tracking-tight">
-                CUST: {receipt.customerName.trim()}
+            <div className="flex w-full items-center gap-2">
+              <span className="h-px flex-1 bg-black" />
+              <span className="whitespace-nowrap rounded-full border-[1.5px] border-black px-3 py-0.5 text-[11.5px] font-extrabold tracking-wide text-black">
+                Ph: {settings.phone}
               </span>
+              <span className="h-px flex-1 bg-black" />
             </div>
           )}
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate">SM: {receipt.salesman}</span>
-            <span className="tabular-nums">{dt.time}</span>
+
+          {/* Refined Address Strip */}
+          {settings.address && (
+            <div className="mt-2 w-full rounded-lg border border-black/85 border-dashed px-2.5 py-1.5 text-center text-[10.5px] font-bold leading-snug tracking-[0.01em] text-black">
+              {settings.address}
+            </div>
+          )}
+        </div>
+
+        {/* Boutique 2-Column Ticket Info Card */}
+        <div className="mt-3 overflow-hidden rounded-lg border-[1.5px] border-black text-black">
+          <div className="grid grid-cols-2 divide-x divide-black">
+            <div className="px-2.5 py-1.5">
+              <div className="text-[8.5px] font-bold uppercase tracking-[0.14em] text-neutral-700">
+                Receipt #
+              </div>
+              <div className="tabular-nums text-[12px] font-extrabold leading-tight">
+                {receipt.invoiceNumber}
+              </div>
+            </div>
+            <div className="px-2.5 py-1.5">
+              <div className="text-[8.5px] font-bold uppercase tracking-[0.14em] text-neutral-700">
+                Salesman
+              </div>
+              <div className="truncate text-[12px] font-extrabold leading-tight">
+                {receipt.salesman}
+              </div>
+            </div>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span>PAY: {receipt.paymentMethod.toUpperCase()}</span>
-            <span>{paperWidth}mm</span>
+
+          <div className="grid grid-cols-[1.45fr_0.9fr] divide-x divide-black border-t border-black">
+            <div className="px-2.5 py-1.5">
+              <div className="text-[8.5px] font-bold uppercase tracking-[0.14em] text-neutral-700">
+                Date &amp; Time
+              </div>
+              <div className="tabular-nums text-[10.5px] font-bold leading-tight">
+                {formatReceiptDate(receipt.createdAt)}
+              </div>
+            </div>
+            <div className="px-2.5 py-1.5">
+              <div className="text-[8.5px] font-bold uppercase tracking-[0.14em] text-neutral-700">
+                Payment
+              </div>
+              <div className="text-[10.5px] font-extrabold uppercase tracking-wider leading-tight">
+                {receipt.paymentMethod}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 border-t border-dashed border-black px-2.5 py-1.5">
+            <span className="shrink-0 text-[8.5px] font-bold uppercase tracking-[0.14em] text-neutral-700">
+              Bill To
+            </span>
+            <span className="truncate text-right text-[11px] font-extrabold">
+              {receipt.customerName?.trim() || 'Walk-in Customer'}
+            </span>
           </div>
         </div>
 
-        <div className="thermal-rule-solid my-2" />
+        {/* Owner Approved Stamp */}
+        {receipt.status === 'Approved' && (
+          <div className="mt-2 rounded-md border-[1.5px] border-dashed border-black py-1 text-center text-[9.5px] font-extrabold uppercase tracking-[0.18em] text-black">
+            ★ Owner Approved ★
+          </div>
+        )}
 
-        {/* Table Header */}
-        <div className="grid grid-cols-[1fr_28px_46px_54px] gap-1 text-[9.5px] font-bold uppercase tracking-wider text-black">
-          <span>Item</span>
-          <span className="text-right">Qty</span>
-          <span className="text-right">Rate</span>
-          <span className="text-right">Amt</span>
+        {/* Solid Black Rounded Item Header Strip */}
+        <div className="mt-3 flex items-center justify-between rounded-md bg-black px-2.5 py-1.5 text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-white">
+          <span>Item Details</span>
+          <span>Amount</span>
         </div>
 
-        <div className="thermal-rule my-1.5" />
-
-        {/* Items */}
+        {/* Numbered Line Items */}
         {receipt.items.length === 0 ? (
-          <div className="py-5 text-center text-[10.5px] text-neutral-500">
+          <div className="py-5 text-center text-[11px] font-medium text-neutral-500">
             No items added yet
           </div>
         ) : (
-          <div className="space-y-2">
-            {receipt.items.map((item) => {
-              const amount = Math.round(item.price * item.qty)
+          <div className="divide-y divide-dashed divide-neutral-400 px-0.5 py-0.5">
+            {receipt.items.map((item, idx) => {
+              const amount = item.price * item.qty
+              const itemNo = String(idx + 1).padStart(2, '0')
               return (
-                <div key={item.id} className="text-[10.5px] leading-tight text-black">
-                  <div className="grid grid-cols-[1fr_28px_46px_54px] items-start gap-1">
-                    <div className="break-words pr-1 font-medium">
-                      {item.name}
+                <div key={item.id} className="py-2 text-black">
+                  <div className="flex items-start gap-1.5">
+                    <span className="tabular-nums mt-px shrink-0 text-[9.5px] font-bold text-neutral-600">
+                      {itemNo}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="break-words text-[12px] font-extrabold leading-snug">
+                        {item.name}
+                      </div>
                       {item.showWarranty && item.warranty?.trim() && (
-                        <div className="mt-0.5 text-[8.5px] font-normal uppercase tracking-tight text-neutral-700">
-                          W: {item.warranty.trim()}
+                        <div className="mt-0.5 inline-block rounded border border-black/70 px-1.5 py-px text-[9px] font-bold leading-tight text-black">
+                          Warranty: {item.warranty.trim()}
                         </div>
                       )}
+                      <div className="tabular-nums mt-0.5 flex items-baseline justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-neutral-800">
+                          {formatReceiptRs(item.price)} &times; {item.qty}
+                        </span>
+                        <span className="font-extrabold text-black">
+                          {formatReceiptRs(amount)}
+                        </span>
+                      </div>
                     </div>
-                    <span className="tabular-nums text-right">{item.qty}</span>
-                    <span className="tabular-nums text-right">
-                      {item.price > 0 ? formatAmountPlain(item.price) : '—'}
-                    </span>
-                    <span className="tabular-nums text-right font-semibold">
-                      {amount > 0 ? formatAmountPlain(amount) : '—'}
-                    </span>
                   </div>
                 </div>
               )
@@ -144,52 +207,72 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
           </div>
         )}
 
-        <div className="thermal-rule my-2.5" />
-
-        {/* Totals */}
-        <div className="space-y-1 text-[11px] text-black">
-          <div className="flex items-center justify-between">
-            <span>Subtotal ({receipt.items.reduce((s, i) => s + i.qty, 0)} pcs)</span>
-            <span className="tabular-nums font-medium">{formatRs(receipt.subtotal)}</span>
+        {/* Totals Section */}
+        <div className="mt-1 border-t-[1.5px] border-black pt-2 text-black">
+          <div className="flex items-center justify-between text-[11px] font-bold">
+            <span className="text-[10px] uppercase tracking-[0.1em] text-neutral-700">
+              Items: {receipt.items.length} ({totalQty} qty)
+            </span>
+            <span className="tabular-nums">
+              Subtotal: {formatReceiptRs(receipt.subtotal)}
+            </span>
           </div>
+
           {receipt.discount > 0 && (
-            <div className="flex items-center justify-between">
-              <span>Discount</span>
-              <span className="tabular-nums font-semibold">- {formatRs(receipt.discount)}</span>
+            <div className="mt-1 flex items-center justify-between text-[11px] font-bold">
+              <span className="text-[10px] uppercase tracking-[0.1em] text-neutral-700">
+                Discount
+              </span>
+              <span className="tabular-nums">-{formatReceiptRs(receipt.discount)}</span>
             </div>
           )}
-          <div className="thermal-rule-solid my-1.5" />
-          <div className="flex items-center justify-between pt-0.5 text-[14px] font-extrabold tracking-tight">
-            <span>GRAND TOTAL</span>
-            <span className="tabular-nums">{formatRs(receipt.total)}</span>
+
+          {/* Bold Inverted Grand Total Pill */}
+          <div className="mt-2 flex items-center justify-between rounded-lg bg-black px-3 py-2 text-white">
+            <span className="text-[10.5px] font-extrabold uppercase tracking-[0.18em]">
+              Total
+            </span>
+            <span className="tabular-nums text-[17px] font-extrabold tracking-tight leading-none">
+              {formatReceiptRs(receipt.total)}
+            </span>
           </div>
-          <div className="thermal-rule-solid mt-1.5" />
         </div>
 
-        {/* Urdu RTL Return / Exchange Policy Footer */}
-        {settings.urduPolicy.trim() && (
-          <div className="mt-3 pt-1 text-center">
-            <p
+        {/* Framed Urdu Return / Exchange Policy Card */}
+        {policyLines.length > 0 && (
+          <div className="mt-3 rounded-lg border border-dashed border-black px-2.5 py-2 text-center text-black">
+            <div
               dir="rtl"
               lang="ur"
-              className="font-urdu text-black"
-              style={{
-                fontSize: isNarrow ? '10.5px' : '11.5px',
-                lineHeight: 2.15,
-              }}
+              className="font-urdu border-b border-black/40 pb-1 text-[13px] font-bold"
             >
-              {settings.urduPolicy}
-            </p>
+              ریٹرن / ایکسچینج پالیسی
+            </div>
+            <div className="mt-1.5 space-y-1">
+              {policyLines.map((line, i) => (
+                <p
+                  key={i}
+                  dir="rtl"
+                  lang="ur"
+                  className="font-urdu text-center text-black"
+                  style={{ fontSize: isNarrow ? '10px' : '11px', lineHeight: 2.05 }}
+                >
+                  {line}
+                </p>
+              ))}
+            </div>
           </div>
         )}
 
-        <div className="thermal-rule my-2.5" />
-
-        {/* Footer Tagline */}
-        <div className="text-center text-[9px] uppercase tracking-widest text-black">
-          <div className="font-bold">Thank You For Your Visit</div>
-          <div className="mt-0.5 text-[8.5px] tracking-wider text-neutral-700">
-            {settings.shortName} • POS
+        {/* Boutique Sign-Off Footer */}
+        <div className="mt-3 text-center text-black">
+          <div className="text-[10.5px] font-extrabold tracking-wide">
+            Thank you for shopping with us!
+          </div>
+          <div className="mt-1 flex items-center justify-center gap-2 text-[9px] font-bold uppercase tracking-[0.2em] text-neutral-700">
+            <span className="h-px w-5 bg-black/60" />
+            <span>{settings.shortName}</span>
+            <span className="h-px w-5 bg-black/60" />
           </div>
         </div>
       </div>

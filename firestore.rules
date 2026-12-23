@@ -4,9 +4,9 @@ rules_version = '2';
 // - /users/{userId} (UID): uid (string, immutable), displayName (string <= 100), salesmanName (string <= 80, optional), role ('owner'|'staff'), updatedAt (number) — PII-free
 // - /users_private/{userId} (UID): uid (string, immutable), email (string <= 320, lowercase == verified auth token email), updatedAt (number)
 // - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number)
-// - /config/{configId} (doc id 'shop'): shopName, shortName, address, phone, urduPolicy, salesmen (list 1..30), showLogoOnReceipt, logoSizePx (int 60..240), paperWidthMm, marginMm, printerIp, printerPort (int 1..65535), autoCut, openDrawer, updatedAt
+// - /config/{configId} (doc id 'shop'): shopName, shortName, address, phone, urduPolicy, salesmen (list 1..100), showLogoOnReceipt, logoSizePx (int 60..240), paperWidthMm, marginMm, printerIp, printerPort (int 1..65535), autoCut, openDrawer, requireApprovalBeforePrint (bool), approvalPrintTarget ('owner-computer'|'staff-phone'), updatedAt
 // - /items/{itemId}: id (string <= 128), name (<= 200), category (<= 80), sku (<= 64), price (number >= 0), warranty (string <= 160, optional), createdByUid (immutable), updatedAt (number)
-// - /receipts/{receiptId}: id, invoiceNumber, createdAt, createdByUid (immutable), customerName (optional <= 120), salesman (<= 80), paymentMethod ('Cash'|'Card'|'Transfer'), items (list 1..200), subtotal, discount, total (== subtotal - discount), status, paperWidthMm, marginMm, note (optional <= 500)
+// - /receipts/{receiptId}: id, invoiceNumber, createdAt, createdByUid (immutable), customerName (optional <= 120), salesman (<= 80), paymentMethod ('Cash'|'Card'|'Transfer'), items (list 1..200), subtotal, discount, total (== subtotal - discount), status ('Pending Approval'|'Approved'|'Rejected'|'Printed (LAN)'|'Sent to Print'|'Shared'|'Saved'), paperWidthMm, marginMm, note (optional <= 500)
 // - /heldBills/{billId}: id, ownerId (immutable), label (<= 120), customerName (optional <= 120), items (list 0..200), paymentMethod, salesman, customTotal (number or null), heldAt (immutable)
 //
 // Access Matrix:
@@ -15,7 +15,7 @@ rules_version = '2';
 // - /staff_invites/{email}: get = isAdmin or matching verified lowercase email; list/create/update/delete = isAdmin
 // - /config/shop: get = isShopMember(); list = denied; create/update = isAdmin; delete = denied
 // - /items/{itemId}: get/list = isShopMember(); create/update/delete = isAdmin
-// - /receipts/{receiptId}: get/list = isAdmin or (isShopMember & createdByUid == auth.uid); create = isShopMember (createdByUid == auth.uid, total == subtotal - discount); update = isAdmin (immutable id/createdByUid/createdAt/invoiceNumber) or (isShopMember & createdByUid == auth.uid, status field only); delete = isAdmin
+// - /receipts/{receiptId}: get/list = isAdmin or (isShopMember & createdByUid == auth.uid); create = isAdmin (any valid status) OR isShopMember (createdByUid == auth.uid, status in ['Pending Approval','Saved','Shared']); update = isAdmin (immutable id/createdByUid/createdAt/invoiceNumber) OR (isShopMember & createdByUid == auth.uid, status-only: may set 'Pending Approval'/'Saved'/'Shared', or mark 'Printed (LAN)'/'Sent to Print' ONLY when current status is 'Approved'); delete = isAdmin
 // - /heldBills/{billId}: get/list/update/delete = isAdmin or (isShopMember & ownerId == auth.uid); create = isShopMember (ownerId == auth.uid)
 
 service cloud.firestore {
@@ -102,7 +102,8 @@ service cloud.firestore {
           'shopName', 'shortName', 'address', 'phone', 'urduPolicy',
           'salesmen', 'showLogoOnReceipt', 'logoSizePx',
           'paperWidthMm', 'marginMm', 'printerIp', 'printerPort',
-          'autoCut', 'openDrawer', 'updatedAt'
+          'autoCut', 'openDrawer', 'requireApprovalBeforePrint',
+          'approvalPrintTarget', 'updatedAt'
         ])
         && data.shopName is string && data.shopName.size() > 0 && data.shopName.size() <= 160
         && data.shortName is string && data.shortName.size() > 0 && data.shortName.size() <= 80
@@ -118,6 +119,8 @@ service cloud.firestore {
         && (!('printerPort' in data) || (data.printerPort is int && data.printerPort >= 1 && data.printerPort <= 65535))
         && (!('autoCut' in data) || data.autoCut is bool)
         && (!('openDrawer' in data) || data.openDrawer is bool)
+        && (!('requireApprovalBeforePrint' in data) || data.requireApprovalBeforePrint is bool)
+        && (!('approvalPrintTarget' in data) || data.approvalPrintTarget in ['owner-computer', 'staff-phone'])
         && isValidTimestampMs(data.updatedAt);
     }
 
@@ -159,7 +162,7 @@ service cloud.firestore {
         && data.discount is number && data.discount >= 0 && data.discount <= data.subtotal
         && data.total is number && data.total >= 0 && data.total <= data.subtotal
         && data.total == data.subtotal - data.discount
-        && data.status in ['Printed (LAN)', 'Sent to Print', 'Shared', 'Saved']
+        && data.status in ['Pending Approval', 'Approved', 'Rejected', 'Printed (LAN)', 'Sent to Print', 'Shared', 'Saved']
         && data.paperWidthMm in [58, 72, 80]
         && data.marginMm is number && data.marginMm >= 0 && data.marginMm <= 20
         && isValidOptionalString(data, 'note', 500);
@@ -249,7 +252,11 @@ service cloud.firestore {
       allow create: if isShopMember()
         && request.resource.data.id == receiptId
         && request.resource.data.createdByUid == request.auth.uid
-        && isValidReceipt(request.resource.data);
+        && isValidReceipt(request.resource.data)
+        && (
+          isAdmin()
+          || request.resource.data.status in ['Pending Approval', 'Saved', 'Shared']
+        );
       allow update: if isValidReceipt(request.resource.data)
         && areImmutableFieldsUnchanged(['id', 'createdByUid', 'createdAt', 'invoiceNumber'])
         && (
@@ -258,6 +265,16 @@ service cloud.firestore {
             isShopMember()
             && resource.data.createdByUid == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+            && (
+              (
+                resource.data.status in ['Saved', 'Shared']
+                && request.resource.data.status in ['Pending Approval', 'Saved', 'Shared']
+              )
+              || (
+                resource.data.status == 'Approved'
+                && request.resource.data.status in ['Printed (LAN)', 'Sent to Print']
+              )
+            )
           )
         );
       allow delete: if isAdmin();

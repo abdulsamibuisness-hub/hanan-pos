@@ -153,6 +153,50 @@ export function SettingsTab({
         onDeleteStaffInvite={onDeleteStaffInvite}
       />
 
+      {/* 0b. Owner Approval Print Mode */}
+      {cloudRole === 'owner' && (
+        <section className="rounded-3xl border border-amber-200/80 bg-white p-5 shadow-2xs">
+          <div className="mb-3">
+            <h3 className="text-sm font-bold text-slate-900">
+              Bill Approval Mode (Before Print)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Staff jab mobile se bill bhejenge to pehle aapke computer/app par approval aayega.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ approvalPrintTarget: 'owner-computer' })}
+              className={`rounded-2xl border p-3 text-left transition ${
+                settings.approvalPrintTarget !== 'staff-phone'
+                  ? 'border-teal-700 bg-teal-50 ring-1 ring-teal-700/20'
+                  : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+              }`}
+            >
+              <div className="text-xs font-extrabold text-slate-900">Owner Computer</div>
+              <div className="mt-0.5 text-[10.5px] text-slate-500">
+                Approve dabate hi is computer se bill niklega
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ approvalPrintTarget: 'staff-phone' })}
+              className={`rounded-2xl border p-3 text-left transition ${
+                settings.approvalPrintTarget === 'staff-phone'
+                  ? 'border-teal-700 bg-teal-50 ring-1 ring-teal-700/20'
+                  : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+              }`}
+            >
+              <div className="text-xs font-extrabold text-slate-900">Staff Phone (LAN)</div>
+              <div className="mt-0.5 text-[10.5px] text-slate-500">
+                Approve hote hi staff phone se LAN print hoga
+              </div>
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* 1. Shop Details */}
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs">
         <div className="mb-4 flex items-center gap-2.5">

@@ -8,10 +8,13 @@ import {
   Printer,
   ReceiptText,
   Settings,
+  ShieldCheck,
   ShoppingCart,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ApprovalsModal } from './components/modals/ApprovalsModal'
 import { PrintQueueModal } from './components/modals/PrintQueueModal'
+import { ReceiptPreviewModal } from './components/modals/ReceiptPreviewModal'
 import { Toast, type ToastMessage } from './components/Toast'
 import {
   createCloudReceipt,
@@ -38,6 +41,7 @@ import { ditherImageToMonochrome } from './lib/dithering'
 import { checkLanPrinterStatus, printViaLanOrFallback } from './lib/escpos'
 import { auth, signInWithGooglePopup, signOutFirebase } from './lib/firebase'
 import { formatInvoiceNumber, generateId } from './lib/format'
+import { playApprovalChime, printReceiptFromComputer } from './lib/printWindow'
 import { shareReceiptImage } from './lib/receiptExport'
 import { DEFAULT_SETTINGS } from './lib/seedData'
 import {
@@ -101,10 +105,17 @@ export function App() {
   // Print Queue (centralized view + Cancel support)
   const [printJobs, setPrintJobs] = useState<PrintJob[]>([])
   const [queueOpen, setQueueOpen] = useState(false)
+  const [approvalsOpen, setApprovalsOpen] = useState(false)
+  const [soundEnabled, setSoundEnabled] = useState(true)
+  const [approvalPreviewReceipt, setApprovalPreviewReceipt] = useState<Receipt | null>(null)
   const [printerStatus, setPrinterStatus] = useState<PrinterStatus>({
     state: Capacitor.isNativePlatform() ? 'checking' : 'web-only',
   })
   const processingRef = useRef(false)
+  const knownPendingIdsRef = useRef<Set<string>>(new Set())
+  const autoPrintedIdsRef = useRef<Set<string>>(new Set())
+  const soundEnabledRef = useRef(true)
+  const enqueuePrintJobRef = useRef<((receipt: Receipt, options?: { isTestPrint?: boolean }) => void) | null>(null)
   const printJobsRef = useRef<PrintJob[]>([])
   const settingsRef = useRef<ShopSettings>(DEFAULT_SETTINGS)
   const userRef = useRef<User | null>(null)
@@ -113,6 +124,10 @@ export function App() {
   const [isDithering, setIsDithering] = useState(false)
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const toastTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled
+  }, [soundEnabled])
 
   useEffect(() => {
     printJobsRef.current = printJobs
@@ -235,6 +250,9 @@ export function App() {
               autoCut: cfg.autoCut ?? prev.printer.autoCut,
               openDrawer: cfg.openDrawer ?? prev.printer.openDrawer,
             },
+            requireApprovalBeforePrint:
+              cfg.requireApprovalBeforePrint ?? prev.requireApprovalBeforePrint,
+            approvalPrintTarget: cfg.approvalPrintTarget ?? prev.approvalPrintTarget,
           }))
         }),
       )
@@ -242,6 +260,40 @@ export function App() {
       unsubs.push(
         subscribeReceipts(currentUser.uid, ownerFlag, (cloudReceipts) => {
           setReceipts(cloudReceipts)
+
+          // Owner: alert with chime + toast when a new Pending Approval bill arrives from staff
+          if (ownerFlag) {
+            const pendingNow = cloudReceipts.filter((r) => r.status === 'Pending Approval')
+            let newest: Receipt | null = null
+            for (const p of pendingNow) {
+              if (!knownPendingIdsRef.current.has(p.id)) {
+                newest = p
+                knownPendingIdsRef.current.add(p.id)
+              }
+            }
+            if (newest) {
+              if (soundEnabledRef.current) playApprovalChime()
+              showToast(`Approval needed: ${newest.salesman} (${newest.invoiceNumber})`, 'info')
+            }
+          }
+
+          // Staff APK: auto-print once approved if Owner selected 'staff-phone' print target
+          if (
+            !ownerFlag &&
+            Capacitor.isNativePlatform() &&
+            settingsRef.current.approvalPrintTarget === 'staff-phone'
+          ) {
+            for (const r of cloudReceipts) {
+              if (
+                r.status === 'Approved' &&
+                r.createdByUid === currentUser.uid &&
+                !autoPrintedIdsRef.current.has(r.id)
+              ) {
+                autoPrintedIdsRef.current.add(r.id)
+                enqueuePrintJobRef.current?.(r)
+              }
+            }
+          }
         }),
       )
 
@@ -601,27 +653,21 @@ export function App() {
     [],
   )
 
-  // Cart Operations
+  // Cart Operations — always add as a separate row (never merge duplicates into qty)
   const handleAddCatalogItem = useCallback(
     (item: CatalogItem) => {
-      setCart((prev) => {
-        const existing = prev.find((c) => c.itemId === item.id && c.price === item.price)
-        if (existing) {
-          return prev.map((c) => (c.id === existing.id ? { ...c, qty: c.qty + 1 } : c))
-        }
-        return [
-          ...prev,
-          {
-            id: generateId('cart'),
-            itemId: item.id,
-            name: item.name,
-            price: item.price,
-            qty: 1,
-            warranty: item.warranty,
-            showWarranty: false,
-          },
-        ]
-      })
+      setCart((prev) => [
+        ...prev,
+        {
+          id: generateId('cart'),
+          itemId: item.id,
+          name: item.name,
+          price: item.price,
+          qty: 1,
+          warranty: item.warranty,
+          showWarranty: false,
+        },
+      ])
       showToast(`Added ${item.name}`, 'success')
     },
     [showToast],
@@ -837,11 +883,86 @@ export function App() {
     (receiptNode: HTMLElement | null) => {
       if (cart.length === 0) return
       void receiptNode
+      // Staff always sends bill to Owner for approval before printing
+      if (roleRef.current === 'staff') {
+        const reqReceipt = buildCurrentReceipt('Pending Approval')
+        commitReceipt(reqReceipt, true)
+        showToast(
+          `Sent ${reqReceipt.invoiceNumber} (${reqReceipt.salesman}) to Owner for approval!`,
+          'success',
+        )
+        return
+      }
       const draftReceipt = buildCurrentReceipt('Sent to Print')
       commitReceipt(draftReceipt, false)
-      enqueuePrintJob(draftReceipt)
+      if (Capacitor.isNativePlatform()) {
+        enqueuePrintJob(draftReceipt)
+      } else {
+        printReceiptFromComputer(draftReceipt, settingsRef.current)
+        showToast(`Sent ${draftReceipt.invoiceNumber} to computer printer.`, 'success')
+      }
     },
-    [cart.length, buildCurrentReceipt, commitReceipt, enqueuePrintJob],
+    [cart.length, buildCurrentReceipt, commitReceipt, enqueuePrintJob, showToast],
+  )
+
+  useEffect(() => {
+    enqueuePrintJobRef.current = enqueuePrintJob
+  }, [enqueuePrintJob])
+
+  const pendingReceipts = useMemo(
+    () => receipts.filter((r) => r.status === 'Pending Approval'),
+    [receipts],
+  )
+
+  const handleApproveAndPrint = useCallback(
+    async (receipt: Receipt) => {
+      const approvedReceipt: Receipt = { ...receipt, status: 'Approved' }
+      setReceipts((prev) =>
+        prev.map((r) => (r.id === receipt.id ? approvedReceipt : r)),
+      )
+      if (userRef.current && roleRef.current === 'owner') {
+        void updateCloudReceiptStatus(receipt.id, 'Approved').catch(() => {})
+      }
+
+      if (settingsRef.current.approvalPrintTarget === 'staff-phone') {
+        showToast(`Approved ${receipt.salesman}'s bill — staff phone will auto-print!`, 'success')
+        return
+      }
+
+      if (Capacitor.isNativePlatform()) {
+        enqueuePrintJob(approvedReceipt)
+      } else {
+        printReceiptFromComputer(approvedReceipt, settingsRef.current)
+        showToast(`Approved & printing ${receipt.salesman}'s bill (${receipt.invoiceNumber})!`, 'success')
+      }
+    },
+    [enqueuePrintJob, showToast],
+  )
+
+  const handleApproveOnly = useCallback(
+    (receipt: Receipt) => {
+      setReceipts((prev) =>
+        prev.map((r) => (r.id === receipt.id ? { ...r, status: 'Approved' } : r)),
+      )
+      if (userRef.current && roleRef.current === 'owner') {
+        void updateCloudReceiptStatus(receipt.id, 'Approved').catch(() => {})
+      }
+      showToast(`Approved ${receipt.salesman}'s bill (${receipt.invoiceNumber})`, 'success')
+    },
+    [showToast],
+  )
+
+  const handleRejectReceipt = useCallback(
+    (receipt: Receipt) => {
+      setReceipts((prev) =>
+        prev.map((r) => (r.id === receipt.id ? { ...r, status: 'Rejected' } : r)),
+      )
+      if (userRef.current && roleRef.current === 'owner') {
+        void updateCloudReceiptStatus(receipt.id, 'Rejected').catch(() => {})
+      }
+      showToast(`Rejected ${receipt.salesman}'s bill (${receipt.invoiceNumber})`, 'info')
+    },
+    [showToast],
   )
 
   const handleShareReceipt = useCallback(
@@ -973,23 +1094,23 @@ export function App() {
   }, [showToast])
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F4F5F7] text-[#0F172A]">
+    <div className="flex min-h-screen flex-col bg-[#F6F4EE] text-[#1C211E]">
       <Toast toast={toast} onDismiss={() => setToast(null)} />
 
       {/* Top App Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md pt-safe">
+      <header className="sticky top-0 z-30 border-b border-[#E8E4DA] bg-[#F6F4EE]/95 backdrop-blur-md pt-safe">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-4 lg:h-16 lg:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
             <img
               src={settings.originalLogoUrl}
               alt="Hanan Crockery Centre"
-              className="h-10 w-10 shrink-0 rounded-xl border border-slate-200 bg-white object-contain p-0.5 shadow-2xs"
+              className="h-10 w-10 shrink-0 rounded-xl border border-[#E5E2D9] bg-white object-contain p-0.5 shadow-2xs"
             />
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-extrabold leading-tight tracking-tight text-slate-900 sm:text-[15px]">
+              <h1 className="truncate text-sm font-extrabold leading-tight tracking-tight text-[#1C211E] sm:text-[15px]">
                 {settings.shortName}
               </h1>
-              <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-slate-500">
+              <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-[#5A625D]">
                 <span className="truncate font-mono">{nextInvoiceNumber}</span>
                 <span>•</span>
                 <button
@@ -997,10 +1118,10 @@ export function App() {
                   onClick={() => setActiveTab('settings')}
                   className={`inline-flex shrink-0 items-center gap-1 font-semibold ${
                     isCloudMember
-                      ? 'text-emerald-700'
+                      ? 'text-[#146356]'
                       : cloudRole === 'pending'
                         ? 'text-amber-700'
-                        : 'text-slate-500'
+                        : 'text-[#5A625D]'
                   }`}
                 >
                   {isCloudMember ? (
@@ -1033,16 +1154,16 @@ export function App() {
                   key={id}
                   type="button"
                   onClick={() => setActiveTab(id)}
-                  className={`relative flex h-10 items-center gap-2 rounded-xl px-4 text-xs font-bold transition ${
+                  className={`relative flex h-10 items-center gap-2 rounded-full px-4 text-xs font-bold transition ${
                     active
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-[#FBEAD6] text-[#8E5615] shadow-2xs ring-1 ring-[#ECCDA5]'
+                      : 'text-[#4C5550] hover:bg-white/70 hover:text-[#1C211E]'
                   }`}
                 >
                   <Icon className="h-4 w-4" />
                   {label}
                   {id === 'register' && totalCartPcs > 0 && (
-                    <span className="tabular-nums ml-0.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-teal-600 px-1.5 text-[10px] font-extrabold text-white">
+                    <span className="tabular-nums ml-0.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#146356] px-1.5 text-[10px] font-extrabold text-white">
                       {totalCartPcs}
                     </span>
                   )}
@@ -1051,8 +1172,29 @@ export function App() {
             })}
           </nav>
 
-          {/* Right Header Actions: Live Printer Status + Print Queue */}
+          {/* Right Header Actions: Owner Approvals + Live Printer Status + Print Queue */}
           <div className="flex shrink-0 items-center gap-1.5">
+            {isOwnerCloud && (
+              <button
+                type="button"
+                onClick={() => setApprovalsOpen(true)}
+                aria-label="Open owner bill approvals"
+                className={`relative flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition active:scale-95 ${
+                  pendingReceipts.length > 0
+                    ? 'animate-pulse border-amber-400 bg-amber-500 text-white shadow-sm'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Approve</span>
+                {pendingReceipts.length > 0 && (
+                  <span className="tabular-nums flex h-5 min-w-[20px] items-center justify-center rounded-full bg-white px-1 text-[10px] font-extrabold text-amber-700">
+                    {pendingReceipts.length}
+                  </span>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => void handleCheckPrinterStatus(false)}
@@ -1132,6 +1274,7 @@ export function App() {
             customTotal={customTotal}
             invoiceNumber={nextInvoiceNumber}
             heldBills={heldBills}
+            requiresApproval={cloudRole === 'staff'}
             settings={settings}
             onAddCatalogItem={handleAddCatalogItem}
             onAddCartItems={handleAddCartItems}
@@ -1163,6 +1306,8 @@ export function App() {
             receipts={receipts}
             settings={settings}
             isCloudSynced={isCloudMember}
+            pendingApprovalCount={pendingReceipts.length}
+            onOpenApprovals={isOwnerCloud ? () => setApprovalsOpen(true) : undefined}
             onReprint={handleReprint}
             onReshare={handleReshare}
             onDeleteReceipt={isStaffReadOnly ? undefined : handleDeleteReceipt}
@@ -1193,12 +1338,12 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile Bottom 4-Tab Navigation */}
+      {/* Mobile Bottom 4-Tab Navigation — matching screenshot 4 */}
       <nav
         aria-label="Bottom tab navigation"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/98 backdrop-blur-md pb-safe lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E8E4DA] bg-white/98 backdrop-blur-md pb-safe lg:hidden"
       >
-        <div className="mx-auto grid h-[62px] max-w-lg grid-cols-4 items-center px-2">
+        <div className="mx-auto grid h-[66px] max-w-lg grid-cols-4 items-center px-2">
           {TABS.map(({ id, label, icon: Icon }) => {
             const active = activeTab === id
             return (
@@ -1207,23 +1352,29 @@ export function App() {
                 type="button"
                 onClick={() => setActiveTab(id)}
                 className={`relative flex h-full flex-col items-center justify-center gap-0.5 transition active:scale-95 ${
-                  active ? 'text-teal-700' : 'text-slate-500 hover:text-slate-800'
+                  active ? 'text-[#A0641B]' : 'text-[#4C5550] hover:text-[#1C211E]'
                 }`}
               >
-                <div className="relative">
-                  <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.4 : 1.9} />
+                <div
+                  className={`relative flex h-8 w-14 items-center justify-center rounded-full transition ${
+                    active ? 'bg-[#FBEAD6]' : ''
+                  }`}
+                >
+                  <Icon className="h-[20px] w-[20px]" strokeWidth={active ? 2.4 : 1.9} />
                   {id === 'register' && totalCartPcs > 0 && (
-                    <span className="tabular-nums absolute -top-1.5 -right-2.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-teal-700 px-1 text-[9.5px] font-bold text-white ring-2 ring-white">
+                    <span className="tabular-nums absolute -top-1 right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#146356] px-1 text-[9.5px] font-bold text-white ring-2 ring-white">
                       {totalCartPcs}
                     </span>
                   )}
+                  {id === 'receipts' && isOwnerCloud && pendingReceipts.length > 0 && (
+                    <span className="tabular-nums absolute -top-1 right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-600 px-1 text-[9.5px] font-bold text-white ring-2 ring-white">
+                      {pendingReceipts.length}
+                    </span>
+                  )}
                 </div>
-                <span className={`text-[10.5px] ${active ? 'font-bold' : 'font-medium'}`}>
+                <span className={`text-[11px] ${active ? 'font-bold' : 'font-medium'}`}>
                   {label}
                 </span>
-                {active && (
-                  <span className="absolute top-0 h-0.5 w-8 rounded-b-full bg-teal-700" />
-                )}
               </button>
             )
           })}
@@ -1239,6 +1390,36 @@ export function App() {
         onCancelAllQueued={handleCancelAllQueued}
         onRetryJob={handleRetryPrintJob}
         onClearFinished={handleClearFinishedJobs}
+      />
+
+      {/* Owner Bill Approvals Console */}
+      <ApprovalsModal
+        open={approvalsOpen}
+        pendingReceipts={pendingReceipts}
+        settings={settings}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => setSoundEnabled((prev) => !prev)}
+        onClose={() => setApprovalsOpen(false)}
+        onApproveAndPrint={(r) => void handleApproveAndPrint(r)}
+        onApproveOnly={handleApproveOnly}
+        onReject={handleRejectReceipt}
+        onPreview={(r) => setApprovalPreviewReceipt(r)}
+      />
+
+      {/* Thermal Receipt Preview triggered from Approvals */}
+      <ReceiptPreviewModal
+        receipt={approvalPreviewReceipt}
+        settings={settings}
+        onClose={() => setApprovalPreviewReceipt(null)}
+        onReprint={(r) => {
+          if (Capacitor.isNativePlatform()) {
+            handleReprint(r)
+          } else {
+            printReceiptFromComputer(r, settings)
+          }
+        }}
+        onReshare={handleReshare}
+        onDelete={isOwnerCloud ? handleDeleteReceipt : undefined}
       />
     </div>
   )

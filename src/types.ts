@@ -2,7 +2,14 @@ export type TabId = 'register' | 'items' | 'receipts' | 'settings'
 
 export type PaymentMethod = 'Cash' | 'Card' | 'Transfer'
 
-export type ReceiptStatus = 'Printed (LAN)' | 'Sent to Print' | 'Shared' | 'Saved'
+export type ReceiptStatus =
+  | 'Pending Approval'
+  | 'Approved'
+  | 'Rejected'
+  | 'Printed (LAN)'
+  | 'Sent to Print'
+  | 'Shared'
+  | 'Saved'
 
 export type PaperWidthMm = 58 | 72 | 80
 
@@ -95,6 +102,8 @@ export interface PaperConfig {
   marginMm: number
 }
 
+export type ApprovalPrintTarget = 'owner-computer' | 'staff-phone'
+
 export interface ShopSettings {
   shopName: string
   shortName: string
@@ -109,6 +118,8 @@ export interface ShopSettings {
   logoSizePx: number
   salesmen: string[]
   defaultSalesman: string
+  requireApprovalBeforePrint: boolean
+  approvalPrintTarget: ApprovalPrintTarget
   paper: PaperConfig
   printer: PrinterConfig
   nextInvoiceSeq: number

@@ -22,22 +22,24 @@ export const DEFAULT_CATEGORIES = [
 ]
 
 export const DEFAULT_URDU_POLICY =
-  'تبدیلی اور واپسی کی شرائط: خریدا ہوا سامان 7 دن کے اندر اصل پیکنگ اور رسید کے ساتھ تبدیل ہو سکتا ہے۔ نقد رقم واپس نہیں ہوگی۔ الیکٹرانکس سامان کی وارنٹی کمپنی کی پالیسی کے مطابق ہوگی۔ تشریف آوری کا شکریہ!'
+  'سامان کی تبدیلی صرف 7 دن کے اندر ممکن ہے اور بل دکھانا لازمی ہے۔\nچینی اور شیشے کا سامان خریدتے وقت چیک کر لیں، بعد میں بریکج کی ذمہ داری نہیں ہوگی۔ الیکٹرانکس آئٹمز واپس یا تبدیل نہیں کیے جائیں گے، صرف شکایت درج کر کے، وارنٹی کے مطابق حل فراہم کیا جائے گا۔'
 
 export const DEFAULT_SETTINGS: ShopSettings = {
   shopName: 'Hanan Steel Electronics & Crockery Centre',
   shortName: 'Hanan Crockery Centre',
-  address: 'Main Crockery Market, Near Clock Tower',
-  phone: '0300-1234567',
+  address: 'Front Of Jamia Masjid Ahle Hadees Main Bazaar Raiwind',
+  phone: '03262611100',
   urduPolicy: DEFAULT_URDU_POLICY,
   originalLogoUrl: defaultLogoUrl,
   ditheredLogoUrl: '',
   ditherThreshold: 210,
   ditherMode: 'threshold',
   showLogoOnReceipt: true,
-  logoSizePx: 160,
+  logoSizePx: 215,
   salesmen: DEFAULT_SALESMEN,
   defaultSalesman: 'Abdul Rehman',
+  requireApprovalBeforePrint: true,
+  approvalPrintTarget: 'owner-computer',
   paper: {
     widthMm: 72,
     marginMm: 4,

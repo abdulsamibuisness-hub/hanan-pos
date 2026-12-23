@@ -114,12 +114,21 @@ export async function loadAllData(): Promise<HydratedState> {
     rawSettings.originalLogoUrl === '/hanan-logo.jpg' ||
     rawSettings.originalLogoUrl.includes('/assets/hanan-logo') ||
     rawSettings.originalLogoUrl.includes('/src/assets/hanan-logo')
+  const isLegacyAddress =
+    !rawSettings?.address || rawSettings.address === 'Main Crockery Market, Near Clock Tower'
+  const isLegacyPhone = !rawSettings?.phone || rawSettings.phone === '0300-1234567'
+  const isLegacyUrdu =
+    !rawSettings?.urduPolicy ||
+    rawSettings.urduPolicy.startsWith('تبدیلی اور واپسی کی شرائط:')
   const settings: ShopSettings = rawSettings
     ? {
         ...DEFAULT_SETTINGS,
         ...rawSettings,
+        address: isLegacyAddress ? DEFAULT_SETTINGS.address : rawSettings.address,
+        phone: isLegacyPhone ? DEFAULT_SETTINGS.phone : rawSettings.phone,
+        urduPolicy: isLegacyUrdu ? DEFAULT_SETTINGS.urduPolicy : rawSettings.urduPolicy,
         logoSizePx:
-          typeof rawSettings.logoSizePx === 'number' && rawSettings.logoSizePx >= 60
+          typeof rawSettings.logoSizePx === 'number' && rawSettings.logoSizePx >= 160
             ? rawSettings.logoSizePx
             : DEFAULT_SETTINGS.logoSizePx,
         originalLogoUrl: isLegacyBundledLogo
@@ -133,6 +142,12 @@ export async function loadAllData(): Promise<HydratedState> {
           isLegacyBundledLogo && rawSettings.ditherThreshold === 145
             ? DEFAULT_SETTINGS.ditherMode
             : rawSettings.ditherMode,
+        requireApprovalBeforePrint:
+          typeof rawSettings.requireApprovalBeforePrint === 'boolean'
+            ? rawSettings.requireApprovalBeforePrint
+            : DEFAULT_SETTINGS.requireApprovalBeforePrint,
+        approvalPrintTarget:
+          rawSettings.approvalPrintTarget === 'staff-phone' ? 'staff-phone' : 'owner-computer',
         paper: { ...DEFAULT_SETTINGS.paper, ...rawSettings.paper },
         printer: { ...DEFAULT_SETTINGS.printer, ...rawSettings.printer },
         salesmen:

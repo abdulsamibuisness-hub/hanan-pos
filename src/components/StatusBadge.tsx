@@ -1,4 +1,4 @@
-import { CheckCircle2, Printer, Save, Share2 } from 'lucide-react'
+import { Ban, CheckCircle2, Clock, Printer, Save, Share2, ShieldCheck } from 'lucide-react'
 import type { ReceiptStatus } from '../types'
 
 interface StatusBadgeProps {
@@ -6,6 +6,30 @@ interface StatusBadgeProps {
 }
 
 export function StatusBadge({ status }: StatusBadgeProps) {
+  if (status === 'Pending Approval') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 ring-1 ring-amber-300">
+        <Clock className="h-3 w-3" />
+        Pending Approval
+      </span>
+    )
+  }
+  if (status === 'Approved') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-800 ring-1 ring-teal-200">
+        <ShieldCheck className="h-3 w-3" />
+        Approved
+      </span>
+    )
+  }
+  if (status === 'Rejected') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700 ring-1 ring-rose-200">
+        <Ban className="h-3 w-3" />
+        Rejected
+      </span>
+    )
+  }
   if (status === 'Printed (LAN)') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80">

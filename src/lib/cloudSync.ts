@@ -165,6 +165,8 @@ export interface CloudShopConfig {
   printerPort?: number
   autoCut?: boolean
   openDrawer?: boolean
+  requireApprovalBeforePrint?: boolean
+  approvalPrintTarget?: 'owner-computer' | 'staff-phone'
   updatedAt: number
 }
 
@@ -197,13 +199,16 @@ export async function saveCloudShopConfig(settings: ShopSettings): Promise<void>
       urduPolicy: settings.urduPolicy.slice(0, 1000),
       salesmen: settings.salesmen.slice(0, 100),
       showLogoOnReceipt: Boolean(settings.showLogoOnReceipt),
-      logoSizePx: Math.min(240, Math.max(60, Math.round(settings.logoSizePx || 140))),
+      logoSizePx: Math.min(240, Math.max(60, Math.round(settings.logoSizePx || 160))),
       paperWidthMm: settings.paper.widthMm,
       marginMm: Math.min(20, Math.max(0, Math.round(settings.paper.marginMm))),
       printerIp: settings.printer.ip.slice(0, 64),
       printerPort: Math.min(65535, Math.max(1, Math.round(settings.printer.port || 9100))),
       autoCut: Boolean(settings.printer.autoCut),
       openDrawer: Boolean(settings.printer.openDrawer),
+      requireApprovalBeforePrint: Boolean(settings.requireApprovalBeforePrint),
+      approvalPrintTarget:
+        settings.approvalPrintTarget === 'staff-phone' ? 'staff-phone' : 'owner-computer',
       updatedAt: Date.now(),
     }
     await setDoc(doc(db, 'config', 'shop'), payload)

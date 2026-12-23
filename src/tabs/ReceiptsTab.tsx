@@ -18,17 +18,21 @@ interface ReceiptsTabProps {
   receipts: Receipt[]
   settings: ShopSettings
   isCloudSynced?: boolean
+  pendingApprovalCount?: number
+  onOpenApprovals?: () => void
   onReprint: (receipt: Receipt) => void
   onReshare: (receipt: Receipt, node: HTMLElement | null) => void
   onDeleteReceipt?: (id: string) => void
 }
 
-type HistoryFilter = 'all' | 'today' | 'printed' | 'shared'
+type HistoryFilter = 'all' | 'today' | 'pending' | 'printed' | 'shared'
 
 export function ReceiptsTab({
   receipts,
   settings,
   isCloudSynced = false,
+  pendingApprovalCount = 0,
+  onOpenApprovals,
   onReprint,
   onReshare,
   onDeleteReceipt,
@@ -67,6 +71,7 @@ export function ReceiptsTab({
       .sort((a, b) => b.createdAt - a.createdAt)
       .filter((r) => {
         if (filter === 'today' && !isSameLocalDay(r.createdAt, now)) return false
+        if (filter === 'pending' && r.status !== 'Pending Approval') return false
         if (filter === 'printed' && r.status !== 'Printed (LAN)' && r.status !== 'Sent to Print')
           return false
         if (filter === 'shared' && r.status !== 'Shared') return false
@@ -93,6 +98,26 @@ export function ReceiptsTab({
             : 'Stored offline on this device • Tap any receipt to reprint or re-share'}
         </p>
       </div>
+
+      {onOpenApprovals && pendingApprovalCount > 0 && (
+        <button
+          type="button"
+          onClick={onOpenApprovals}
+          className="mt-3 flex w-full items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-left text-amber-950 shadow-2xs transition hover:bg-amber-100 active:scale-[0.99]"
+        >
+          <div>
+            <div className="text-sm font-extrabold">
+              {pendingApprovalCount} Bill{pendingApprovalCount > 1 ? 's' : ''} Waiting for Approval
+            </div>
+            <div className="text-[11px] font-medium text-amber-800">
+              Tap to review salesman bills and Approve &amp; Print
+            </div>
+          </div>
+          <span className="shrink-0 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-extrabold text-white">
+            Review
+          </span>
+        </button>
+      )}
 
       {/* Top 3 KPI Summary Cards */}
       <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-3">
@@ -184,6 +209,7 @@ export function ReceiptsTab({
             [
               { id: 'all', label: `All (${receipts.length})` },
               { id: 'today', label: `Today (${todayStats.count})` },
+              { id: 'pending', label: `Pending (${pendingApprovalCount})` },
               { id: 'printed', label: 'Printed' },
               { id: 'shared', label: 'Shared' },
             ] as { id: HistoryFilter; label: string }[]
