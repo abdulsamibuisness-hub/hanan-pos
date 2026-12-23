@@ -46,7 +46,7 @@
         "address": { "type": "string", "maxLength": 240 },
         "phone": { "type": "string", "maxLength": 40 },
         "urduPolicy": { "type": "string", "maxLength": 1000 },
-        "salesmen": { "type": "array", "maxItems": 30 },
+        "salesmen": { "type": "array", "maxItems": 100 },
         "showLogoOnReceipt": { "type": "boolean" },
         "logoSizePx": { "type": "number" },
         "paperWidthMm": { "type": "number" },

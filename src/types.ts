@@ -122,3 +122,12 @@ export interface PrintResult {
   message: string
   bytesLength: number
 }
+
+export type PrinterConnectionState = 'online' | 'offline' | 'checking' | 'web-only'
+
+export interface PrinterStatus {
+  state: PrinterConnectionState
+  latencyMs?: number
+  error?: string
+  checkedAt?: number
+}

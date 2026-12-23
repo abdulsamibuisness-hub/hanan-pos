@@ -1,5 +1,12 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
-import type { PaperWidthMm, PrintResult, PrinterConfig, Receipt, ShopSettings } from '../types'
+import type {
+  PaperWidthMm,
+  PrintResult,
+  PrinterConfig,
+  PrinterStatus,
+  Receipt,
+  ShopSettings,
+} from '../types'
 import { formatDateTime, formatRs } from './format'
 
 const ESC = 0x1b
@@ -182,6 +189,10 @@ export function buildEscPosReceipt(
 
 interface NativeTcpBridge {
   sendEscPos: (payload: { host: string; port: number; bytes: number[] }) => Promise<void>
+  checkStatus?: (payload: {
+    host: string
+    port: number
+  }) => Promise<{ connected: boolean; latencyMs?: number; error?: string }>
 }
 
 const NativeThermalPrinter = registerPlugin<NativeTcpBridge>('ThermalPrinter')
@@ -194,6 +205,39 @@ function getNativeBridge(): NativeTcpBridge | undefined {
     HananThermalBridge?: NativeTcpBridge
   }
   return w.HananThermalBridge
+}
+
+export async function checkLanPrinterStatus(config: PrinterConfig): Promise<PrinterStatus> {
+  const host = (config.ip || '').trim()
+  const port = Number(config.port) || 9100
+  const checkedAt = Date.now()
+
+  if (!host) {
+    return { state: 'offline', error: 'Printer IP is empty', checkedAt }
+  }
+
+  const bridge = getNativeBridge()
+  if (!bridge?.checkStatus) {
+    return {
+      state: 'web-only',
+      error: 'Direct LAN TCP check runs inside the Android APK.',
+      checkedAt,
+    }
+  }
+
+  try {
+    const res = await bridge.checkStatus({ host, port })
+    if (res.connected) {
+      return { state: 'online', latencyMs: res.latencyMs, checkedAt }
+    }
+    return { state: 'offline', error: res.error || 'Printer unreachable', checkedAt }
+  } catch (err) {
+    return {
+      state: 'offline',
+      error: err instanceof Error ? err.message : 'Printer unreachable',
+      checkedAt,
+    }
+  }
 }
 
 export async function printViaLanOrFallback(

@@ -80,7 +80,7 @@ export function CloudSyncCard({
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-900">
-              Multi-Mobile Cloud Sync (6 Phones)
+              Multi-Mobile Cloud Sync (Unlimited Staff)
             </h3>
             <p className="text-[11px] text-slate-500">
               Shared items catalog &amp; live staff sales sync via Firebase
@@ -111,8 +111,8 @@ export function CloudSyncCard({
         <div className="space-y-3 rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-4">
           <p className="text-xs leading-relaxed text-slate-600">
             Apne <strong>Owner Google Account</strong> se sign in karein taake Items catalog aur
-            saare 5 staff mobiles ke bills real-time sync hon. Internet band hone par bhi local cache
-            se billing chalti rehti hai.
+            aapke saare staff mobiles (5, 10, ya jitne chahein!) real-time sync hon. Internet band
+            hone par bhi local cache se billing chalti rehti hai.
           </p>
           <button
             type="button"
@@ -179,11 +179,11 @@ export function CloudSyncCard({
 
               <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5">
                 <div className="mb-1 text-xs font-bold text-slate-900">
-                  Approved Staff Mobiles ({staffInvites.length})
+                  Approved Staff Mobiles ({staffInvites.length} added — no 5-staff limit)
                 </div>
                 <p className="mb-3 text-[11px] text-slate-500">
-                  Apne 5 staff members ka Gmail add karein — sign in karte hi unko same Items
-                  catalog mil jayega aur unke saare bills aapko live Receipts mein show honge.
+                  Jitne chahein staff members ka Gmail add karein — 5, 10, 20+ bande sab add ho
+                  sakte hain. Purana naam select karein ya naya salesman naam seedha type kar dein.
                 </p>
 
                 <form onSubmit={handleSubmitInvite} className="space-y-2">
@@ -197,18 +197,21 @@ export function CloudSyncCard({
                     className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
                   />
                   <div className="flex gap-2">
-                    <select
+                    <input
+                      type="text"
+                      list="cloud-salesmen-options"
+                      required
                       value={inviteSalesman}
                       onChange={(e) => setInviteSalesman(e.target.value)}
+                      placeholder="Salesman name (pick or type new)"
                       aria-label="Assign salesman name"
-                      className="h-10 flex-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
-                    >
+                      className="h-10 flex-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
+                    />
+                    <datalist id="cloud-salesmen-options">
                       {salesmen.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
+                        <option key={s} value={s} />
                       ))}
-                    </select>
+                    </datalist>
                     <button
                       type="submit"
                       className="flex h-10 shrink-0 items-center gap-1 rounded-xl bg-teal-700 px-3.5 text-xs font-bold text-white transition hover:bg-teal-800 active:scale-[0.98]"

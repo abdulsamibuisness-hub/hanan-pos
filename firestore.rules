@@ -109,7 +109,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'address', 240)
         && isValidOptionalString(data, 'phone', 40)
         && isValidOptionalString(data, 'urduPolicy', 1000)
-        && data.salesmen is list && data.salesmen.size() >= 1 && data.salesmen.size() <= 30
+        && data.salesmen is list && data.salesmen.size() >= 1 && data.salesmen.size() <= 100
         && (!('showLogoOnReceipt' in data) || data.showLogoOnReceipt is bool)
         && (!('logoSizePx' in data) || (data.logoSizePx is int && data.logoSizePx >= 60 && data.logoSizePx <= 240))
         && (!('paperWidthMm' in data) || data.paperWidthMm in [58, 72, 80])

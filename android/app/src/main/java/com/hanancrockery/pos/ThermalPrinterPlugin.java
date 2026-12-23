@@ -15,8 +15,47 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name = "ThermalPrinter")
 public class ThermalPrinterPlugin extends Plugin {
     private static final int CONNECT_TIMEOUT_MS = 4000;
+    private static final int CHECK_TIMEOUT_MS = 2200;
     private static final int READ_TIMEOUT_MS = 4000;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService executor = Executors.newCachedThreadPool();
+
+    @PluginMethod
+    public void checkStatus(PluginCall call) {
+        String host = call.getString("host", "").trim();
+        Integer portObj = call.getInt("port", 9100);
+        int port = portObj != null ? portObj : 9100;
+
+        if (host.isEmpty()) {
+            JSObject result = new JSObject();
+            result.put("connected", false);
+            result.put("host", host);
+            result.put("port", port);
+            result.put("error", "Printer IP is empty");
+            call.resolve(result);
+            return;
+        }
+
+        executor.execute(() -> {
+            long start = System.currentTimeMillis();
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress(host, port), CHECK_TIMEOUT_MS);
+                long latencyMs = Math.max(1, System.currentTimeMillis() - start);
+                JSObject result = new JSObject();
+                result.put("connected", true);
+                result.put("host", host);
+                result.put("port", port);
+                result.put("latencyMs", latencyMs);
+                call.resolve(result);
+            } catch (Exception e) {
+                JSObject result = new JSObject();
+                result.put("connected", false);
+                result.put("host", host);
+                result.put("port", port);
+                result.put("error", e.getMessage() != null ? e.getMessage() : "Printer unreachable");
+                call.resolve(result);
+            }
+        });
+    }
 
     @PluginMethod
     public void sendEscPos(PluginCall call) {

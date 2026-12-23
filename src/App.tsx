@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core'
 import { onAuthStateChanged, type User } from 'firebase/auth'
 import type { Unsubscribe } from 'firebase/firestore'
 import {
@@ -34,7 +35,7 @@ import {
   upsertUserProfiles,
 } from './lib/cloudSync'
 import { ditherImageToMonochrome } from './lib/dithering'
-import { printViaLanOrFallback } from './lib/escpos'
+import { checkLanPrinterStatus, printViaLanOrFallback } from './lib/escpos'
 import { auth, signInWithGooglePopup, signOutFirebase } from './lib/firebase'
 import { formatInvoiceNumber, generateId } from './lib/format'
 import { shareReceiptImage } from './lib/receiptExport'
@@ -58,6 +59,7 @@ import type {
   CloudRole,
   HeldBill,
   PaymentMethod,
+  PrinterStatus,
   PrintJob,
   Receipt,
   ReceiptStatus,
@@ -99,6 +101,9 @@ export function App() {
   // Print Queue (centralized view + Cancel support)
   const [printJobs, setPrintJobs] = useState<PrintJob[]>([])
   const [queueOpen, setQueueOpen] = useState(false)
+  const [printerStatus, setPrinterStatus] = useState<PrinterStatus>({
+    state: Capacitor.isNativePlatform() ? 'checking' : 'web-only',
+  })
   const processingRef = useRef(false)
   const printJobsRef = useRef<PrintJob[]>([])
   const settingsRef = useRef<ShopSettings>(DEFAULT_SETTINGS)
@@ -488,15 +493,61 @@ export function App() {
 
   const handleAddStaffInvite = useCallback(
     async (email: string, salesmanName: string) => {
+      const cleanName = salesmanName.trim()
       try {
-        await saveStaffInvite({ email, salesmanName, active: true })
-        showToast(`Approved ${salesmanName} (${email})`, 'success')
+        await saveStaffInvite({ email, salesmanName: cleanName, active: true })
+        if (
+          cleanName &&
+          !settingsRef.current.salesmen.some(
+            (s) => s.toLowerCase() === cleanName.toLowerCase(),
+          )
+        ) {
+          setSettings((prev) => {
+            const next = { ...prev, salesmen: [...prev.salesmen, cleanName] }
+            if (userRef.current && roleRef.current === 'owner') {
+              void saveCloudShopConfig(next).catch(() => {})
+            }
+            return next
+          })
+        }
+        showToast(`Approved ${cleanName} (${email})`, 'success')
       } catch {
         showToast('Could not approve staff email.', 'error')
       }
     },
     [showToast],
   )
+
+  const handleCheckPrinterStatus = useCallback(async (silent = false) => {
+    setPrinterStatus((prev) => ({ ...prev, state: 'checking' }))
+    const status = await checkLanPrinterStatus(settingsRef.current.printer)
+    setPrinterStatus(status)
+    if (!silent) {
+      if (status.state === 'online') {
+        showToast(
+          `Printer online (${settingsRef.current.printer.ip}:${settingsRef.current.printer.port}${status.latencyMs ? ` • ${status.latencyMs}ms` : ''})`,
+          'success',
+        )
+      } else if (status.state === 'offline') {
+        showToast(
+          `Printer offline: ${status.error || 'not reachable on Wi-Fi'}`,
+          'error',
+        )
+      } else {
+        showToast('Live LAN check runs inside the Android APK.', 'info')
+      }
+    }
+  }, [showToast])
+
+  // Auto-check LAN printer availability on APK launch, IP/port change, and every 15s
+  useEffect(() => {
+    if (!hydrated || !Capacitor.isNativePlatform()) return
+    void handleCheckPrinterStatus(true)
+    const id = window.setInterval(() => {
+      void handleCheckPrinterStatus(true)
+    }, 15000)
+    return () => window.clearInterval(id)
+  }, [hydrated, settings.printer.ip, settings.printer.port, handleCheckPrinterStatus])
 
   const handleToggleStaffInvite = useCallback(
     async (invite: StaffInvite, active: boolean) => {
@@ -1000,8 +1051,45 @@ export function App() {
             })}
           </nav>
 
-          {/* Right Header Actions: Print Queue button */}
-          <div className="flex shrink-0 items-center gap-2">
+          {/* Right Header Actions: Live Printer Status + Print Queue */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleCheckPrinterStatus(false)}
+              aria-label="Check LAN printer availability"
+              title={`${settings.printer.ip}:${settings.printer.port}`}
+              className={`flex h-9 items-center gap-1.5 rounded-xl border px-2 text-[11px] font-bold transition active:scale-95 ${
+                printerStatus.state === 'online'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : printerStatus.state === 'offline'
+                    ? 'border-rose-200 bg-rose-50 text-rose-800'
+                    : printerStatus.state === 'checking'
+                      ? 'border-amber-200 bg-amber-50 text-amber-800'
+                      : 'border-slate-200 bg-slate-50 text-slate-600'
+              }`}
+            >
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  printerStatus.state === 'online'
+                    ? 'bg-emerald-500'
+                    : printerStatus.state === 'offline'
+                      ? 'bg-rose-500'
+                      : printerStatus.state === 'checking'
+                        ? 'animate-pulse bg-amber-500'
+                        : 'bg-slate-400'
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {printerStatus.state === 'online'
+                  ? 'Online'
+                  : printerStatus.state === 'offline'
+                    ? 'Offline'
+                    : printerStatus.state === 'checking'
+                      ? 'Checking'
+                      : 'Printer'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => setQueueOpen(true)}
@@ -1083,6 +1171,8 @@ export function App() {
           <SettingsTab
             settings={settings}
             isDithering={isDithering}
+            printerStatus={printerStatus}
+            onCheckPrinterStatus={() => void handleCheckPrinterStatus(false)}
             user={user}
             cloudRole={cloudRole}
             assignedSalesman={assignedSalesman}

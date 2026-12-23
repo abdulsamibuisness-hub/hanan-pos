@@ -3,6 +3,7 @@ import {
   Check,
   Image as ImageIcon,
   Printer,
+  RefreshCw,
   RotateCcw,
   Ruler,
   Store,
@@ -15,11 +16,20 @@ import { useRef, useState } from 'react'
 import { CloudSyncCard } from '../components/CloudSyncCard'
 import { readFileAsDataUrl } from '../lib/dithering'
 import { DEFAULT_SETTINGS, DEFAULT_URDU_POLICY } from '../lib/seedData'
-import type { CloudRole, DitherMode, PaperWidthMm, ShopSettings, StaffInvite } from '../types'
+import type {
+  CloudRole,
+  DitherMode,
+  PaperWidthMm,
+  PrinterStatus,
+  ShopSettings,
+  StaffInvite,
+} from '../types'
 
 interface SettingsTabProps {
   settings: ShopSettings
   isDithering: boolean
+  printerStatus: PrinterStatus
+  onCheckPrinterStatus: () => void
   user: User | null
   cloudRole: CloudRole
   assignedSalesman?: string
@@ -53,6 +63,8 @@ const DITHER_MODES: { value: DitherMode; label: string }[] = [
 export function SettingsTab({
   settings,
   isDithering,
+  printerStatus,
+  onCheckPrinterStatus,
   user,
   cloudRole,
   assignedSalesman,
@@ -444,16 +456,72 @@ export function SettingsTab({
 
       {/* 4. LAN Thermal Printer (ESC/POS) */}
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs">
-        <div className="mb-4 flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
-            <Printer className="h-4.5 w-4.5" />
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+              <Printer className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">LAN Thermal Printer (ESC/POS)</h3>
+              <p className="text-[11px] text-slate-500">
+                Raw TCP socket endpoint for Android Capacitor APK
+              </p>
+            </div>
           </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">LAN Thermal Printer (ESC/POS)</h3>
-            <p className="text-[11px] text-slate-500">
-              Raw TCP socket endpoint for Android Capacitor APK
-            </p>
+        </div>
+
+        {/* Live Printer Availability Status Banner */}
+        <div
+          className={`mb-4 flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 ${
+            printerStatus.state === 'online'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : printerStatus.state === 'offline'
+                ? 'border-rose-200 bg-rose-50 text-rose-900'
+                : printerStatus.state === 'checking'
+                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                  : 'border-slate-200 bg-slate-50 text-slate-700'
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                printerStatus.state === 'online'
+                  ? 'bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.2)]'
+                  : printerStatus.state === 'offline'
+                    ? 'bg-rose-500'
+                    : printerStatus.state === 'checking'
+                      ? 'animate-pulse bg-amber-500'
+                      : 'bg-slate-400'
+              }`}
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-bold leading-tight">
+                {printerStatus.state === 'online'
+                  ? `Printer Online${printerStatus.latencyMs ? ` • ${printerStatus.latencyMs}ms` : ''}`
+                  : printerStatus.state === 'offline'
+                    ? 'Printer Offline / Not Reachable'
+                    : printerStatus.state === 'checking'
+                      ? 'Checking printer connection…'
+                      : 'Live LAN Check (Android APK)'}
+              </div>
+              <div className="truncate text-[10.5px] opacity-80">
+                {printerStatus.state === 'online'
+                  ? `${settings.printer.ip}:${settings.printer.port} is connected & ready`
+                  : printerStatus.error || 'Ensure phone & printer share the same Wi-Fi'}
+              </div>
+            </div>
           </div>
+          <button
+            type="button"
+            disabled={printerStatus.state === 'checking'}
+            onClick={onCheckPrinterStatus}
+            className="flex h-8 shrink-0 items-center gap-1 rounded-xl border border-current/20 bg-white/80 px-2.5 text-[11px] font-bold transition hover:bg-white disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`h-3 w-3 ${printerStatus.state === 'checking' ? 'animate-spin' : ''}`}
+            />
+            Check
+          </button>
         </div>
 
         <div className="grid grid-cols-[1fr_110px] gap-3">

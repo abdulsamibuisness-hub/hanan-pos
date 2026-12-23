@@ -195,7 +195,7 @@ export async function saveCloudShopConfig(settings: ShopSettings): Promise<void>
       address: settings.address.slice(0, 240),
       phone: settings.phone.slice(0, 40),
       urduPolicy: settings.urduPolicy.slice(0, 1000),
-      salesmen: settings.salesmen.slice(0, 30),
+      salesmen: settings.salesmen.slice(0, 100),
       showLogoOnReceipt: Boolean(settings.showLogoOnReceipt),
       logoSizePx: Math.min(240, Math.max(60, Math.round(settings.logoSizePx || 140))),
       paperWidthMm: settings.paper.widthMm,
