@@ -349,9 +349,33 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
       iframe.contentWindow?.focus()
       iframe.contentWindow?.print()
     } finally {
-      window.setTimeout(() => iframe.remove(), 2500)
+      window.setTimeout(() => iframe.remove(), 15000)
     }
   }
 
-  window.setTimeout(trigger, 350)
+  const waitAndPrint = async () => {
+    const imgs = Array.from(doc.querySelectorAll('img'))
+    await Promise.race([
+      Promise.all(
+        imgs.map((img) =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise<void>((res) => {
+                img.addEventListener('load', () => res(), { once: true })
+                img.addEventListener('error', () => res(), { once: true })
+              }),
+        ),
+      ),
+      new Promise<void>((res) => window.setTimeout(res, 1500)),
+    ])
+    if ('fonts' in doc) {
+      await Promise.race([
+        doc.fonts.ready.catch(() => {}),
+        new Promise<void>((res) => window.setTimeout(res, 1000)),
+      ])
+    }
+    window.setTimeout(trigger, 120)
+  }
+
+  void waitAndPrint()
 }

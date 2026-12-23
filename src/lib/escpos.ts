@@ -272,6 +272,16 @@ export async function printViaLanOrFallback(
     receiptNode?: HTMLElement | null
   },
 ): Promise<PrintResult> {
+  if (!options?.isTestPrint && (!receipt.items || receipt.items.length === 0)) {
+    return {
+      ok: false,
+      mode: 'error',
+      status: 'Saved',
+      message: 'Cannot print an empty receipt.',
+      bytesLength: 0,
+    }
+  }
+
   // Prefer pixel-perfect boutique raster bitmap (exact logo + Urdu + styled ticket)
   // whenever a rendered ThermalReceipt DOM node is available for a real receipt.
   let escBytes: Uint8Array | null = null

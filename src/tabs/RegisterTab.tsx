@@ -666,7 +666,14 @@ export function RegisterTab({
           <button
             type="button"
             disabled={cart.length === 0}
-            onClick={() => onPrintLan(activeReceiptNode())}
+            onClick={() => {
+              onPrintLan(activeReceiptNode())
+              setPaidInput('')
+              setEditingNameId(null)
+              setExpandedWarrantyId(null)
+              setPanelTab('bill')
+              setDrawerOpen(false)
+            }}
             className={`flex h-12 items-center justify-center gap-1.5 rounded-2xl text-sm font-bold text-white shadow-xs transition active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-300 ${
               requiresApproval
                 ? 'bg-amber-600 hover:bg-amber-700'
@@ -699,6 +706,10 @@ export function RegisterTab({
             disabled={cart.length === 0}
             onClick={() => {
               onHoldBill()
+              setPaidInput('')
+              setEditingNameId(null)
+              setExpandedWarrantyId(null)
+              setPanelTab('bill')
               setDrawerOpen(false)
             }}
             className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#ECCDA5] bg-[#FAF3E8] text-xs font-bold text-[#8E5615] transition hover:bg-[#FBEAD6] disabled:opacity-50"
@@ -711,6 +722,10 @@ export function RegisterTab({
             disabled={cart.length === 0}
             onClick={() => {
               onSaveBill()
+              setPaidInput('')
+              setEditingNameId(null)
+              setExpandedWarrantyId(null)
+              setPanelTab('bill')
               setDrawerOpen(false)
             }}
             className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#DCD8CD] bg-[#F6F4EE] text-xs font-bold text-[#1C211E] transition hover:bg-[#EDE9DF] disabled:opacity-50"

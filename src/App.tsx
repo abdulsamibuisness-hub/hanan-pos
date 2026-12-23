@@ -927,12 +927,13 @@ export function App() {
         return
       }
       const draftReceipt = buildCurrentReceipt('Sent to Print')
-      commitReceipt(draftReceipt, false)
+      commitReceipt(draftReceipt, true)
       if (Capacitor.isNativePlatform()) {
         enqueuePrintJob(draftReceipt)
+        showToast(`Saved & printing ${draftReceipt.invoiceNumber}...`, 'success')
       } else {
         printReceiptFromComputer(draftReceipt, settingsRef.current)
-        showToast(`Sent ${draftReceipt.invoiceNumber} to computer printer.`, 'success')
+        showToast(`Saved & sent ${draftReceipt.invoiceNumber} to printer.`, 'success')
       }
     },
     [cart.length, buildCurrentReceipt, commitReceipt, enqueuePrintJob, showToast],
@@ -1455,13 +1456,13 @@ export function App() {
         onDelete={isOwnerCloud ? handleDeleteReceipt : undefined}
       />
 
-      {/* Offscreen ThermalReceipt used for pixel-perfect ESC/POS raster printing on LAN */}
+      {/* Hidden ThermalReceipt kept inside viewport behind opaque bg so Android WebView always paints it */}
       {rasterReceipt && (
         <div
           aria-hidden="true"
           style={{
             position: 'fixed',
-            left: '-9999px',
+            left: 0,
             top: 0,
             backgroundColor: '#ffffff',
             pointerEvents: 'none',

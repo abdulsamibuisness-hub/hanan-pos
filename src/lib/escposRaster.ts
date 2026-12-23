@@ -106,7 +106,7 @@ function canvasToEscPosRaster(
   const imgData = ctx.getImageData(0, 0, width, height).data
 
   const threshold = 212
-  const sliceHeight = 180
+  const sliceHeight = 150
   let blackDots = 0
   let firstDarkRow = -1
   let lastDarkRow = -1
@@ -219,11 +219,17 @@ export async function buildRasterEscPosFromNode(
 ): Promise<Uint8Array | null> {
   if (!node) return null
   try {
+    const imgs = Array.from(node.querySelectorAll('img'))
+    await Promise.all(
+      imgs.map((img) =>
+        typeof img.decode === 'function' ? img.decode().catch(() => {}) : Promise.resolve(),
+      ),
+    )
     const dotWidth = getDotWidthForPaper(settings.paper.widthMm)
     const canvas = await renderNodeToCanvas(node, dotWidth)
     const { bytes, blackDots } = canvasToEscPosRaster(canvas, settings)
     // Sanity check: never print a blank strip if WebView failed to paint foreignObject
-    if (blackDots < 100) return null
+    if (blackDots < 250 || canvas.height < 120) return null
     return bytes
   } catch {
     return null
