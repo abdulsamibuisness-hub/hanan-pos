@@ -47,6 +47,7 @@ const PERMISSION_META: {
   { key: 'canEditItems', label: 'Edit Items', hint: 'Item price/naam edit' },
   { key: 'canDeleteItems', label: 'Delete Items', hint: 'Catalog se delete' },
   { key: 'canShareReceipts', label: 'Share Bill', hint: 'WhatsApp share' },
+  { key: 'canEditSettings', label: 'Edit Settings', hint: 'Printer, logo ya shop settings change kare' },
 ]
 
 export function CloudSyncCard({
@@ -183,7 +184,7 @@ export function CloudSyncCard({
               )}
               {cloudRole === 'pending' && (
                 <div className="mt-1 text-[11px] font-semibold text-amber-800">
-                  Access pending — ask the Owner to add this Gmail below.
+                  Request Owner ko bhej di gayi hai — approval ka intezar karein.
                 </div>
               )}
             </div>
@@ -216,7 +217,7 @@ export function CloudSyncCard({
                 </div>
                 <p className="mb-3 text-[11px] text-slate-500">
                   Har larke ke liye alag permission set karein — kaun direct print kare, kaun
-                  nayi item add/edit/delete kare, aur kaun sirf Owner approval se bill nikale.
+                  nayi item add/edit/delete kare, aur kaun settings change kar sake.
                 </p>
 
                 <form onSubmit={handleSubmitInvite} className="space-y-2.5">
