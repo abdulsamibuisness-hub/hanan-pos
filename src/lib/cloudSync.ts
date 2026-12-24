@@ -16,7 +16,9 @@ import {
 import type {
   CatalogItem,
   CloudRole,
+  DitherMode,
   HeldBill,
+  LoginRequest,
   PaperWidthMm,
   Receipt,
   ReceiptStatus,
@@ -32,6 +34,7 @@ export const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
   canEditItems: false,
   canDeleteItems: false,
   canShareReceipts: true,
+  canEditSettings: false,
 }
 
 export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
@@ -40,6 +43,7 @@ export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
   canEditItems: true,
   canDeleteItems: true,
   canShareReceipts: true,
+  canEditSettings: true,
 }
 
 export function normalizeStaffPermissions(
@@ -51,6 +55,7 @@ export function normalizeStaffPermissions(
     canEditItems: raw?.canEditItems === true,
     canDeleteItems: raw?.canDeleteItems === true,
     canShareReceipts: raw?.canShareReceipts !== false,
+    canEditSettings: raw?.canEditSettings === true,
   }
 }
 
@@ -104,6 +109,54 @@ export function subscribeMyStaffInvite(
       onData(null)
     },
   )
+}
+
+// --- Instant Login Requests (for Owner Popup) ---
+export async function submitLoginRequest(user: User): Promise<void> {
+  const email = (user.email || '').trim().toLowerCase()
+  if (!email || !user.emailVerified || email === OWNER_EMAIL) return
+  const path = `login_requests/${email}`
+  try {
+    await setDoc(doc(db, 'login_requests', email), {
+      email,
+      uid: user.uid,
+      displayName: (user.displayName || email.split('@')[0] || 'New Staff').slice(0, 100),
+      requestedAt: Date.now(),
+      status: 'pending',
+    })
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path)
+  }
+}
+
+export function subscribeLoginRequests(
+  onData: (requests: LoginRequest[]) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  const q = query(collection(db, 'login_requests'), where('status', '==', 'pending'))
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as LoginRequest)
+        .sort((a, b) => (b.requestedAt || 0) - (a.requestedAt || 0))
+      onData(list)
+    },
+    (err) => {
+      onError?.(err)
+      handleFirestoreError(err, OperationType.LIST, 'login_requests')
+    },
+  )
+}
+
+export async function deleteLoginRequest(email: string): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase()
+  const path = `login_requests/${cleanEmail}`
+  try {
+    await deleteDoc(doc(db, 'login_requests', cleanEmail))
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path)
+  }
 }
 
 export async function upsertUserProfiles(
@@ -184,10 +237,10 @@ export async function upsertCloudItem(
           ref,
           cleanUndefined({
             id: item.id,
-            name: item.name.slice(0, 200),
+            name: (item.name || 'Item').trim().slice(0, 200),
             category: (item.category || 'General').slice(0, 80),
             sku: (item.sku || 'SKU').slice(0, 64),
-            price: Math.max(0, Math.round(item.price || 0)),
+            price: Math.max(0, Math.round(Number(item.price) || 0)),
             warranty: item.warranty ? item.warranty.slice(0, 160) : undefined,
             createdByUid: current.createdByUid || actorUid,
             updatedAt: Date.now(),
@@ -200,10 +253,10 @@ export async function upsertCloudItem(
       ref,
       cleanUndefined({
         id: item.id,
-        name: item.name.slice(0, 200),
+        name: (item.name || 'Item').trim().slice(0, 200),
         category: (item.category || 'General').slice(0, 80),
         sku: (item.sku || 'SKU').slice(0, 64),
-        price: Math.max(0, Math.round(item.price || 0)),
+        price: Math.max(0, Math.round(Number(item.price) || 0)),
         warranty: item.warranty ? item.warranty.slice(0, 160) : undefined,
         createdByUid: actorUid,
         updatedAt: Date.now(),
@@ -233,6 +286,9 @@ export interface CloudShopConfig {
   salesmen: string[]
   showLogoOnReceipt?: boolean
   logoSizePx?: number
+  logoDataUrl?: string
+  logoDitherMode?: DitherMode
+  logoThreshold?: number
   paperWidthMm?: PaperWidthMm
   marginMm?: number
   printerIp?: string
@@ -265,18 +321,28 @@ export function subscribeShopConfig(
 export async function saveCloudShopConfig(settings: ShopSettings): Promise<void> {
   const path = 'config/shop'
   try {
-    const payload: CloudShopConfig = {
-      shopName: settings.shopName.slice(0, 160),
-      shortName: settings.shortName.slice(0, 80),
-      address: settings.address.slice(0, 240),
-      phone: settings.phone.slice(0, 40),
-      urduPolicy: settings.urduPolicy.slice(0, 1000),
-      salesmen: settings.salesmen.slice(0, 100),
+    const safeLogo =
+      settings.ditheredLogoUrl && settings.ditheredLogoUrl.length <= 550000
+        ? settings.ditheredLogoUrl
+        : settings.originalLogoUrl && settings.originalLogoUrl.length <= 550000
+          ? settings.originalLogoUrl
+          : undefined
+
+    const payload = cleanUndefined({
+      shopName: (settings.shopName || 'Hanan Crockery Centre').slice(0, 160),
+      shortName: (settings.shortName || 'Hanan POS').slice(0, 80),
+      address: (settings.address || '').slice(0, 240),
+      phone: (settings.phone || '').slice(0, 40),
+      urduPolicy: (settings.urduPolicy || '').slice(0, 1000),
+      salesmen: (settings.salesmen.length > 0 ? settings.salesmen : ['Owner']).slice(0, 100),
       showLogoOnReceipt: Boolean(settings.showLogoOnReceipt),
       logoSizePx: Math.min(240, Math.max(60, Math.round(settings.logoSizePx || 160))),
+      logoDataUrl: safeLogo,
+      logoDitherMode: settings.ditherMode,
+      logoThreshold: Math.min(255, Math.max(0, Math.round(settings.ditherThreshold || 180))),
       paperWidthMm: settings.paper.widthMm,
       marginMm: Math.min(20, Math.max(0, Math.round(settings.paper.marginMm))),
-      printerIp: settings.printer.ip.slice(0, 64),
+      printerIp: (settings.printer.ip || '').slice(0, 64),
       printerPort: Math.min(65535, Math.max(1, Math.round(settings.printer.port || 9100))),
       autoCut: Boolean(settings.printer.autoCut),
       openDrawer: Boolean(settings.printer.openDrawer),
@@ -284,7 +350,7 @@ export async function saveCloudShopConfig(settings: ShopSettings): Promise<void>
       approvalPrintTarget:
         settings.approvalPrintTarget === 'staff-phone' ? 'staff-phone' : 'owner-computer',
       updatedAt: Date.now(),
-    }
+    })
     await setDoc(doc(db, 'config', 'shop'), payload)
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path)
@@ -495,16 +561,13 @@ export async function toggleStaffInviteActive(
 ): Promise<void> {
   const path = `staff_invites/${invite.email}`
   try {
-    await setDoc(
-      doc(db, 'staff_invites', invite.email),
-      {
-        email: invite.email,
-        salesmanName: invite.salesmanName,
-        active,
-        addedAt: invite.addedAt,
-        permissions: normalizeStaffPermissions(invite.permissions),
-      },
-    )
+    await setDoc(doc(db, 'staff_invites', invite.email), {
+      email: invite.email,
+      salesmanName: invite.salesmanName,
+      active,
+      addedAt: invite.addedAt,
+      permissions: normalizeStaffPermissions(invite.permissions),
+    })
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path)
   }
@@ -516,16 +579,13 @@ export async function updateStaffInvitePermissions(
 ): Promise<void> {
   const path = `staff_invites/${invite.email}`
   try {
-    await setDoc(
-      doc(db, 'staff_invites', invite.email),
-      {
-        email: invite.email,
-        salesmanName: invite.salesmanName,
-        active: invite.active,
-        addedAt: invite.addedAt,
-        permissions: normalizeStaffPermissions(permissions),
-      },
-    )
+    await setDoc(doc(db, 'staff_invites', invite.email), {
+      email: invite.email,
+      salesmanName: invite.salesmanName,
+      active: invite.active,
+      addedAt: invite.addedAt,
+      permissions: normalizeStaffPermissions(permissions),
+    })
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path)
   }
@@ -541,7 +601,7 @@ export async function deleteStaffInvite(email: string): Promise<void> {
   }
 }
 
-// --- One-time Owner Cloud Seeding ---
+// --- Chunked Owner Cloud Seeding (fixes 500-item Firestore batch limit) ---
 export async function syncLocalItemsAndConfigToCloud(
   localItems: CatalogItem[],
   settings: ShopSettings,
@@ -552,24 +612,35 @@ export async function syncLocalItemsAndConfigToCloud(
     const existing = await getDocs(collection(db, 'items'))
     if (!existing.empty) return 0
   }
-  const batch = writeBatch(db)
+
+  const validItems = localItems.filter(
+    (item) => item && typeof item.id === 'string' && item.id.trim().length > 0 && item.name?.trim(),
+  )
+
+  const CHUNK_SIZE = 400
   const now = Date.now()
-  for (const item of localItems) {
-    batch.set(
-      doc(db, 'items', item.id),
-      cleanUndefined({
-        id: item.id,
-        name: item.name.slice(0, 200),
-        category: (item.category || 'General').slice(0, 80),
-        sku: (item.sku || 'SKU').slice(0, 64),
-        price: Math.max(0, Math.round(item.price || 0)),
-        warranty: item.warranty ? item.warranty.slice(0, 160) : undefined,
-        createdByUid: ownerUid,
-        updatedAt: now,
-      }),
-    )
+  for (let i = 0; i < validItems.length; i += CHUNK_SIZE) {
+    const chunk = validItems.slice(i, i + CHUNK_SIZE)
+    const batch = writeBatch(db)
+    for (const item of chunk) {
+      const cleanId = item.id.trim().slice(0, 128)
+      batch.set(
+        doc(db, 'items', cleanId),
+        cleanUndefined({
+          id: cleanId,
+          name: item.name.trim().slice(0, 200),
+          category: (item.category || 'General').trim().slice(0, 80),
+          sku: (item.sku || 'SKU').trim().slice(0, 64),
+          price: Math.max(0, Math.round(Number(item.price) || 0)),
+          warranty: item.warranty?.trim() ? item.warranty.trim().slice(0, 160) : undefined,
+          createdByUid: ownerUid,
+          updatedAt: now,
+        }),
+      )
+    }
+    await batch.commit()
   }
-  await batch.commit()
+
   await saveCloudShopConfig(settings)
-  return localItems.length
+  return validItems.length
 }
