@@ -71,6 +71,7 @@ export interface StaffPermissions {
   canEditItems: boolean
   canDeleteItems: boolean
   canShareReceipts: boolean
+  canEditSettings: boolean
 }
 
 export interface StaffInvite {
@@ -79,6 +80,14 @@ export interface StaffInvite {
   active: boolean
   addedAt: number
   permissions?: Partial<StaffPermissions>
+}
+
+export interface LoginRequest {
+  email: string
+  uid: string
+  displayName: string
+  requestedAt: number
+  status: 'pending' | 'approved' | 'rejected'
 }
 
 export type CloudRole = 'signed-out' | 'owner' | 'staff' | 'pending'
