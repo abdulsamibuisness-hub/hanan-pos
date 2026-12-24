@@ -614,7 +614,14 @@ export async function syncLocalItemsAndConfigToCloud(
   }
 
   const validItems = localItems.filter(
-    (item) => item && typeof item.id === 'string' && item.id.trim().length > 0 && item.name?.trim(),
+    (item) =>
+      item &&
+      typeof item.id === 'string' &&
+      item.id.trim().length > 0 &&
+      typeof item.name === 'string' &&
+      item.name.trim().length > 0 &&
+      typeof item.price === 'number' &&
+      Number.isFinite(item.price),
   )
 
   const CHUNK_SIZE = 400
@@ -629,10 +636,21 @@ export async function syncLocalItemsAndConfigToCloud(
         cleanUndefined({
           id: cleanId,
           name: item.name.trim().slice(0, 200),
-          category: (item.category || 'General').trim().slice(0, 80),
-          sku: (item.sku || 'SKU').trim().slice(0, 64),
-          price: Math.max(0, Math.round(Number(item.price) || 0)),
-          warranty: item.warranty?.trim() ? item.warranty.trim().slice(0, 160) : undefined,
+          category:
+            (typeof item.category === 'string' && item.category.trim()
+              ? item.category
+              : 'General')
+              .trim()
+              .slice(0, 80),
+          sku:
+            (typeof item.sku === 'string' && item.sku.trim() ? item.sku : 'SKU')
+              .trim()
+              .slice(0, 64),
+          price: Math.min(100000000, Math.max(0, Math.round(item.price))),
+          warranty:
+            typeof item.warranty === 'string' && item.warranty.trim()
+              ? item.warranty.trim().slice(0, 160)
+              : undefined,
           createdByUid: ownerUid,
           updatedAt: now,
         }),

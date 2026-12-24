@@ -41,7 +41,7 @@ interface RegisterTabProps {
   customerName: string
   paymentMethod: PaymentMethod
   salesman: string
-  lockSalesman?: boolean
+  isSalesmanLocked?: boolean
   customTotal: number | null
   invoiceNumber: string
   heldBills: HeldBill[]
@@ -87,7 +87,7 @@ export function RegisterTab({
   customerName,
   paymentMethod,
   salesman,
-  lockSalesman = false,
+  isSalesmanLocked = false,
   customTotal,
   invoiceNumber,
   heldBills,
@@ -585,7 +585,7 @@ export function RegisterTab({
             </div>
 
             {/* Salesman section — Staff sees ONLY their own locked salesman name */}
-            {lockSalesman ? (
+            {isSalesmanLocked ? (
               <div className="flex h-11 items-center justify-between gap-2 rounded-xl border border-[#DDD9CF] bg-white/80 px-3.5">
                 <div className="flex min-w-0 items-center gap-2">
                   <Lock className="h-3.5 w-3.5 shrink-0 text-[#146356]" />
@@ -595,7 +595,7 @@ export function RegisterTab({
                   </span>
                 </div>
                 <span className="shrink-0 rounded-full bg-[#E2EFEA] px-2 py-0.5 text-[10px] font-bold text-[#146356]">
-                  Assigned
+                  Your ID
                 </span>
               </div>
             ) : (

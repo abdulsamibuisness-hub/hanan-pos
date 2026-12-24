@@ -127,6 +127,7 @@ export function App() {
   const [assignedSalesman, setAssignedSalesman] = useState<string | undefined>(undefined)
   const [staffInvites, setStaffInvites] = useState<StaffInvite[]>([])
   const [loginRequests, setLoginRequests] = useState<LoginRequest[]>([])
+  const [roleRefreshVersion, setRoleRefreshVersion] = useState(0)
   const [reqSalesmanName, setReqSalesmanName] = useState('')
   const [reqPerms, setReqPerms] = useState<StaffPermissions>({ ...DEFAULT_STAFF_PERMISSIONS })
   const [needsExternalBrowser, setNeedsExternalBrowser] = useState(false)
@@ -268,6 +269,15 @@ export function App() {
         // Send instant login request so Owner gets an immediate popup
         void submitLoginRequest(currentUser).catch(() => {})
         showToast('Approval request Owner ko bhej di gayi hai!', 'info')
+        if (currentUser.emailVerified && currentUser.email) {
+          unsubs.push(
+            subscribeMyStaffInvite(currentUser.email, (invite) => {
+              if (invite?.active === true) {
+                setRoleRefreshVersion((version) => version + 1)
+              }
+            }),
+          )
+        }
         return
       }
 
@@ -412,7 +422,7 @@ export function App() {
       cleanupSubs()
       unsubAuth()
     }
-  }, [showToast])
+  }, [showToast, roleRefreshVersion])
 
   // Persist changes to IndexedDB + localStorage (offline cache)
   useEffect(() => {
@@ -692,8 +702,10 @@ export function App() {
           })
         }
         showToast(`Approved ${cleanName} (${email})`, 'success')
+        return true
       } catch {
         showToast('Could not approve staff email.', 'error')
+        return false
       }
     },
     [showToast],
@@ -702,14 +714,23 @@ export function App() {
   const handleApproveLoginRequest = useCallback(async () => {
     if (!activeLoginRequest) return
     const finalName = reqSalesmanName.trim() || activeLoginRequest.displayName || 'Staff'
-    await handleAddStaffInvite(activeLoginRequest.email, finalName, reqPerms)
-    await deleteLoginRequest(activeLoginRequest.email).catch(() => {})
-  }, [activeLoginRequest, reqSalesmanName, reqPerms, handleAddStaffInvite])
+    const saved = await handleAddStaffInvite(activeLoginRequest.email, finalName, reqPerms)
+    if (!saved) return
+    try {
+      await deleteLoginRequest(activeLoginRequest.email)
+    } catch {
+      showToast('Staff approved, but the login request could not be cleared.', 'error')
+    }
+  }, [activeLoginRequest, reqSalesmanName, reqPerms, handleAddStaffInvite, showToast])
 
   const handleRejectLoginRequest = useCallback(async () => {
     if (!activeLoginRequest) return
-    await deleteLoginRequest(activeLoginRequest.email).catch(() => {})
-    showToast(`Rejected login request from ${activeLoginRequest.email}`, 'info')
+    try {
+      await deleteLoginRequest(activeLoginRequest.email)
+      showToast(`Rejected login request from ${activeLoginRequest.email}`, 'info')
+    } catch {
+      showToast('Could not reject login request.', 'error')
+    }
   }, [activeLoginRequest, showToast])
 
   const handleCheckPrinterStatus = useCallback(
