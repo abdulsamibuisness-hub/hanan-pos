@@ -11,6 +11,8 @@ import {
   Settings,
   ShieldCheck,
   ShoppingCart,
+  UserCheck,
+  X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApprovalsModal } from './components/modals/ApprovalsModal'
@@ -26,13 +28,16 @@ import {
   deleteCloudHeldBill,
   deleteCloudItem,
   deleteCloudReceipt,
+  deleteLoginRequest,
   deleteStaffInvite,
   normalizeStaffPermissions,
   resolveUserShopRole,
   saveCloudShopConfig,
   saveStaffInvite,
+  submitLoginRequest,
   subscribeHeldBills,
   subscribeItems,
+  subscribeLoginRequests,
   subscribeMyStaffInvite,
   subscribeReceipts,
   subscribeShopConfig,
@@ -78,6 +83,7 @@ import type {
   CatalogItem,
   CloudRole,
   HeldBill,
+  LoginRequest,
   PaymentMethod,
   PrinterStatus,
   PrintJob,
@@ -96,6 +102,15 @@ const TABS: { id: TabId; label: string; icon: typeof ShoppingCart }[] = [
   { id: 'settings', label: 'Settings', icon: Settings },
 ]
 
+const LOGIN_PERM_META: { key: keyof StaffPermissions; label: string }[] = [
+  { key: 'canDirectPrint', label: 'Direct Print' },
+  { key: 'canAddItems', label: 'Add Items' },
+  { key: 'canEditItems', label: 'Edit Items' },
+  { key: 'canDeleteItems', label: 'Delete Items' },
+  { key: 'canShareReceipts', label: 'Share Bill' },
+  { key: 'canEditSettings', label: 'Edit Settings' },
+]
+
 export function App() {
   const [hydrated, setHydrated] = useState(false)
   const [activeTab, setActiveTab] = useState<TabId>('register')
@@ -111,6 +126,9 @@ export function App() {
   const permissionsRef = useRef<StaffPermissions>(FULL_OWNER_PERMISSIONS)
   const [assignedSalesman, setAssignedSalesman] = useState<string | undefined>(undefined)
   const [staffInvites, setStaffInvites] = useState<StaffInvite[]>([])
+  const [loginRequests, setLoginRequests] = useState<LoginRequest[]>([])
+  const [reqSalesmanName, setReqSalesmanName] = useState('')
+  const [reqPerms, setReqPerms] = useState<StaffPermissions>({ ...DEFAULT_STAFF_PERMISSIONS })
   const [needsExternalBrowser, setNeedsExternalBrowser] = useState(false)
   const [isSyncingSeed, setIsSyncingSeed] = useState(false)
 
@@ -136,6 +154,7 @@ export function App() {
   })
   const processingRef = useRef(false)
   const knownPendingIdsRef = useRef<Set<string>>(new Set())
+  const knownLoginReqEmailsRef = useRef<Set<string>>(new Set())
   const autoPrintedIdsRef = useRef<Set<string>>(new Set())
   const soundEnabledRef = useRef(true)
   const enqueuePrintJobRef = useRef<((receipt: Receipt, options?: { isTestPrint?: boolean }) => void) | null>(null)
@@ -180,7 +199,18 @@ export function App() {
   const canEditCatalog = cloudRole !== 'staff' || staffPermissions.canEditItems
   const canDeleteCatalog = cloudRole !== 'staff' || staffPermissions.canDeleteItems
   const canShareBill = cloudRole !== 'staff' || staffPermissions.canShareReceipts
+  const canEditSettings = cloudRole !== 'staff' || staffPermissions.canEditSettings
+  const isSalesmanLocked = cloudRole === 'staff'
   const staffNeedsApproval = cloudRole === 'staff' && !staffPermissions.canDirectPrint
+
+  // Pre-fill salesman name when a new login request arrives
+  const activeLoginRequest = isOwnerCloud && loginRequests.length > 0 ? loginRequests[0] : null
+  useEffect(() => {
+    if (activeLoginRequest) {
+      setReqSalesmanName(activeLoginRequest.displayName || activeLoginRequest.email.split('@')[0])
+      setReqPerms({ ...DEFAULT_STAFF_PERMISSIONS })
+    }
+  }, [activeLoginRequest?.email])
 
   // Initial offline hydration
   useEffect(() => {
@@ -224,6 +254,7 @@ export function App() {
         permissionsRef.current = FULL_OWNER_PERMISSIONS
         setAssignedSalesman(undefined)
         setStaffInvites([])
+        setLoginRequests([])
         return
       }
 
@@ -234,7 +265,9 @@ export function App() {
       setAssignedSalesman(resolved.salesmanName)
 
       if (resolved.role !== 'owner' && resolved.role !== 'staff') {
-        showToast('Account pending approval by shop Owner.', 'info')
+        // Send instant login request so Owner gets an immediate popup
+        void submitLoginRequest(currentUser).catch(() => {})
+        showToast('Approval request Owner ko bhej di gayi hai!', 'info')
         return
       }
 
@@ -257,6 +290,7 @@ export function App() {
             permissionsRef.current = nextPerms
             if (invite.salesmanName) {
               setAssignedSalesman(invite.salesmanName)
+              setSalesman(invite.salesmanName)
             }
           }),
         )
@@ -290,6 +324,10 @@ export function App() {
                 : prev.salesmen,
             showLogoOnReceipt: cfg.showLogoOnReceipt ?? prev.showLogoOnReceipt,
             logoSizePx: cfg.logoSizePx ?? prev.logoSizePx,
+            ditheredLogoUrl: cfg.logoDataUrl || prev.ditheredLogoUrl,
+            originalLogoUrl: cfg.logoDataUrl || prev.originalLogoUrl,
+            ditherMode: cfg.logoDitherMode ?? prev.ditherMode,
+            ditherThreshold: cfg.logoThreshold ?? prev.ditherThreshold,
             paper: {
               widthMm: cfg.paperWidthMm ?? prev.paper.widthMm,
               marginMm: cfg.marginMm ?? prev.paper.marginMm,
@@ -355,6 +393,18 @@ export function App() {
 
       if (ownerFlag) {
         unsubs.push(subscribeStaffInvites((invites) => setStaffInvites(invites)))
+        unsubs.push(
+          subscribeLoginRequests((reqs) => {
+            setLoginRequests(reqs)
+            for (const r of reqs) {
+              if (!knownLoginReqEmailsRef.current.has(r.email)) {
+                knownLoginReqEmailsRef.current.add(r.email)
+                if (soundEnabledRef.current) playApprovalChime()
+                showToast(`New login request: ${r.displayName}`, 'info')
+              }
+            }
+          }),
+        )
       }
     })
 
@@ -390,14 +440,18 @@ export function App() {
     void saveDraft({ items: cart, customerName, paymentMethod, salesman, customTotal })
   }, [cart, customerName, paymentMethod, salesman, customTotal, hydrated])
 
-  // Keep valid salesman selected if staff list changes
+  // Keep valid salesman selected if staff list changes (Owner only; Staff stays locked)
   useEffect(() => {
+    if (cloudRole === 'staff' && assignedSalesman) {
+      if (salesman !== assignedSalesman) setSalesman(assignedSalesman)
+      return
+    }
     if (settings.salesmen.length > 0 && !settings.salesmen.includes(salesman)) {
       setSalesman(settings.defaultSalesman || settings.salesmen[0])
     }
-  }, [settings.salesmen, settings.defaultSalesman, salesman])
+  }, [settings.salesmen, settings.defaultSalesman, salesman, cloudRole, assignedSalesman])
 
-  // Live 1-bit monochrome logo dithering pipeline (high-res for bigger receipt logo)
+  // Live 1-bit monochrome logo dithering pipeline
   useEffect(() => {
     if (!hydrated || !settings.originalLogoUrl) return
     let cancelled = false
@@ -415,9 +469,7 @@ export function App() {
             : { ...prev, ditheredLogoUrl: res.dataUrl },
         )
       })
-      .catch(() => {
-        // Fallback keeps original logo with grayscale contrast filter
-      })
+      .catch(() => {})
       .finally(() => {
         if (!cancelled) setIsDithering(false)
       })
@@ -426,7 +478,7 @@ export function App() {
     }
   }, [hydrated, settings.originalLogoUrl, settings.ditherThreshold, settings.ditherMode])
 
-  // Sequential Print Queue processor (brief 700ms cancel buffer before TCP send)
+  // Sequential Print Queue processor
   const processPrintQueue = useCallback(async () => {
     if (processingRef.current) return
     processingRef.current = true
@@ -451,7 +503,6 @@ export function App() {
         try {
           if (!nextJob.isTestPrint) {
             setRasterReceipt(nextJob.receipt)
-            // Wait two animation frames + brief settle for DOM paint and image decode
             await new Promise<void>((resolve) =>
               window.requestAnimationFrame(() =>
                 window.requestAnimationFrame(() => window.setTimeout(resolve, 140)),
@@ -648,28 +699,43 @@ export function App() {
     [showToast],
   )
 
-  const handleCheckPrinterStatus = useCallback(async (silent = false) => {
-    setPrinterStatus((prev) => ({ ...prev, state: 'checking' }))
-    const status = await checkLanPrinterStatus(settingsRef.current.printer)
-    setPrinterStatus(status)
-    if (!silent) {
-      if (status.state === 'online') {
-        showToast(
-          `Printer online (${settingsRef.current.printer.ip}:${settingsRef.current.printer.port}${status.latencyMs ? ` • ${status.latencyMs}ms` : ''})`,
-          'success',
-        )
-      } else if (status.state === 'offline') {
-        showToast(
-          `Printer offline: ${status.error || 'not reachable on Wi-Fi'}`,
-          'error',
-        )
-      } else {
-        showToast('Live LAN check runs inside the Android APK.', 'info')
-      }
-    }
-  }, [showToast])
+  const handleApproveLoginRequest = useCallback(async () => {
+    if (!activeLoginRequest) return
+    const finalName = reqSalesmanName.trim() || activeLoginRequest.displayName || 'Staff'
+    await handleAddStaffInvite(activeLoginRequest.email, finalName, reqPerms)
+    await deleteLoginRequest(activeLoginRequest.email).catch(() => {})
+  }, [activeLoginRequest, reqSalesmanName, reqPerms, handleAddStaffInvite])
 
-  // Auto-check LAN printer availability on APK launch, IP/port change, and every 15s
+  const handleRejectLoginRequest = useCallback(async () => {
+    if (!activeLoginRequest) return
+    await deleteLoginRequest(activeLoginRequest.email).catch(() => {})
+    showToast(`Rejected login request from ${activeLoginRequest.email}`, 'info')
+  }, [activeLoginRequest, showToast])
+
+  const handleCheckPrinterStatus = useCallback(
+    async (silent = false) => {
+      setPrinterStatus((prev) => ({ ...prev, state: 'checking' }))
+      const status = await checkLanPrinterStatus(settingsRef.current.printer)
+      setPrinterStatus(status)
+      if (!silent) {
+        if (status.state === 'online') {
+          showToast(
+            `Printer online (${settingsRef.current.printer.ip}:${settingsRef.current.printer.port}${status.latencyMs ? ` • ${status.latencyMs}ms` : ''})`,
+            'success',
+          )
+        } else if (status.state === 'offline') {
+          showToast(
+            `Printer offline: ${status.error || 'not reachable on Wi-Fi'}`,
+            'error',
+          )
+        } else {
+          showToast('Live LAN check runs inside the Android APK.', 'info')
+        }
+      }
+    },
+    [showToast],
+  )
+
   useEffect(() => {
     if (!hydrated || !Capacitor.isNativePlatform()) return
     void handleCheckPrinterStatus(true)
@@ -730,20 +796,25 @@ export function App() {
 
   const totalCartPcs = useMemo(() => cart.reduce((s, i) => s + i.qty, 0), [cart])
 
-  const handleUpdateSettings = useCallback(
-    (patch: Partial<ShopSettings>) => {
-      setSettings((prev) => {
-        const next = { ...prev, ...patch }
-        if (userRef.current && roleRef.current === 'owner') {
-          void saveCloudShopConfig(next).catch(() => {})
-        }
-        return next
-      })
-    },
-    [],
-  )
+  const handleUpdateSettings = useCallback((patch: Partial<ShopSettings>) => {
+    if (roleRef.current === 'staff' && !permissionsRef.current.canEditSettings) {
+      showToast('Owner has locked settings for this account.', 'info')
+      return
+    }
+    setSettings((prev) => {
+      const next = { ...prev, ...patch }
+      if (
+        userRef.current &&
+        (roleRef.current === 'owner' ||
+          (roleRef.current === 'staff' && permissionsRef.current.canEditSettings))
+      ) {
+        void saveCloudShopConfig(next).catch(() => {})
+      }
+      return next
+    })
+  }, [showToast])
 
-  // Cart Operations — always add as a separate row (never merge duplicates into qty)
+  // Cart Operations
   const handleAddCatalogItem = useCallback(
     (item: CatalogItem) => {
       setCart((prev) => [
@@ -779,7 +850,8 @@ export function App() {
           const catItem: CatalogItem = {
             id: generateId('itm'),
             name: cartItem.name,
-            category: saveOptions.categoriesById[cartItem.id] || saveOptions.defaultCategory || 'Crockery',
+            category:
+              saveOptions.categoriesById[cartItem.id] || saveOptions.defaultCategory || 'Crockery',
             sku: `BK-${String(now).slice(-4)}-${savedCount + 1}`,
             price: cartItem.price,
             updatedAt: now + savedCount,
@@ -850,7 +922,7 @@ export function App() {
         'success',
       )
     },
-    [cloudRole, showToast],
+    [canAddCatalog, cloudRole, showToast],
   )
 
   const handleUpdateCartItem = useCallback(
@@ -928,7 +1000,11 @@ export function App() {
       setCart(bill.items.map((i) => ({ ...i })))
       setCustomerName(bill.customerName || '')
       setPaymentMethod(bill.paymentMethod || 'Cash')
-      setSalesman(bill.salesman || settings.defaultSalesman)
+      setSalesman(
+        roleRef.current === 'staff' && assignedSalesman
+          ? assignedSalesman
+          : bill.salesman || settings.defaultSalesman,
+      )
       setCustomTotal(bill.customTotal ?? null)
       showToast(
         cart.length > 0
@@ -937,7 +1013,17 @@ export function App() {
         'success',
       )
     },
-    [cart, customerName, paymentMethod, salesman, customTotal, settings.defaultSalesman, isCloudMember, showToast],
+    [
+      cart,
+      customerName,
+      paymentMethod,
+      salesman,
+      customTotal,
+      assignedSalesman,
+      settings.defaultSalesman,
+      isCloudMember,
+      showToast,
+    ],
   )
 
   const handleDeleteHeldBill = useCallback(
@@ -963,7 +1049,10 @@ export function App() {
         createdAt: Date.now(),
         createdByUid: userRef.current?.uid,
         customerName: customerName.trim() || undefined,
-        salesman: salesman || settings.salesmen[0] || 'Staff',
+        salesman:
+          roleRef.current === 'staff' && assignedSalesman
+            ? assignedSalesman
+            : salesman || settings.salesmen[0] || 'Staff',
         paymentMethod,
         items: cart.map((i) => ({
           ...i,
@@ -978,24 +1067,21 @@ export function App() {
         marginMm: settings.paper.marginMm,
       }
     },
-    [cart, customTotal, nextInvoiceNumber, customerName, salesman, paymentMethod, settings],
+    [cart, customTotal, nextInvoiceNumber, customerName, salesman, assignedSalesman, paymentMethod, settings],
   )
 
-  const commitReceipt = useCallback(
-    (receipt: Receipt, clearAfter: boolean) => {
-      setReceipts((prev) => [receipt, ...prev])
-      setSettings((prev) => ({ ...prev, nextInvoiceSeq: prev.nextInvoiceSeq + 1 }))
-      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
-        void createCloudReceipt(receipt, userRef.current.uid).catch(() => {})
-      }
-      if (clearAfter) {
-        setCart([])
-        setCustomerName('')
-        setCustomTotal(null)
-      }
-    },
-    [],
-  )
+  const commitReceipt = useCallback((receipt: Receipt, clearAfter: boolean) => {
+    setReceipts((prev) => [receipt, ...prev])
+    setSettings((prev) => ({ ...prev, nextInvoiceSeq: prev.nextInvoiceSeq + 1 }))
+    if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+      void createCloudReceipt(receipt, userRef.current.uid).catch(() => {})
+    }
+    if (clearAfter) {
+      setCart([])
+      setCustomerName('')
+      setCustomTotal(null)
+    }
+  }, [])
 
   const handleSaveBill = useCallback(() => {
     if (cart.length === 0) return
@@ -1008,7 +1094,6 @@ export function App() {
     (receiptNode: HTMLElement | null) => {
       if (cart.length === 0) return
       void receiptNode
-      // Staff without Direct Print sends bill to Owner for approval before printing
       if (roleRef.current === 'staff' && !permissionsRef.current.canDirectPrint) {
         const reqReceipt = buildCurrentReceipt('Pending Approval')
         commitReceipt(reqReceipt, true)
@@ -1110,7 +1195,6 @@ export function App() {
     [cart.length, buildCurrentReceipt, settings, commitReceipt, showToast],
   )
 
-  // Past Receipt Actions
   const handleReprint = useCallback(
     (receipt: Receipt) => {
       if (Capacitor.isNativePlatform()) {
@@ -1158,7 +1242,7 @@ export function App() {
     [cloudRole, showToast],
   )
 
-  // Catalog Actions (Owner or staff granted specific catalog permissions)
+  // Catalog Actions
   const handleSaveCatalogItem = useCallback(
     (item: CatalogItem) => {
       const exists = catalog.some((i) => i.id === item.id)
@@ -1260,7 +1344,7 @@ export function App() {
     showToast('Sent test receipt to computer printer!', 'success')
   }, [salesman, settings, showToast])
 
-  // Chai Slip Actions (tracked separately from sales revenue)
+  // Chai Slip Actions
   const handlePrintChaiSlip = useCallback(
     async (cups: number, note: string, slipNode: HTMLElement | null) => {
       const dateKey = getTodayDateKey()
@@ -1398,7 +1482,7 @@ export function App() {
             })}
           </nav>
 
-          {/* Right Header Actions: Chai Slip + Owner Approvals + Live Printer Status + Print Queue */}
+          {/* Right Header Actions */}
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
@@ -1508,6 +1592,7 @@ export function App() {
             customerName={customerName}
             paymentMethod={paymentMethod}
             salesman={salesman}
+            isSalesmanLocked={isSalesmanLocked}
             customTotal={customTotal}
             invoiceNumber={nextInvoiceNumber}
             heldBills={heldBills}
@@ -1563,6 +1648,7 @@ export function App() {
             user={user}
             cloudRole={cloudRole}
             assignedSalesman={assignedSalesman}
+            canEditSettings={canEditSettings}
             staffInvites={staffInvites}
             needsExternalBrowser={needsExternalBrowser}
             isSyncingSeed={isSyncingSeed}
@@ -1581,7 +1667,7 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile Bottom 4-Tab Navigation — matching screenshot 4 */}
+      {/* Mobile Bottom 4-Tab Navigation */}
       <nav
         aria-label="Bottom tab navigation"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E8E4DA] bg-white/98 backdrop-blur-md pb-safe lg:hidden"
@@ -1623,6 +1709,117 @@ export function App() {
           })}
         </div>
       </nav>
+
+      {/* INSTANT OWNER LOGIN APPROVAL POPUP */}
+      {activeLoginRequest && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="New staff login request"
+            className="w-full max-w-md rounded-3xl border border-amber-200 bg-white p-5 shadow-2xl"
+          >
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
+                  <UserCheck className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    New Login Request
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Is staff member ko approve karna hai?
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRejectLoginRequest()}
+                aria-label="Reject request"
+                className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
+              <div className="text-sm font-bold text-slate-900">
+                {activeLoginRequest.displayName}
+              </div>
+              <div className="text-xs text-slate-600">{activeLoginRequest.email}</div>
+            </div>
+
+            <div className="mt-3.5 space-y-2">
+              <label
+                htmlFor="popup-salesman-name"
+                className="block text-xs font-bold text-slate-700"
+              >
+                Assigned Salesman Name
+              </label>
+              <input
+                id="popup-salesman-name"
+                type="text"
+                list="popup-salesmen-list"
+                value={reqSalesmanName}
+                onChange={(e) => setReqSalesmanName(e.target.value)}
+                placeholder="e.g. Moeez, Ramzan..."
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none"
+              />
+              <datalist id="popup-salesmen-list">
+                {settings.salesmen.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className="mt-3.5">
+              <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Permissions (tap to allow / block)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {LOGIN_PERM_META.map(({ key, label }) => {
+                  const on = reqPerms[key]
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() =>
+                        setReqPerms((prev) => ({ ...prev, [key]: !prev[key] }))
+                      }
+                      className={`rounded-full px-3 py-1.5 text-xs font-bold transition active:scale-95 ${
+                        on
+                          ? 'bg-[#146356] text-white'
+                          : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {on ? '✓ ' : '+ '}
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleRejectLoginRequest()}
+                className="h-11 rounded-2xl border border-rose-200 bg-rose-50 text-sm font-bold text-rose-700 transition hover:bg-rose-100"
+              >
+                Reject
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleApproveLoginRequest()}
+                className="h-11 rounded-2xl bg-[#146356] text-sm font-bold text-white shadow-sm transition hover:bg-[#0F4E44]"
+              >
+                Approve Staff
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Global Print Queue Modal */}
       <PrintQueueModal
@@ -1676,7 +1873,7 @@ export function App() {
         onDelete={isOwnerCloud ? handleDeleteReceipt : undefined}
       />
 
-      {/* Hidden ThermalReceipt kept inside viewport behind opaque bg so Android WebView always paints it */}
+      {/* Hidden ThermalReceipt for raster printing */}
       {rasterReceipt && (
         <div
           aria-hidden="true"
