@@ -42,6 +42,15 @@ import {
   saveCloudScrapCategory,
   saveCloudScrapIntake,
   saveCloudScrapSale,
+  saveCloudStaffMember,
+  saveCloudAttendanceRecord,
+  saveCloudStaffKhataEntry,
+  saveCloudDarazEntry,
+  saveCloudAccountEntry,
+  saveCloudCommitteeEntry,
+  saveCloudDayLock,
+  saveCloudMaalTrip,
+  saveCloudOwnersConfig,
   saveStaffInvite,
   settleCloudReceiptBalance,
   softDeleteCloudReceipt,
@@ -134,7 +143,7 @@ import {
   saveSettings,
 } from './lib/storage'
 import { buildNightlyWhatsAppText, openNightlyWhatsApp } from './lib/whatsappSummary'
-import { collection, deleteDoc, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore'
+import { collection, deleteDoc, doc, getDocs, onSnapshot, setDoc, updateDoc } from 'firebase/firestore'
 import { AccountsTab } from './tabs/AccountsTab'
 import { ActivityLogTab } from './tabs/ActivityLogTab'
 import { ComplaintsTab } from './tabs/ComplaintsTab'
@@ -254,6 +263,9 @@ export function App() {
   const catalogRef = useRef<CatalogItem[]>([])
   const complaintsRef = useRef<Complaint[]>([])
   const customerKhataRef = useRef<CustomerKhataEntry[]>([])
+  const reconciledScrapIdsRef = useRef<Set<string>>(new Set())
+  const scrapCloudReadyRef = useRef(false)
+  const didOwnerBackfillRef = useRef(false)
 
   // Firebase Auth & Cloud Sync State
   const [user, setUser] = useState<User | null>(null)
@@ -800,6 +812,7 @@ export function App() {
         onSnapshot(
           collection(db, 'scrap_intakes'),
           (snap) => {
+            scrapCloudReadyRef.current = true
             const cloudList = snap.docs
               .map((d) => d.data() as ScrapIntakeRecord)
               .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
@@ -836,10 +849,191 @@ export function App() {
           },
         ),
       )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'staff_roster'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as StaffMember)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            if (cloudList.length > 0) {
+              setStaffRoster((prev) => {
+                const ids = new Set(cloudList.map((x) => x.id))
+                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              })
+            }
+          },
+          (err) => console.warn('staff_roster listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'attendance_records'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as AttendanceRecord)
+              .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+            if (cloudList.length > 0) {
+              setAttendanceRecords((prev) => {
+                const ids = new Set(cloudList.map((x) => x.id))
+                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))]
+              })
+            }
+          },
+          (err) => console.warn('attendance_records listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'staff_khata'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as StaffKhataEntry)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            if (cloudList.length > 0) {
+              setStaffKhataEntries((prev) => {
+                const ids = new Set(cloudList.map((x) => x.id))
+                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              })
+            }
+          },
+          (err) => console.warn('staff_khata listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'daraz_entries'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as DarazEntry)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            if (cloudList.length > 0) {
+              setDarazEntries((prev) => {
+                const ids = new Set(cloudList.map((x) => x.id))
+                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              })
+            }
+          },
+          (err) => console.warn('daraz_entries listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'account_entries'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as AccountEntry)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            if (cloudList.length > 0) {
+              setAccountEntries((prev) => {
+                const ids = new Set(cloudList.map((x) => x.id))
+                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              })
+            }
+          },
+          (err) => console.warn('account_entries listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'committee_entries'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as CommitteeEntry)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            if (cloudList.length > 0) {
+              setCommitteeEntries((prev) => {
+                const ids = new Set(cloudList.map((x) => x.id))
+                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              })
+            }
+          },
+          (err) => console.warn('committee_entries listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'day_locks'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as DayLockRecord)
+              .sort((a, b) => b.dateKey.localeCompare(a.dateKey))
+            if (cloudList.length > 0) {
+              setDayLocks((prev) => {
+                const ids = new Set(cloudList.map((x) => x.dateKey))
+                return [...cloudList, ...prev.filter((x) => !ids.has(x.dateKey))].sort((a, b) => b.dateKey.localeCompare(a.dateKey))
+              })
+            }
+          },
+          (err) => console.warn('day_locks listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'maal_trips'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as MaalTrip)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            if (cloudList.length > 0) {
+              setMaalTrips((prev) => {
+                const ids = new Set(cloudList.map((x) => x.id))
+                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              })
+            }
+          },
+          (err) => console.warn('maal_trips listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'activity_logs'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as ActivityLogEntry)
+              .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+              .slice(0, 1500)
+            if (cloudList.length > 0) {
+              setActivityLogs((prev) => {
+                const ids = new Set(cloudList.map((x) => x.id))
+                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))]
+                  .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+                  .slice(0, 1500)
+              })
+            }
+          },
+          (err) => console.warn('activity_logs listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          doc(db, 'config', 'owners_pins'),
+          (snap) => {
+            const data = snap.data() as { owners?: OwnerAccount[] } | undefined
+            if (Array.isArray(data?.owners) && data.owners.length > 0) {
+              setOwnersConfig(data.owners)
+            }
+          },
+          () => {},
+        ),
+      )
     } else {
+      scrapCloudReadyRef.current = false
+      didOwnerBackfillRef.current = false
       setDailyExpenses([])
       setGallaRecords([])
       setCustomerKhata([])
+      setScrapIntakes([])
+      setScrapSales([])
+      setStaffRoster([])
+      setAttendanceRecords([])
+      setStaffKhataEntries([])
+      setDarazEntries([])
+      setAccountEntries([])
+      setCommitteeEntries([])
+      setDayLocks([])
+      setMaalTrips([])
+      setActivityLogs([])
     }
     // Scrap category names & saved intake rates readable by all active shop members for Bill Exchange
     if (isCloudMember) {
@@ -860,6 +1054,130 @@ export function App() {
       for (const u of modUnsubs) u()
     }
   }, [isCloudMember, isOwnerCloud, canAccessTransfers, canAccessComplaints, canAccessDadaAbu])
+
+  // Auto-reconcile Scrap Exchange intakes from saved/approved receipts missing in scrap_intakes (Owner only, idempotent!)
+  useEffect(() => {
+    if (!hydrated || !isOwnerCloud || !scrapCloudReadyRef.current) return
+    const existingIntakeIds = new Set(scrapIntakes.map((x) => x.id))
+    const existingReceiptIds = new Set(
+      scrapIntakes.filter((x) => Boolean(x.receiptId)).map((x) => x.receiptId as string),
+    )
+    const missing: ScrapIntakeRecord[] = []
+    for (const r of receipts) {
+      if (r.deletedAt) continue
+      if (r.status === 'Pending Approval' || r.status === 'Rejected') continue
+      if (!r.scrapItems || r.scrapItems.length === 0) continue
+      const exId = `si_ex_${r.id}`
+      if (existingIntakeIds.has(exId) || existingReceiptIds.has(r.id)) continue
+      if (reconciledScrapIdsRef.current.has(exId)) continue
+      reconciledScrapIdsRef.current.add(exId)
+      const totalWeightKg = Number(
+        r.scrapItems.reduce((s, l) => s + (Number(String(l.weightKg).replace(/,/g, '')) || 0), 0).toFixed(3),
+      )
+      const totalAmount = r.scrapItems.reduce(
+        (s, l) => s + (Math.round(Number(String(l.amount).replace(/,/g, ''))) || 0),
+        0,
+      )
+      missing.push({
+        id: exId,
+        dateKey: getPktDateKey(r.createdAt),
+        kind: 'exchange',
+        receiptId: r.id,
+        invoiceNumber: r.invoiceNumber,
+        lines: r.scrapItems,
+        totalWeightKg,
+        totalAmount,
+        customerName: r.customerName,
+        handledBy: r.salesman || userRef.current?.displayName || 'Owner',
+        createdAt: r.approvedAt || r.createdAt || Date.now(),
+      })
+    }
+    if (missing.length === 0) return
+    setScrapIntakes((prev) => {
+      const ids = new Set(prev.map((x) => x.id))
+      const fresh = missing.filter((m) => !ids.has(m.id))
+      return fresh.length > 0 ? [...fresh, ...prev].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)) : prev
+    })
+    for (const rec of missing) {
+      void saveCloudScrapIntake(rec).catch((err) => {
+        console.warn('scrap auto-reconcile error:', err)
+      })
+    }
+    showToast(
+      `${missing.length} purani scrap receipt${missing.length > 1 ? 's' : ''} Scrap stock mein add ho gayi!`,
+      'success',
+    )
+  }, [hydrated, isOwnerCloud, receipts, scrapIntakes, showToast])
+
+  // Safe one-time Owner local-to-cloud backfill (pushes ONLY missing docs — never overwrites cloud!)
+  const ownerBackfillDataRef = useRef({
+    scrapCategories,
+    scrapIntakes,
+    scrapSales,
+    staffRoster,
+    attendanceRecords,
+    staffKhataEntries,
+    darazEntries,
+    accountEntries,
+    committeeEntries,
+    dayLocks,
+    maalTrips,
+  })
+  ownerBackfillDataRef.current = {
+    scrapCategories,
+    scrapIntakes,
+    scrapSales,
+    staffRoster,
+    attendanceRecords,
+    staffKhataEntries,
+    darazEntries,
+    accountEntries,
+    committeeEntries,
+    dayLocks,
+    maalTrips,
+  }
+  useEffect(() => {
+    if (!hydrated || !isOwnerCloud || didOwnerBackfillRef.current) return
+    didOwnerBackfillRef.current = true
+    const timer = window.setTimeout(async () => {
+      if (!userRef.current || roleRef.current !== 'owner') return
+      const cur = ownerBackfillDataRef.current
+      const pushMissing = async <T,>(
+        colName: string,
+        items: T[],
+        getId: (x: T) => string,
+        writer: (x: T) => Promise<void>,
+      ) => {
+        if (items.length === 0) return
+        try {
+          const snap = await getDocs(collection(db, colName))
+          const cloudIds = new Set(snap.docs.map((d) => d.id))
+          for (const item of items) {
+            const id = getId(item)
+            if (id && !cloudIds.has(id)) {
+              await writer(item).catch((e) => console.warn(`Backfill ${colName}/${id} err:`, e))
+            }
+          }
+        } catch (e) {
+          console.warn(`Backfill check ${colName} err:`, e)
+        }
+      }
+      await Promise.all([
+        pushMissing('scrap_categories', cur.scrapCategories, (x) => x.id, saveCloudScrapCategory),
+        pushMissing('scrap_intakes', cur.scrapIntakes, (x) => x.id, saveCloudScrapIntake),
+        pushMissing('scrap_sales', cur.scrapSales, (x) => x.id, (x) => saveCloudScrapSale(x as unknown as Record<string, unknown> & { id: string })),
+        pushMissing('staff_roster', cur.staffRoster, (x) => x.id, saveCloudStaffMember),
+        pushMissing('attendance_records', cur.attendanceRecords, (x) => x.id, saveCloudAttendanceRecord),
+        pushMissing('staff_khata', cur.staffKhataEntries, (x) => x.id, saveCloudStaffKhataEntry),
+        pushMissing('daraz_entries', cur.darazEntries, (x) => x.id, saveCloudDarazEntry),
+        pushMissing('account_entries', cur.accountEntries, (x) => x.id, saveCloudAccountEntry),
+        pushMissing('committee_entries', cur.committeeEntries, (x) => x.id, saveCloudCommitteeEntry),
+        pushMissing('day_locks', cur.dayLocks, (x) => x.dateKey, saveCloudDayLock),
+        pushMissing('maal_trips', cur.maalTrips, (x) => x.id, (x) => saveCloudMaalTrip(x as unknown as Record<string, unknown> & { id: string })),
+      ])
+    }, 2500)
+    return () => window.clearTimeout(timer)
+  }, [hydrated, isOwnerCloud])
 
   // Keep live refs synced so handlers never rely on React 19 deferred updater callbacks
   useEffect(() => {
@@ -1745,13 +2063,22 @@ export function App() {
         setScrapIntakes((prev) =>
           prev.some((x) => x.id === intakeRec.id) ? prev : [intakeRec, ...prev],
         )
-        if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+        if (
+          userRef.current &&
+          (roleRef.current === 'owner' ||
+            (roleRef.current === 'staff' && permissionsRef.current.canAddScrapExchange))
+        ) {
           void saveCloudScrapIntake(intakeRec).catch((err) => {
             showToast(
               `Scrap stock sync error: ${err instanceof Error ? err.message : 'Check permissions'}`,
               'error',
             )
           })
+        } else if (userRef.current && roleRef.current === 'staff') {
+          showToast(
+            'Scrap bill saved — Owner kholte hi Scrap stock mein auto-add ho jayega.',
+            'info',
+          )
         }
       }
 
@@ -1949,9 +2276,16 @@ export function App() {
             : r,
         ),
       )
-      if (isCleared && userRef.current && roleRef.current === 'owner') {
-        void settleCloudReceiptBalance(receipt.id, method).catch(() => {
-          showToast('Could not sync balance settlement to cloud.', 'error')
+      if (userRef.current && roleRef.current === 'owner') {
+        void settleCloudReceiptBalance(receipt.id, method, {
+          remainingBalance: nextDue,
+          paymentBreakdown: combined.length > 0 ? combined : undefined,
+          clearedAt: isCleared ? settledAt : undefined,
+        }).catch((err) => {
+          showToast(
+            `Could not sync balance settlement: ${err instanceof Error ? err.message : 'Check connection'}`,
+            'error',
+          )
         })
       }
       logActivity(
@@ -2694,6 +3028,11 @@ export function App() {
         const exists = prev.some((s) => s.id === member.id)
         return exists ? prev.map((s) => (s.id === member.id ? member : s)) : [member, ...prev]
       })
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudStaffMember(member).catch((err) => {
+          showToast(`Staff sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
+      }
       if (member.role === 'Salesman' && member.active) {
         setSettings((prev) =>
           prev.salesmen.some((s) => s.toLowerCase() === member.name.toLowerCase())
@@ -2703,86 +3042,113 @@ export function App() {
       }
       logActivity('Staff Update', `${member.name} (${member.role}) — ${member.active ? 'Active' : 'Left / Archived'}`, userRef.current?.displayName || 'Owner', member.id)
     },
-    [logActivity],
+    [logActivity, showToast],
   )
 
-  const handleMarkAttendance = useCallback((record: AttendanceRecord) => {
-    setAttendanceRecords((prev) => {
-      const exists = prev.some((r) => r.id === record.id)
-      return exists ? prev.map((r) => (r.id === record.id ? record : r)) : [record, ...prev]
-    })
-  }, [])
-
-  const handleAddStaffKhataEntry = useCallback(
-    (entry: StaffKhataEntry) => {
-      setStaffKhataEntries((prev) => [entry, ...prev])
-      if (entry.direction === 'debit' && entry.source === 'neeche_daraz') {
-        setDarazEntries((prev) => [
-          {
-            id: generateId('drz'),
-            dateKey: entry.dateKey,
-            direction: 'out',
-            category: 'Staff Payment / Advance',
-            amount: entry.amount,
-            handledBy: entry.handledBy,
-            refId: entry.id,
-            note: `${entry.staffName} — ${entry.type}`,
-            createdAt: Date.now(),
-          },
-          ...prev,
-        ])
-      } else if (entry.direction === 'debit' && entry.source && entry.source !== 'upar_galla') {
-        setAccountEntries((prev) => [
-          {
-            id: generateId('acc'),
-            dateKey: entry.dateKey,
-            channel: entry.source as 'bank' | 'jazzcash' | 'easypaisa',
-            direction: 'out',
-            category: 'Staff Payment',
-            amount: entry.amount,
-            handledBy: entry.handledBy,
-            refId: entry.id,
-            note: `${entry.staffName} — ${entry.type}`,
-            createdAt: Date.now(),
-          },
-          ...prev,
-        ])
+  const handleMarkAttendance = useCallback(
+    (record: AttendanceRecord) => {
+      setAttendanceRecords((prev) => {
+        const exists = prev.some((r) => r.id === record.id)
+        return exists ? prev.map((r) => (r.id === record.id ? record : r)) : [record, ...prev]
+      })
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudAttendanceRecord(record).catch((err) => {
+          showToast(`Haazri sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
       }
-      logActivity('Staff Khata', `${entry.staffName}: ${entry.direction} Rs.${entry.amount} (${entry.type})`, entry.handledBy, entry.id)
     },
-    [logActivity],
+    [showToast],
   )
 
   const handleAddDarazEntry = useCallback(
     (entry: DarazEntry) => {
       setDarazEntries((prev) => [entry, ...prev])
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudDarazEntry(entry).catch((err) => {
+          showToast(`Daraz sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
+      }
       logActivity('Neeche Daraz', `${entry.direction.toUpperCase()} Rs.${entry.amount} (${entry.category})`, entry.handledBy, entry.id)
     },
-    [logActivity],
+    [logActivity, showToast],
   )
 
   const handleAddAccountEntry = useCallback(
     (entry: AccountEntry) => {
       setAccountEntries((prev) => [entry, ...prev])
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudAccountEntry(entry).catch((err) => {
+          showToast(`Account sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
+      }
       logActivity('Account Ledger', `${entry.channel} ${entry.direction.toUpperCase()} Rs.${entry.amount} (${entry.category})`, entry.handledBy, entry.trxId || entry.id)
     },
-    [logActivity],
+    [logActivity, showToast],
+  )
+
+  const handleAddStaffKhataEntry = useCallback(
+    (entry: StaffKhataEntry) => {
+      setStaffKhataEntries((prev) => [entry, ...prev])
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudStaffKhataEntry(entry).catch((err) => {
+          showToast(`Staff khata sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
+      }
+      if (entry.direction === 'debit' && entry.source === 'neeche_daraz') {
+        handleAddDarazEntry({
+          id: generateId('drz'),
+          dateKey: entry.dateKey,
+          direction: 'out',
+          category: 'Staff Payment / Advance',
+          amount: entry.amount,
+          handledBy: entry.handledBy,
+          refId: entry.id,
+          note: `${entry.staffName} — ${entry.type}`,
+          createdAt: Date.now(),
+        })
+      } else if (entry.direction === 'debit' && entry.source && entry.source !== 'upar_galla') {
+        handleAddAccountEntry({
+          id: generateId('acc'),
+          dateKey: entry.dateKey,
+          channel: entry.source as 'bank' | 'jazzcash' | 'easypaisa',
+          direction: 'out',
+          category: 'Staff Payment',
+          amount: entry.amount,
+          handledBy: entry.handledBy,
+          refId: entry.id,
+          note: `${entry.staffName} — ${entry.type}`,
+          createdAt: Date.now(),
+        })
+      }
+      logActivity('Staff Khata', `${entry.staffName}: ${entry.direction} Rs.${entry.amount} (${entry.type})`, entry.handledBy, entry.id)
+    },
+    [handleAddAccountEntry, handleAddDarazEntry, logActivity, showToast],
   )
 
   const handleAddCommitteeEntry = useCallback(
     (entry: CommitteeEntry) => {
       setCommitteeEntries((prev) => [entry, ...prev])
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudCommitteeEntry(entry).catch((err) => {
+          showToast(`Committee sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
+      }
       logActivity('Daily Committee', `Total Rs.${entry.totalAmount} (Upar ${entry.uparGallaAmount} / Daraz ${entry.neecheDarazAmount})`, entry.handledBy, entry.id)
     },
-    [logActivity],
+    [logActivity, showToast],
   )
 
   const handleSaveOwners = useCallback(
     (next: OwnerAccount[]) => {
       setOwnersConfig(next)
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudOwnersConfig(next).catch((err) => {
+          showToast(`Owners cloud save error: ${err instanceof Error ? err.message : 'Check permissions'}`, 'error')
+        })
+      }
       logActivity('Owners Config', `Updated Main Owners list (${next.length}/3 configured)`, userRef.current?.displayName || 'Owner')
     },
-    [logActivity],
+    [logActivity, showToast],
   )
 
   const handleFinalizeCloseDay = useCallback(
@@ -2818,18 +3184,23 @@ export function App() {
         updatedAt: now,
       }
       handleSaveGallaRecord(gallaRec)
-      setDayLocks((prev) => {
-        const nextLock: DayLockRecord = {
-          dateKey: params.dateKey,
-          locked: true,
-          closedByOwnerId: params.ownerId,
-          closedByOwnerName: params.ownerName,
-          closedAt: now,
-        }
-        return prev.some((d) => d.dateKey === params.dateKey)
+      const nextLock: DayLockRecord = {
+        dateKey: params.dateKey,
+        locked: true,
+        closedByOwnerId: params.ownerId,
+        closedByOwnerName: params.ownerName,
+        closedAt: now,
+      }
+      setDayLocks((prev) =>
+        prev.some((d) => d.dateKey === params.dateKey)
           ? prev.map((d) => (d.dateKey === params.dateKey ? nextLock : d))
-          : [nextLock, ...prev]
-      })
+          : [nextLock, ...prev],
+      )
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudDayLock(nextLock).catch((err) => {
+          showToast(`Day lock sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
+      }
       logActivity('Day Close / Lock', `Closed & locked ${params.dateKey} (Closing Rs.${params.closingCash})`, params.ownerName, params.dateKey, params.ownerId)
       showToast(`Day ${params.dateKey} closed & locked by ${params.ownerName}!`, 'success')
     },
@@ -2977,6 +3348,11 @@ export function App() {
   const handleCreateMaalTrip = useCallback(
     (trip: MaalTrip) => {
       setMaalTrips((prev) => [trip, ...prev])
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudMaalTrip(trip as unknown as Record<string, unknown> & { id: string }).catch((err) => {
+          showToast(`Maal trip sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
+      }
       for (const cf of trip.openingCashFlows) {
         if (cf.source === 'neeche_daraz') {
           handleAddDarazEntry({ id: generateId('drz'), dateKey: trip.dateKey, direction: 'out', category: 'Maal Trip Out (Lahore / Gujranwala)', amount: cf.amount, handledBy: trip.whoWent, refId: trip.id, note: trip.city, createdAt: cf.at })
@@ -2993,8 +3369,13 @@ export function App() {
   const handleUpdateMaalTrip = useCallback(
     (trip: MaalTrip) => {
       setMaalTrips((prev) => prev.map((t) => (t.id === trip.id ? trip : t)))
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudMaalTrip(trip as unknown as Record<string, unknown> & { id: string }).catch((err) => {
+          showToast(`Maal trip update error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
+      }
     },
-    [],
+    [showToast],
   )
 
   const handleRequestCloseTrip = useCallback(
@@ -3018,6 +3399,11 @@ export function App() {
             closedAt: owner.timestamp,
           }
           setMaalTrips((prev) => prev.map((t) => (t.id === trip.id ? closed : t)))
+          if (userRef.current && roleRef.current === 'owner') {
+            void saveCloudMaalTrip(closed as unknown as Record<string, unknown> & { id: string }).catch((err) => {
+              showToast(`Maal trip close sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+            })
+          }
           for (const rf of returnFlows) {
             if (rf.source === 'neeche_daraz') {
               handleAddDarazEntry({ id: generateId('drz'), dateKey: trip.dateKey, direction: 'in', category: 'Maal Trip Return (Lahore / Gujranwala)', amount: rf.amount, handledBy: owner.ownerName, refId: trip.id, note: trip.city, createdAt: owner.timestamp })

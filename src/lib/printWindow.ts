@@ -120,7 +120,7 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
   const policyHtml = policyLines
     .map(
       (line) =>
-        `<p style="margin:3px 0;font-size:${widthMm === 58 ? '10px' : '11px'};font-weight:700;line-height:2.1;">${escHtml(line)}</p>`,
+        `<p style="margin:3px 0;padding:0 4px;font-size:${widthMm === 58 ? '9.5px' : '10.5px'};font-weight:700;line-height:2.25;overflow-wrap:break-word;word-break:break-word;">${escHtml(line)}</p>`,
     )
     .join('')
 
@@ -212,7 +212,9 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
     margin-top: 8px;
     border: 1.25px dashed #000;
     border-radius: 7px;
-    padding: 6px 8px;
+    padding: 8px 12px;
+    overflow: hidden;
+    box-sizing: border-box;
     font-family: "Noto Nastaliq Urdu", Tahoma, sans-serif;
     direction: rtl;
     text-align: center;
@@ -258,7 +260,7 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
           receipt.note === 'Udhaar' ||
             ((receipt.remainingBalance ?? 0) > 0 &&
               (receipt.paidAmount ?? receipt.advancePaid ?? 0) === 0)
-            ? 'UDHAAR'
+            ? 'CREDIT'
             : receipt.paymentMethod,
         )}</div>
       </div>
@@ -313,14 +315,14 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
     }
     ${
       (receipt.scrapCredit ?? 0) > 0
-        ? `<div style="margin-top:6px;border:1.5px dashed #000;border-radius:6px;padding:5px 8px;font-size:10.5px;font-weight:800;">
+        ? `<div style="margin-top:6px;border:1.5px dashed #000;border-radius:6px;padding:5px 8px;font-size:10.5px;font-weight:800;overflow:hidden;box-sizing:border-box;">
              <div style="font-size:9px;text-transform:uppercase;letter-spacing:0.1em;border-bottom:1px dashed #333;padding-bottom:2px;margin-bottom:3px;">Less: Scrap / Purane Bartan</div>
              ${(receipt.scrapItems || [])
                .map(
                  (sc) =>
-                   `<div style="display:flex;justify-content:space-between;gap:6px;">
-                      <span>${escHtml(sc.categoryName)} (${sc.weightKg} kg @ ${formatReceiptRs(sc.ratePerKg)})</span>
-                      <span>-${formatReceiptRs(sc.amount)}</span>
+                   `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
+                      <span style="min-width:0;overflow-wrap:break-word;word-break:break-word;">${escHtml(sc.categoryName)} (${sc.weightKg} kg @ ${formatReceiptRs(sc.ratePerKg)})</span>
+                      <span style="flex-shrink:0;white-space:nowrap;">-${formatReceiptRs(sc.amount)}</span>
                     </div>`,
                )
                .join('')}
@@ -339,7 +341,7 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
       (typeof receipt.advancePaid === 'number' && receipt.advancePaid > 0) ||
       (receipt.remainingBalance ?? 0) > 0 ||
       Boolean(receipt.balanceSettledAt)
-        ? `<div style="margin-top:6px;border:1.5px dashed #000;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:800;">
+        ? `<div style="margin-top:6px;border:1.5px dashed #000;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:800;overflow:hidden;box-sizing:border-box;">
              ${
                (receipt.advancePaid ?? 0) > 0
                  ? `<div style="display:flex;justify-content:space-between;">
@@ -351,7 +353,7 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
              ${
                (receipt.remainingBalance ?? 0) > 0
                  ? `<div style="display:flex;justify-content:space-between;${(receipt.advancePaid ?? 0) > 0 ? 'border-top:1px dashed #333;margin-top:3px;padding-top:3px;' : ''}font-size:12.5px;">
-                      <span style="font-size:9.5px;text-transform:uppercase;">Udhaar / Baqi Due</span>
+                      <span style="font-size:9.5px;text-transform:uppercase;">Credit / Baqi Due</span>
                       <span>${formatReceiptRs(receipt.remainingBalance ?? 0)}</span>
                     </div>`
                  : receipt.balanceSettledAt
@@ -366,7 +368,7 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
   ${
     policyLines.length > 0
       ? `<div class="policy-card" dir="rtl" lang="ur">
-           <div style="font-weight:700;font-size:13px;line-height:2.0;">ریٹرن / ایکسچینج پالیسی</div>
+           <div style="font-weight:700;font-size:12.5px;line-height:2.2;padding:0 4px;overflow-wrap:break-word;">ریٹرن / ایکسچینج پالیسی</div>
            <div class="policy-sep"></div>
            ${policyHtml}
          </div>`

@@ -570,14 +570,39 @@ export async function createCloudReceipt(receipt: Receipt, uid: string): Promise
 export async function settleCloudReceiptBalance(
   receiptId: string,
   method: 'Cash' | 'Card' | 'Transfer',
+  extra?: {
+    remainingBalance?: number
+    paymentBreakdown?: Receipt['paymentBreakdown']
+    clearedAt?: number
+  },
 ): Promise<void> {
   const path = `receipts/${receiptId}`
+  const nextDue = extra?.remainingBalance !== undefined ? Math.max(0, Math.round(extra.remainingBalance)) : 0
+  const isCleared = nextDue <= 0
+  const now = Date.now()
   try {
-    await updateDoc(doc(db, 'receipts', receiptId), {
-      remainingBalance: 0,
-      balanceSettledAt: Date.now(),
-      balanceSettledMethod: method,
-    })
+    await updateDoc(
+      doc(db, 'receipts', receiptId),
+      cleanUndefined({
+        remainingBalance: nextDue,
+        paymentBreakdown:
+          extra?.paymentBreakdown && extra.paymentBreakdown.length > 0
+            ? extra.paymentBreakdown.slice(0, 50).map((p) =>
+                cleanUndefined({
+                  id: p.id,
+                  source: p.source,
+                  amount: Math.max(0, Math.round(Number(p.amount) || 0)),
+                  trxId: p.trxId ? p.trxId.slice(0, 128) : undefined,
+                  at: Math.round(p.at || now),
+                  note: p.note ? p.note.slice(0, 200) : undefined,
+                }),
+              )
+            : undefined,
+        balanceSettledAt: isCleared ? now : undefined,
+        balanceSettledMethod: isCleared ? method : undefined,
+        clearedAt: isCleared ? (extra?.clearedAt ?? now) : undefined,
+      }),
+    )
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path)
     throw err
@@ -672,6 +697,253 @@ export async function softDeleteCloudScrapIntake(intakeId: string): Promise<void
 
 export async function saveCloudScrapSale(sale: Record<string, unknown> & { id: string }): Promise<void> {
   await setDoc(doc(db, 'scrap_sales', sale.id), cleanUndefined(sale))
+}
+
+// --- Phase 1-3 Cloud Sync Helpers (matching firestore.rules schemas strictly) ---
+export async function saveCloudStaffMember(m: {
+  id: string
+  name: string
+  role: string
+  active: boolean
+  phone?: string
+  monthlySalary?: number
+  leftAt?: number | null
+  createdAt: number
+  linkedEmail?: string
+}): Promise<void> {
+  const email = (m.linkedEmail || '').trim().toLowerCase()
+  const payload = cleanUndefined({
+    id: m.id.slice(0, 128),
+    name: m.name.trim().slice(0, 100),
+    role: m.role,
+    active: m.active === true,
+    phone: m.phone ? m.phone.slice(0, 40) : undefined,
+    monthlySalary:
+      typeof m.monthlySalary === 'number' && Number.isFinite(m.monthlySalary)
+        ? Math.max(0, Math.round(m.monthlySalary))
+        : undefined,
+    leftAt: m.leftAt !== undefined ? m.leftAt : null,
+    createdAt: Math.round(m.createdAt || Date.now()),
+    linkedEmail: email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : undefined,
+  })
+  await setDoc(doc(db, 'staff_roster', m.id), payload)
+}
+
+export async function saveCloudAttendanceRecord(r: {
+  id: string
+  staffId: string
+  staffName: string
+  dateKey: string
+  status: string
+  arrivalTime?: string
+  departureTime?: string
+  note?: string
+  markedBy?: string
+  updatedAt: number
+}): Promise<void> {
+  const payload = cleanUndefined({
+    id: r.id.slice(0, 160),
+    staffId: r.staffId.slice(0, 128),
+    staffName: r.staffName.slice(0, 100),
+    dateKey: r.dateKey,
+    status: r.status,
+    arrivalTime: r.arrivalTime ? r.arrivalTime.slice(0, 20) : undefined,
+    departureTime: r.departureTime ? r.departureTime.slice(0, 20) : undefined,
+    note: r.note ? r.note.slice(0, 500) : undefined,
+    markedBy: r.markedBy ? r.markedBy.slice(0, 100) : undefined,
+    updatedAt: Math.round(r.updatedAt || Date.now()),
+  })
+  await setDoc(doc(db, 'attendance_records', r.id), payload)
+}
+
+export async function saveCloudStaffKhataEntry(e: {
+  id: string
+  staffId: string
+  staffName: string
+  dateKey: string
+  direction: 'credit' | 'debit'
+  type: string
+  amount: number
+  source?: string
+  refId?: string
+  note?: string
+  handledBy: string
+  createdAt: number
+}): Promise<void> {
+  const safeAmt = Math.round(Number(e.amount) || 0)
+  if (safeAmt <= 0) return
+  const payload = cleanUndefined({
+    id: e.id.slice(0, 128),
+    staffId: e.staffId.slice(0, 128),
+    staffName: e.staffName.slice(0, 100),
+    dateKey: e.dateKey,
+    direction: e.direction,
+    type: e.type,
+    amount: safeAmt,
+    source: e.source || undefined,
+    refId: e.refId ? e.refId.slice(0, 128) : undefined,
+    note: e.note ? e.note.slice(0, 500) : undefined,
+    handledBy: (e.handledBy || 'Owner').slice(0, 100),
+    createdAt: Math.round(e.createdAt || Date.now()),
+  })
+  await setDoc(doc(db, 'staff_khata', e.id), payload)
+}
+
+export async function saveCloudDarazEntry(e: {
+  id: string
+  dateKey: string
+  direction: 'in' | 'out'
+  category: string
+  amount: number
+  handledBy: string
+  ownerTag?: string
+  note?: string
+  refId?: string
+  createdAt: number
+}): Promise<void> {
+  const safeAmt = Math.round(Number(e.amount) || 0)
+  if (safeAmt <= 0) return
+  const payload = cleanUndefined({
+    id: e.id.slice(0, 128),
+    dateKey: e.dateKey,
+    direction: e.direction,
+    category: e.category,
+    amount: safeAmt,
+    handledBy: (e.handledBy || 'Owner').slice(0, 100),
+    ownerTag: e.ownerTag ? e.ownerTag.slice(0, 100) : undefined,
+    note: e.note ? e.note.slice(0, 500) : undefined,
+    refId: e.refId ? e.refId.slice(0, 128) : undefined,
+    createdAt: Math.round(e.createdAt || Date.now()),
+  })
+  await setDoc(doc(db, 'daraz_entries', e.id), payload)
+}
+
+export async function saveCloudAccountEntry(e: {
+  id: string
+  dateKey: string
+  channel: string
+  direction: 'in' | 'out'
+  category: string
+  amount: number
+  trxId?: string
+  handledBy: string
+  ownerTag?: string
+  note?: string
+  refId?: string
+  linkedSource?: string
+  createdAt: number
+}): Promise<void> {
+  const safeAmt = Math.round(Number(e.amount) || 0)
+  if (safeAmt <= 0) return
+  const payload = cleanUndefined({
+    id: e.id.slice(0, 128),
+    dateKey: e.dateKey,
+    channel: e.channel,
+    direction: e.direction,
+    category: e.category,
+    amount: safeAmt,
+    trxId: e.trxId ? e.trxId.slice(0, 128) : undefined,
+    handledBy: (e.handledBy || 'Owner').slice(0, 100),
+    ownerTag: e.ownerTag ? e.ownerTag.slice(0, 100) : undefined,
+    note: e.note ? e.note.slice(0, 500) : undefined,
+    refId: e.refId ? e.refId.slice(0, 128) : undefined,
+    linkedSource: e.linkedSource || undefined,
+    createdAt: Math.round(e.createdAt || Date.now()),
+  })
+  await setDoc(doc(db, 'account_entries', e.id), payload)
+}
+
+export async function saveCloudCommitteeEntry(e: {
+  id: string
+  dateKey: string
+  totalAmount: number
+  uparGallaAmount: number
+  neecheDarazAmount: number
+  accountChannel?: string
+  accountAmount?: number
+  trxId?: string
+  handledBy: string
+  note?: string
+  createdAt: number
+}): Promise<void> {
+  const upar = Math.max(0, Math.round(Number(e.uparGallaAmount) || 0))
+  const daraz = Math.max(0, Math.round(Number(e.neecheDarazAmount) || 0))
+  const acc = Math.max(0, Math.round(Number(e.accountAmount) || 0))
+  const total = upar + daraz + acc
+  if (total <= 0) return
+  const payload = cleanUndefined({
+    id: e.id.slice(0, 128),
+    dateKey: e.dateKey,
+    totalAmount: total,
+    uparGallaAmount: upar,
+    neecheDarazAmount: daraz,
+    accountChannel: acc > 0 && e.accountChannel ? e.accountChannel : undefined,
+    accountAmount: acc > 0 ? acc : undefined,
+    trxId: e.trxId ? e.trxId.slice(0, 128) : undefined,
+    handledBy: (e.handledBy || 'Owner').slice(0, 100),
+    note: e.note ? e.note.slice(0, 500) : undefined,
+    createdAt: Math.round(e.createdAt || Date.now()),
+  })
+  await setDoc(doc(db, 'committee_entries', e.id), payload)
+}
+
+export async function saveCloudDayLock(l: {
+  dateKey: string
+  locked: boolean
+  closedByOwnerId?: string
+  closedByOwnerName?: string
+  closedAt?: number
+  unlockedByOwnerName?: string
+  unlockedAt?: number
+}): Promise<void> {
+  const payload = cleanUndefined({
+    dateKey: l.dateKey,
+    locked: l.locked === true,
+    closedByOwnerId: l.closedByOwnerId ? l.closedByOwnerId.slice(0, 128) : undefined,
+    closedByOwnerName: l.closedByOwnerName ? l.closedByOwnerName.slice(0, 100) : undefined,
+    closedAt: l.closedAt !== undefined ? Math.round(l.closedAt) : null,
+    unlockedByOwnerName: l.unlockedByOwnerName ? l.unlockedByOwnerName.slice(0, 100) : undefined,
+    unlockedAt: l.unlockedAt !== undefined ? Math.round(l.unlockedAt) : null,
+  })
+  await setDoc(doc(db, 'day_locks', l.dateKey), payload)
+}
+
+export async function saveCloudMaalTrip(trip: Record<string, unknown> & { id: string }): Promise<void> {
+  await setDoc(doc(db, 'maal_trips', trip.id), cleanUndefined(trip))
+}
+
+export async function saveCloudOwnersConfig(
+  owners: {
+    id: string
+    displayName: string
+    email: string
+    pinSalt?: string
+    pinHash?: string
+    updatedAt: number
+  }[],
+): Promise<void> {
+  const now = Date.now()
+  const validOwners = owners
+    .map((o) => ({
+      id: o.id.slice(0, 128),
+      displayName: (o.displayName || 'Owner').trim().slice(0, 100),
+      email: (o.email || '').trim().toLowerCase(),
+      pinSalt: o.pinSalt ? o.pinSalt.slice(0, 128) : undefined,
+      pinHash: o.pinHash ? o.pinHash.slice(0, 128) : undefined,
+      updatedAt: Math.round(o.updatedAt || now),
+    }))
+    .filter((o) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(o.email))
+    .slice(0, 3)
+
+  const emails = Array.from(new Set(validOwners.map((o) => o.email))).slice(0, 3)
+  await setDoc(doc(db, 'config', 'owners_allowlist'), {
+    emails,
+    updatedAt: now,
+  })
+  await setDoc(doc(db, 'config', 'owners_pins'), {
+    owners: validOwners.map((o) => cleanUndefined(o)),
+    updatedAt: now,
+  })
 }
 
 export async function softDeleteCloudReceipt(receiptId: string, deletedBy: string): Promise<void> {

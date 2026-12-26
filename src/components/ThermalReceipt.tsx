@@ -147,7 +147,7 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                 {receipt.note === 'Udhaar' ||
                 ((receipt.remainingBalance ?? 0) > 0 &&
                   (receipt.paidAmount ?? receipt.advancePaid ?? 0) === 0)
-                  ? 'UDHAAR'
+                  ? 'CREDIT'
                   : receipt.paymentMethod}
               </div>
             </div>
@@ -287,16 +287,16 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
 
                 {/* Scrap Exchange / Purane Bartan Deduction */}
                 {(receipt.scrapCredit ?? 0) > 0 && (
-                  <div className="mt-2 space-y-1 rounded-lg border-[1.5px] border-dashed border-black px-2.5 py-1.5 text-[11px] font-extrabold">
+                  <div className="mt-2 space-y-1 overflow-hidden rounded-lg border-[1.5px] border-dashed border-black px-2.5 py-1.5 text-[11px] font-extrabold">
                     <div className="border-b border-dashed border-black/50 pb-0.5 text-[9.5px] uppercase tracking-[0.1em]">
                       Less: Scrap / Purane Bartan
                     </div>
                     {(receipt.scrapItems || []).map((sc) => (
-                      <div key={sc.id} className="flex items-center justify-between gap-2 text-[10.5px]">
-                        <span className="truncate">
+                      <div key={sc.id} className="flex items-start justify-between gap-2 text-[10.5px]">
+                        <span className="min-w-0 break-words">
                           {sc.categoryName} ({sc.weightKg} kg)
                         </span>
-                        <span className="tabular-nums shrink-0">-{formatReceiptRs(sc.amount)}</span>
+                        <span className="tabular-nums shrink-0 whitespace-nowrap">-{formatReceiptRs(sc.amount)}</span>
                       </div>
                     ))}
                     <div className="flex items-center justify-between border-t border-dashed border-black/60 pt-1 text-[12px]">
@@ -317,11 +317,11 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                   (receipt.remainingBalance ?? 0) > 0 ||
                   receipt.balanceSettledAt ||
                   (receipt.paymentBreakdown && receipt.paymentBreakdown.length > 0)) && (
-                  <div className="mt-2 space-y-1 rounded-lg border-[1.5px] border-dashed border-black px-2.5 py-1.5 text-[11px] font-extrabold">
+                  <div className="mt-2 space-y-1 overflow-hidden rounded-lg border-[1.5px] border-dashed border-black px-2.5 py-1.5 text-[11px] font-extrabold">
                     {receipt.paymentBreakdown && receipt.paymentBreakdown.length > 0 ? (
                       receipt.paymentBreakdown.map((p) => (
                         <div key={p.id} className="flex items-start justify-between gap-2">
-                          <span className="text-[10px] uppercase tracking-[0.06em]">
+                          <span className="min-w-0 break-words text-[10px] uppercase tracking-[0.06em]">
                             {p.source === 'cash'
                               ? 'Cash Received'
                               : p.source === 'bank'
@@ -351,7 +351,7 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                         }`}
                       >
                         <span className="text-[10px] uppercase tracking-[0.08em]">
-                          Udhaar / Baqi Due
+                          Credit / Baqi Due
                         </span>
                         <span className="tabular-nums">
                           {formatReceiptRs(receipt.remainingBalance ?? 0)}
@@ -371,11 +371,11 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
 
         {/* Framed Urdu Return / Exchange Policy Card — generous Nastaliq clearance */}
         {policyLines.length > 0 && (
-          <div className="mt-2.5 rounded-lg border-[1.25px] border-dashed border-black px-2.5 py-2 text-center text-black">
+          <div className="mt-2.5 overflow-hidden rounded-lg border-[1.25px] border-dashed border-black px-3.5 py-2.5 text-center text-black">
             <div
               dir="rtl"
               lang="ur"
-              className="font-urdu text-[13.5px] font-bold leading-[2.0]"
+              className="font-urdu max-w-full break-words px-1 text-[13px] font-bold leading-[2.15]"
             >
               ریٹرن / ایکسچینج پالیسی
             </div>
@@ -386,8 +386,8 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                   key={i}
                   dir="rtl"
                   lang="ur"
-                  className="font-urdu text-center font-bold text-black"
-                  style={{ fontSize: isNarrow ? '10.5px' : '11.5px', lineHeight: 2.1 }}
+                  className="font-urdu max-w-full break-words px-1 text-center font-bold text-black"
+                  style={{ fontSize: isNarrow ? '10px' : '11px', lineHeight: 2.25 }}
                 >
                   {line}
                 </p>

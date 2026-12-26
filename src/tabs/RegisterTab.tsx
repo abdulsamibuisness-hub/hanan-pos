@@ -1082,25 +1082,36 @@ export function RegisterTab({
                 </button>
               </div>
             </div>
-            <div className="mt-2">
-              <div className="mb-1 flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold text-[#2C423B]">
+            <div className="mt-2.5">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-bold text-[#2C423B]">
                 <span className="inline-flex items-center gap-1">
-                  <Target className="h-3 w-3 text-[#146356]" />
+                  <Target className="h-3.5 w-3.5 text-[#146356]" />
                   Aaj ka Target: {formatRs(staffEarnings.todaySales)} / Rs. 150,000 ({staffEarnings.targetPct}%)
                 </span>
-                <span>
-                  {staffEarnings.targetAchieved
-                    ? `+${formatRs(staffEarnings.targetBonus)} Bonus!`
-                    : `Baqi: ${formatRs(Math.max(0, 150000 - staffEarnings.todaySales))}`}
-                </span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-white/80">
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/90 ring-1 ring-[#C5DDD4]">
                 <div
                   style={{ width: `${staffEarnings.targetPct}%` }}
-                  className={`h-full rounded-full ${
+                  className={`h-full rounded-full transition-all ${
                     staffEarnings.targetAchieved ? 'bg-emerald-600' : 'bg-[#146356]'
                   }`}
                 />
+              </div>
+              <div
+                className={`mt-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                  staffEarnings.targetAchieved
+                    ? 'border-emerald-300 bg-emerald-600 text-white'
+                    : 'border-amber-300 bg-amber-100 text-amber-950'
+                }`}
+              >
+                <span className="text-[11px] font-extrabold uppercase tracking-wide">
+                  {staffEarnings.targetAchieved ? 'Target Complete!' : 'Baqi Target (150k)'}
+                </span>
+                <span className="tabular-nums text-lg font-black leading-none tracking-tight">
+                  {staffEarnings.targetAchieved
+                    ? `+${formatRs(staffEarnings.targetBonus)} Bonus!`
+                    : formatRs(Math.max(0, 150000 - staffEarnings.todaySales))}
+                </span>
               </div>
             </div>
 

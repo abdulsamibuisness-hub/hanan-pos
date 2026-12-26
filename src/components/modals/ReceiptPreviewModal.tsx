@@ -123,8 +123,8 @@ export function ReceiptPreviewModal({
           {balanceDue > 0 && onSettleBalance && (
             <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-2.5">
               <div className="flex items-center justify-between text-xs font-extrabold text-amber-950">
-                <span>Remaining Balance (Biyana Due)</span>
-                <span className="tabular-nums">{formatRs(balanceDue)}</span>
+                <span>Baqi Wasool Karein (Biyana Due)</span>
+                <span className="tabular-nums text-sm">{formatRs(balanceDue)}</span>
               </div>
               {showSplit ? (
                 <div className="space-y-1.5">
