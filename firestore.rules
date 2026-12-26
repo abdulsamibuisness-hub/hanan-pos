@@ -3,8 +3,10 @@ rules_version = '2';
 // Assumed Data Model (database: hanan-pos-db):
 // - /users/{userId} (UID): uid (string, immutable), displayName (string <= 100), salesmanName (string <= 80, optional), role ('owner'|'staff'), updatedAt (number) — PII-free
 // - /users_private/{userId} (UID): uid (string, immutable), email (string <= 320, lowercase == verified auth token email), updatedAt (number)
-// - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number), permissions (optional map: canDirectPrint, canAddItems, canEditItems, canDeleteItems, canShareReceipts — each optional bool)
-// - /config/{configId} (doc id 'shop'): shopName, shortName, address, phone, urduPolicy, salesmen (list 1..100), showLogoOnReceipt, logoSizePx (int 60..240), paperWidthMm, marginMm, printerIp, printerPort (int 1..65535), autoCut, openDrawer, requireApprovalBeforePrint (bool), approvalPrintTarget ('owner-computer'|'staff-phone'), updatedAt
+// - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number), permissions (optional map: canDirectPrint, canAddItems, canEditItems, canDeleteItems, canShareReceipts, canEditSettings — each optional bool)
+// - /config/shop: shopName, shortName, address, phone, urduPolicy, salesmen (list 1..100), showLogoOnReceipt, logoSizePx (int 60..400), ditherThreshold (optional int 0..255), ditherMode (optional 'floyd-steinberg'|'atkinson'|'threshold'), paperWidthMm, marginMm, printerIp, printerPort (int 1..65535), autoCut, openDrawer, requireApprovalBeforePrint (bool), approvalPrintTarget ('owner-computer'|'staff-phone'), updatedAt
+// - /config/logo: logoDataUrl (string 1..500000 matching data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+), updatedAt (number)
+// - /access_requests/{uid} (UID): uid (string == docId, 1..128), email (string <= 320, lowercase == verified auth token email), displayName (string 1..100), requestedAt (number), status ('pending'|'approved'|'rejected')
 // - /items/{itemId}: id (string <= 128), name (<= 200), category (<= 80), sku (<= 64), price (number >= 0), warranty (string <= 160, optional), createdByUid (immutable), updatedAt (number)
 // - /receipts/{receiptId}: id, invoiceNumber, createdAt, createdByUid (immutable), customerName (optional <= 120), salesman (<= 80), paymentMethod ('Cash'|'Card'|'Transfer'), items (list 1..200), subtotal, discount, total (== subtotal - discount), status ('Pending Approval'|'Approved'|'Rejected'|'Printed (LAN)'|'Sent to Print'|'Shared'|'Saved'), paperWidthMm, marginMm, note (optional <= 500)
 // - /heldBills/{billId}: id, ownerId (immutable), label (<= 120), customerName (optional <= 120), items (list 0..200), paymentMethod, salesman, customTotal (number or null), heldAt (immutable)
@@ -13,7 +15,9 @@ rules_version = '2';
 // - /users/{userId}: get/list = isShopMember(); create = isShopMember() && isOwner (role=='staff' unless isAdmin); update = isAdmin() or (isShopMember() && isOwner with role immutable); delete = isOwner or isAdmin
 // - /users_private/{userId}: get/delete = isOwner or isAdmin; list = isAdmin; create/update = isShopMember() && isOwner (uid immutable, email == verified lowercase token email)
 // - /staff_invites/{email}: get = isAdmin or matching verified lowercase email; list/create/update/delete = isAdmin
-// - /config/shop: get = isShopMember(); list = denied; create/update = isAdmin; delete = denied
+// - /config/shop: get = isShopMember(); list = denied; create = isAdmin; update = isAdmin OR (staffHasPermission('canEditSettings') with salesmen, requireApprovalBeforePrint, approvalPrintTarget unchanged); delete = denied
+// - /config/logo: get = isShopMember(); list = denied; create/update = isAdmin() || staffHasPermission('canEditSettings'); delete = isAdmin()
+// - /access_requests/{uid}: get = isAdmin() || (hasVerifiedEmail() && auth.uid == uid); list = isAdmin(); create = isAdmin() || (hasVerifiedEmail() && auth.uid == uid, email == verified lowercase token email, status == 'pending'); update = isAdmin() || (hasVerifiedEmail() && auth.uid == uid, current & new status == 'pending', uid/email immutable); delete = isAdmin() || (hasVerifiedEmail() && auth.uid == uid && status == 'pending')
 // - /items/{itemId}: get/list = isShopMember(); create = isAdmin() || staffHasPermission('canAddItems'); update = isAdmin() || staffHasPermission('canEditItems'); delete = isAdmin() || staffHasPermission('canDeleteItems')
 // - /receipts/{receiptId}: get/list = isAdmin or (isShopMember & createdByUid == auth.uid); create = isAdmin (any valid status) OR isShopMember (createdByUid == auth.uid, status in ['Pending Approval','Saved'], 'Shared' if canShareReceipts (default true), plus 'Sent to Print'/'Printed (LAN)' if canDirectPrint); update = isAdmin (immutable id/createdByUid/createdAt/invoiceNumber) OR (isShopMember & createdByUid == auth.uid, status-only: may set 'Pending Approval'/'Saved' or 'Shared' (if canShareReceipts, default true) from 'Saved'/'Shared', mark 'Printed (LAN)'/'Sent to Print' ONLY when current status is 'Approved', or mark 'Printed (LAN)'/'Saved' from 'Sent to Print' if canDirectPrint); delete = isAdmin
 // - /heldBills/{billId}: get/list/update/delete = isAdmin or (isShopMember & ownerId == auth.uid); create = isShopMember (ownerId == auth.uid)
@@ -121,13 +125,15 @@ service cloud.firestore {
           'canAddItems',
           'canEditItems',
           'canDeleteItems',
-          'canShareReceipts'
+          'canShareReceipts',
+          'canEditSettings'
         ])
         && (!('canDirectPrint' in perms) || perms.canDirectPrint is bool)
         && (!('canAddItems' in perms) || perms.canAddItems is bool)
         && (!('canEditItems' in perms) || perms.canEditItems is bool)
         && (!('canDeleteItems' in perms) || perms.canDeleteItems is bool)
-        && (!('canShareReceipts' in perms) || perms.canShareReceipts is bool);
+        && (!('canShareReceipts' in perms) || perms.canShareReceipts is bool)
+        && (!('canEditSettings' in perms) || perms.canEditSettings is bool);
     }
 
     function isValidStaffInvite(data, emailDocId) {
@@ -147,6 +153,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'shopName', 'shortName', 'address', 'phone', 'urduPolicy',
           'salesmen', 'showLogoOnReceipt', 'logoSizePx',
+          'ditherThreshold', 'ditherMode',
           'paperWidthMm', 'marginMm', 'printerIp', 'printerPort',
           'autoCut', 'openDrawer', 'requireApprovalBeforePrint',
           'approvalPrintTarget', 'updatedAt'
@@ -158,7 +165,9 @@ service cloud.firestore {
         && isValidOptionalString(data, 'urduPolicy', 1000)
         && data.salesmen is list && data.salesmen.size() >= 1 && data.salesmen.size() <= 100
         && (!('showLogoOnReceipt' in data) || data.showLogoOnReceipt is bool)
-        && (!('logoSizePx' in data) || (data.logoSizePx is int && data.logoSizePx >= 60 && data.logoSizePx <= 240))
+        && (!('logoSizePx' in data) || (data.logoSizePx is int && data.logoSizePx >= 60 && data.logoSizePx <= 400))
+        && (!('ditherThreshold' in data) || (data.ditherThreshold is int && data.ditherThreshold >= 0 && data.ditherThreshold <= 255))
+        && (!('ditherMode' in data) || data.ditherMode in ['floyd-steinberg', 'atkinson', 'threshold'])
         && (!('paperWidthMm' in data) || data.paperWidthMm in [58, 72, 80])
         && (!('marginMm' in data) || (data.marginMm is number && data.marginMm >= 0 && data.marginMm <= 20))
         && isValidOptionalString(data, 'printerIp', 64)
@@ -168,6 +177,28 @@ service cloud.firestore {
         && (!('requireApprovalBeforePrint' in data) || data.requireApprovalBeforePrint is bool)
         && (!('approvalPrintTarget' in data) || data.approvalPrintTarget in ['owner-computer', 'staff-phone'])
         && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidShopLogo(data) {
+      return data.keys().hasAll(['logoDataUrl', 'updatedAt'])
+        && data.keys().hasOnly(['logoDataUrl', 'updatedAt'])
+        && data.logoDataUrl is string
+        && data.logoDataUrl.size() > 0
+        && data.logoDataUrl.size() <= 500000
+        && data.logoDataUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$')
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidAccessRequest(data, uidDoc) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'requestedAt', 'status'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'requestedAt', 'status'])
+        && data.uid == uidDoc
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
+        && isValidEmail(data.email)
+        && data.email == data.email.lower()
+        && data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100
+        && isValidTimestampMs(data.requestedAt)
+        && data.status in ['pending', 'approved', 'rejected'];
     }
 
     function isValidCatalogItem(data) {
@@ -275,10 +306,63 @@ service cloud.firestore {
     }
 
     match /config/{configId} {
-      allow get: if configId == 'shop' && isShopMember();
+      allow get: if configId in ['shop', 'logo'] && isShopMember();
       allow list: if false;
-      allow create, update: if configId == 'shop' && isAdmin() && isValidShopConfig(request.resource.data);
-      allow delete: if false;
+      allow create: if (
+        configId == 'shop'
+        && isAdmin()
+        && isValidShopConfig(request.resource.data)
+      ) || (
+        configId == 'logo'
+        && (isAdmin() || staffHasPermission('canEditSettings'))
+        && isValidShopLogo(request.resource.data)
+      );
+      allow update: if (
+        configId == 'shop'
+        && isValidShopConfig(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            staffHasPermission('canEditSettings')
+            && request.resource.data.salesmen == resource.data.salesmen
+            && (!('requireApprovalBeforePrint' in resource.data) || ('requireApprovalBeforePrint' in request.resource.data && request.resource.data.requireApprovalBeforePrint == resource.data.requireApprovalBeforePrint))
+            && (!('approvalPrintTarget' in resource.data) || ('approvalPrintTarget' in request.resource.data && request.resource.data.approvalPrintTarget == resource.data.approvalPrintTarget))
+          )
+        )
+      ) || (
+        configId == 'logo'
+        && (isAdmin() || staffHasPermission('canEditSettings'))
+        && isValidShopLogo(request.resource.data)
+      );
+      allow delete: if configId == 'logo' && isAdmin();
+    }
+
+    match /access_requests/{uid} {
+      allow get: if isAdmin() || (hasVerifiedEmail() && request.auth.uid == uid);
+      allow list: if isAdmin();
+      allow create: if isValidAccessRequest(request.resource.data, uid)
+        && (
+          isAdmin()
+          || (
+            hasVerifiedEmail()
+            && request.auth.uid == uid
+            && request.resource.data.email == request.auth.token.email.lower()
+            && request.resource.data.status == 'pending'
+          )
+        );
+      allow update: if isValidAccessRequest(request.resource.data, uid)
+        && (
+          isAdmin()
+          || (
+            hasVerifiedEmail()
+            && request.auth.uid == uid
+            && resource.data.status == 'pending'
+            && areImmutableFieldsUnchanged(['uid', 'email'])
+            && request.resource.data.email == request.auth.token.email.lower()
+            && request.resource.data.status == 'pending'
+          )
+        );
+      allow delete: if isAdmin() || (hasVerifiedEmail() && request.auth.uid == uid && resource.data.status == 'pending');
     }
 
     match /items/{itemId} {

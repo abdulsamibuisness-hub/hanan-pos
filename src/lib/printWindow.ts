@@ -225,7 +225,7 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
   <div class="center">
     ${
       settings.showLogoOnReceipt && logoSrc
-        ? `<img src="${logoSrc}" alt="logo" style="width:${logoSizePx}px;max-width:98%;height:auto;image-rendering:pixelated;margin:0 auto 4px;display:block;" />`
+        ? `<img src="${escHtml(logoSrc)}" alt="logo" style="width:${logoSizePx}px;max-width:98%;height:auto;image-rendering:pixelated;margin:0 auto 4px;display:block;" />`
         : ''
     }
     ${

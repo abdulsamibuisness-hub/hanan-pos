@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth'
 import {
   Check,
   Image as ImageIcon,
+  Lock,
   Monitor,
   Printer,
   RefreshCw,
@@ -18,6 +19,7 @@ import { CloudSyncCard } from '../components/CloudSyncCard'
 import { readFileAsDataUrl } from '../lib/dithering'
 import { DEFAULT_SETTINGS, DEFAULT_URDU_POLICY } from '../lib/seedData'
 import type {
+  AccessRequest,
   CloudRole,
   DitherMode,
   PaperWidthMm,
@@ -36,11 +38,15 @@ interface SettingsTabProps {
   cloudRole: CloudRole
   assignedSalesman?: string
   staffInvites: StaffInvite[]
+  accessRequests?: AccessRequest[]
+  canEditSettings?: boolean
+  isStaff?: boolean
   needsExternalBrowser: boolean
   isSyncingSeed: boolean
   onSignIn: () => void
   onSignOut: () => void
   onSyncSeedToCloud: () => void
+  onOpenAccessRequests?: () => void
   onAddStaffInvite: (email: string, salesmanName: string, permissions: StaffPermissions) => void
   onToggleStaffInvite: (invite: StaffInvite, active: boolean) => void
   onUpdateStaffPermissions: (invite: StaffInvite, permissions: StaffPermissions) => void
@@ -72,11 +78,15 @@ export function SettingsTab({
   cloudRole,
   assignedSalesman,
   staffInvites,
+  accessRequests = [],
+  canEditSettings = true,
+  isStaff = false,
   needsExternalBrowser,
   isSyncingSeed,
   onSignIn,
   onSignOut,
   onSyncSeedToCloud,
+  onOpenAccessRequests,
   onAddStaffInvite,
   onToggleStaffInvite,
   onUpdateStaffPermissions,
@@ -139,23 +149,41 @@ export function SettingsTab({
         </p>
       </div>
 
-      {/* 0. Cloud Sync & 5 Staff Mobiles */}
+      {/* 0. Cloud Sync & Staff Mobiles */}
       <CloudSyncCard
         user={user}
         cloudRole={cloudRole}
         assignedSalesman={assignedSalesman}
         salesmen={settings.salesmen}
         staffInvites={staffInvites}
+        accessRequests={accessRequests}
         needsExternalBrowser={needsExternalBrowser}
         isSyncingSeed={isSyncingSeed}
         onSignIn={onSignIn}
         onSignOut={onSignOut}
         onSyncSeedToCloud={onSyncSeedToCloud}
+        onOpenAccessRequests={onOpenAccessRequests}
         onAddStaffInvite={onAddStaffInvite}
         onToggleStaffInvite={onToggleStaffInvite}
         onUpdateStaffPermissions={onUpdateStaffPermissions}
         onDeleteStaffInvite={onDeleteStaffInvite}
       />
+
+      {!canEditSettings && (
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+            <Lock className="h-4.5 w-4.5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-extrabold">Settings Locked by Owner</div>
+            <p className="mt-0.5 text-[11.5px] leading-relaxed text-amber-900/85">
+              Dukan ka naam, logo, size, font, address, paper aur printer ki settings sirf Owner
+              change kar sakta hai. Aapke phone par Owner ki exact settings sync hain taake har bill
+              ek jaisa print ho.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* 0b. Owner Approval Print Mode */}
       {cloudRole === 'owner' && (
@@ -202,6 +230,10 @@ export function SettingsTab({
       )}
 
       {/* 1. Shop Details */}
+      <fieldset
+        disabled={!canEditSettings}
+        className={`space-y-4 border-0 p-0 ${!canEditSettings ? 'opacity-75' : ''}`}
+      >
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs">
         <div className="mb-4 flex items-center gap-2.5">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
@@ -501,6 +533,7 @@ export function SettingsTab({
           />
         </div>
       </section>
+      </fieldset>
 
       {/* 4. LAN Thermal Printer (ESC/POS) */}
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs">
@@ -572,6 +605,10 @@ export function SettingsTab({
           </button>
         </div>
 
+        <fieldset
+          disabled={!canEditSettings}
+          className={`border-0 p-0 ${!canEditSettings ? 'opacity-75' : ''}`}
+        >
         <div className="grid grid-cols-[1fr_110px] gap-3">
           <div>
             <label htmlFor="printer-ip" className="mb-1 block text-xs font-semibold text-slate-600">
@@ -665,6 +702,7 @@ export function SettingsTab({
             </button>
           </label>
         </div>
+        </fieldset>
 
         <button
           type="button"
@@ -718,7 +756,8 @@ export function SettingsTab({
         </button>
       </section>
 
-      {/* 6. Staff Management */}
+      {/* 6. Staff Management — Owner only (completely hidden from staff accounts) */}
+      {!isStaff && (
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs">
         <div className="mb-4 flex items-center gap-2.5">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
@@ -782,6 +821,7 @@ export function SettingsTab({
           })}
         </ul>
       </section>
+      )}
     </div>
   )
 }

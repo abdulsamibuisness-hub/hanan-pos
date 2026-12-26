@@ -71,6 +71,15 @@ export interface StaffPermissions {
   canEditItems: boolean
   canDeleteItems: boolean
   canShareReceipts: boolean
+  canEditSettings: boolean
+}
+
+export interface AccessRequest {
+  uid: string
+  email: string
+  displayName: string
+  requestedAt: number
+  status: 'pending' | 'approved' | 'rejected'
 }
 
 export interface StaffInvite {

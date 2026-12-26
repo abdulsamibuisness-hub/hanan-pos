@@ -129,22 +129,25 @@ export async function loadAllData(): Promise<HydratedState> {
         urduPolicy: isLegacyUrdu ? DEFAULT_SETTINGS.urduPolicy : rawSettings.urduPolicy,
         logoSizePx:
           typeof rawSettings.logoSizePx === 'number' &&
-          rawSettings.logoSizePx >= 160 &&
-          rawSettings.logoSizePx !== 200 &&
-          rawSettings.logoSizePx !== 215
-            ? rawSettings.logoSizePx
+          Number.isFinite(rawSettings.logoSizePx) &&
+          rawSettings.logoSizePx >= 60 &&
+          rawSettings.logoSizePx <= 400
+            ? Math.round(rawSettings.logoSizePx)
             : DEFAULT_SETTINGS.logoSizePx,
         originalLogoUrl: isLegacyBundledLogo
           ? DEFAULT_SETTINGS.originalLogoUrl
           : rawSettings.originalLogoUrl,
         ditherThreshold:
-          isLegacyBundledLogo && rawSettings.ditherThreshold === 145
-            ? DEFAULT_SETTINGS.ditherThreshold
-            : rawSettings.ditherThreshold,
+          typeof rawSettings.ditherThreshold === 'number' &&
+          Number.isFinite(rawSettings.ditherThreshold)
+            ? rawSettings.ditherThreshold
+            : DEFAULT_SETTINGS.ditherThreshold,
         ditherMode:
-          isLegacyBundledLogo && rawSettings.ditherThreshold === 145
-            ? DEFAULT_SETTINGS.ditherMode
-            : rawSettings.ditherMode,
+          rawSettings.ditherMode === 'floyd-steinberg' ||
+          rawSettings.ditherMode === 'atkinson' ||
+          rawSettings.ditherMode === 'threshold'
+            ? rawSettings.ditherMode
+            : DEFAULT_SETTINGS.ditherMode,
         requireApprovalBeforePrint:
           typeof rawSettings.requireApprovalBeforePrint === 'boolean'
             ? rawSettings.requireApprovalBeforePrint

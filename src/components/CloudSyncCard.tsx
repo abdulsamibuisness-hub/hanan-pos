@@ -10,6 +10,7 @@ import {
   Shield,
   Trash2,
   UploadCloud,
+  UserCheck,
   UserPlus,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -18,7 +19,7 @@ import {
   normalizeStaffPermissions,
 } from '../lib/cloudSync'
 import { LIVE_WEB_APP_URL } from '../lib/firebase'
-import type { CloudRole, StaffInvite, StaffPermissions } from '../types'
+import type { AccessRequest, CloudRole, StaffInvite, StaffPermissions } from '../types'
 
 interface CloudSyncCardProps {
   user: User | null
@@ -26,11 +27,13 @@ interface CloudSyncCardProps {
   assignedSalesman?: string
   salesmen: string[]
   staffInvites: StaffInvite[]
+  accessRequests?: AccessRequest[]
   needsExternalBrowser: boolean
   isSyncingSeed: boolean
   onSignIn: () => void
   onSignOut: () => void
   onSyncSeedToCloud: () => void
+  onOpenAccessRequests?: () => void
   onAddStaffInvite: (email: string, salesmanName: string, permissions: StaffPermissions) => void
   onToggleStaffInvite: (invite: StaffInvite, active: boolean) => void
   onUpdateStaffPermissions: (invite: StaffInvite, permissions: StaffPermissions) => void
@@ -47,6 +50,7 @@ const PERMISSION_META: {
   { key: 'canEditItems', label: 'Edit Items', hint: 'Item price/naam edit' },
   { key: 'canDeleteItems', label: 'Delete Items', hint: 'Catalog se delete' },
   { key: 'canShareReceipts', label: 'Share Bill', hint: 'WhatsApp share' },
+  { key: 'canEditSettings', label: 'Edit Settings', hint: 'Shop, logo, printer settings' },
 ]
 
 export function CloudSyncCard({
@@ -55,11 +59,13 @@ export function CloudSyncCard({
   assignedSalesman,
   salesmen,
   staffInvites,
+  accessRequests = [],
   needsExternalBrowser,
   isSyncingSeed,
   onSignIn,
   onSignOut,
   onSyncSeedToCloud,
+  onOpenAccessRequests,
   onAddStaffInvite,
   onToggleStaffInvite,
   onUpdateStaffPermissions,
@@ -200,6 +206,32 @@ export function CloudSyncCard({
           {/* Owner Controls */}
           {cloudRole === 'owner' && (
             <>
+              {accessRequests.length > 0 && onOpenAccessRequests && (
+                <button
+                  type="button"
+                  onClick={onOpenAccessRequests}
+                  className="flex w-full items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-left transition hover:bg-amber-100 active:scale-[0.99]"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+                      <UserCheck className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-extrabold text-amber-950">
+                        {accessRequests.length} New Login Request
+                        {accessRequests.length > 1 ? 's' : ''} Waiting!
+                      </div>
+                      <div className="truncate text-[10.5px] font-medium text-amber-800">
+                        Tap to approve &amp; assign permissions
+                      </div>
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-amber-600 px-2.5 py-1 text-[10.5px] font-extrabold text-white">
+                    Review
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={isSyncingSeed}

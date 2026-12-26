@@ -44,6 +44,7 @@ interface RegisterTabProps {
   invoiceNumber: string
   heldBills: HeldBill[]
   requiresApproval?: boolean
+  isStaff?: boolean
   settings: ShopSettings
   onAddCatalogItem: (item: CatalogItem) => void
   onAddCartItems: (
@@ -89,6 +90,7 @@ export function RegisterTab({
   invoiceNumber,
   heldBills,
   requiresApproval = false,
+  isStaff = false,
   settings,
   onAddCatalogItem,
   onAddCartItems,
@@ -581,37 +583,47 @@ export function RegisterTab({
               />
             </div>
 
-            {/* Salesman horizontal peach pills — matching Screenshots 2 & 3 */}
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-[#4C5550]">Salesman (optional)</div>
-              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5">
-                {settings.salesmen.map((name) => {
-                  const active = salesman === name
-                  return (
-                    <button
-                      key={name}
-                      type="button"
-                      onClick={() => onChangeSalesman(name)}
-                      className={`h-9 shrink-0 rounded-xl px-3.5 text-xs font-semibold transition ${
-                        active
-                          ? 'bg-[#FBEAD6] text-[#1C211E] ring-1 ring-[#ECCDA5]'
-                          : 'border border-[#DDD9CF] bg-white/85 text-[#4C5550] hover:bg-white'
-                      }`}
-                    >
-                      {name}
-                    </button>
-                  )
-                })}
+            {/* Salesman: locked badge for staff, selectable pills + input for owner/offline */}
+            {isStaff ? (
+              <div className="flex h-11 items-center justify-between rounded-xl border border-[#C5DDD4] bg-[#E2EFEA]/70 px-3.5">
+                <span className="text-xs font-semibold text-[#50665E]">Salesman</span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-extrabold text-[#146356] ring-1 ring-[#B8D2C8]">
+                  <UserRound className="h-3.5 w-3.5" />
+                  {salesman || 'Staff'}
+                </span>
               </div>
-              <input
-                type="text"
-                value={salesman}
-                onChange={(e) => onChangeSalesman(e.target.value)}
-                placeholder="Salesman Name"
-                aria-label="Salesman Name"
-                className="h-11 w-full rounded-xl border border-[#C9C6BC] bg-[#F6F4EE] px-3.5 text-sm font-medium text-[#1C211E] placeholder:text-[#6E7771] focus:border-[#146356] focus:bg-white focus:outline-none"
-              />
-            </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-[#4C5550]">Salesman (optional)</div>
+                <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5">
+                  {settings.salesmen.map((name) => {
+                    const active = salesman === name
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => onChangeSalesman(name)}
+                        className={`h-9 shrink-0 rounded-xl px-3.5 text-xs font-semibold transition ${
+                          active
+                            ? 'bg-[#FBEAD6] text-[#1C211E] ring-1 ring-[#ECCDA5]'
+                            : 'border border-[#DDD9CF] bg-white/85 text-[#4C5550] hover:bg-white'
+                        }`}
+                      >
+                        {name}
+                      </button>
+                    )
+                  })}
+                </div>
+                <input
+                  type="text"
+                  value={salesman}
+                  onChange={(e) => onChangeSalesman(e.target.value)}
+                  placeholder="Salesman Name"
+                  aria-label="Salesman Name"
+                  className="h-11 w-full rounded-xl border border-[#C9C6BC] bg-[#F6F4EE] px-3.5 text-sm font-medium text-[#1C211E] placeholder:text-[#6E7771] focus:border-[#146356] focus:bg-white focus:outline-none"
+                />
+              </div>
+            )}
 
             {/* Soft Mint Subtotal & Grand Total Card — matching Screenshots 2 & 3 */}
             <div className="rounded-2xl bg-[#E2EFEA] p-4">

@@ -14,8 +14,10 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore'
 import type {
+  AccessRequest,
   CatalogItem,
   CloudRole,
+  DitherMode,
   HeldBill,
   PaperWidthMm,
   Receipt,
@@ -32,6 +34,7 @@ export const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
   canEditItems: false,
   canDeleteItems: false,
   canShareReceipts: true,
+  canEditSettings: false,
 }
 
 export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
@@ -40,6 +43,7 @@ export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
   canEditItems: true,
   canDeleteItems: true,
   canShareReceipts: true,
+  canEditSettings: true,
 }
 
 export function normalizeStaffPermissions(
@@ -51,6 +55,7 @@ export function normalizeStaffPermissions(
     canEditItems: raw?.canEditItems === true,
     canDeleteItems: raw?.canDeleteItems === true,
     canShareReceipts: raw?.canShareReceipts !== false,
+    canEditSettings: raw?.canEditSettings === true,
   }
 }
 
@@ -233,6 +238,8 @@ export interface CloudShopConfig {
   salesmen: string[]
   showLogoOnReceipt?: boolean
   logoSizePx?: number
+  ditherThreshold?: number
+  ditherMode?: DitherMode
   paperWidthMm?: PaperWidthMm
   marginMm?: number
   printerIp?: string
@@ -273,7 +280,14 @@ export async function saveCloudShopConfig(settings: ShopSettings): Promise<void>
       urduPolicy: settings.urduPolicy.slice(0, 1000),
       salesmen: settings.salesmen.slice(0, 100),
       showLogoOnReceipt: Boolean(settings.showLogoOnReceipt),
-      logoSizePx: Math.min(240, Math.max(60, Math.round(settings.logoSizePx || 160))),
+      logoSizePx: Math.min(400, Math.max(60, Math.round(settings.logoSizePx || 290))),
+      ditherThreshold: Math.min(255, Math.max(0, Math.round(settings.ditherThreshold ?? 210))),
+      ditherMode:
+        settings.ditherMode === 'floyd-steinberg' ||
+        settings.ditherMode === 'atkinson' ||
+        settings.ditherMode === 'threshold'
+          ? settings.ditherMode
+          : 'threshold',
       paperWidthMm: settings.paper.widthMm,
       marginMm: Math.min(20, Math.max(0, Math.round(settings.paper.marginMm))),
       printerIp: settings.printer.ip.slice(0, 64),
@@ -288,6 +302,72 @@ export async function saveCloudShopConfig(settings: ShopSettings): Promise<void>
     await setDoc(doc(db, 'config', 'shop'), payload)
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path)
+  }
+}
+
+// --- Shared Shop Logo (separate doc so config/shop stays tiny & fast) ---
+export function subscribeCloudShopLogo(
+  onData: (logoDataUrl: string | null) => void,
+): Unsubscribe {
+  const SAFE_LOGO_RE = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/
+  return onSnapshot(
+    doc(db, 'config', 'logo'),
+    (snap) => {
+      if (snap.exists()) {
+        const val = snap.data()?.logoDataUrl
+        onData(typeof val === 'string' && SAFE_LOGO_RE.test(val) ? val : null)
+      }
+    },
+    () => {
+      // Ignore if logo doc does not exist yet
+    },
+  )
+}
+
+async function compressLogoForCloud(srcUrl: string): Promise<string | null> {
+  if (!srcUrl) return null
+  if (typeof Image === 'undefined' || typeof document === 'undefined') return null
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      try {
+        const maxW = 420
+        const scale = img.width > maxW ? maxW / img.width : 1
+        const w = Math.max(1, Math.round(img.width * scale))
+        const h = Math.max(1, Math.round(img.height * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        if (!ctx) return resolve(null)
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, w, h)
+        ctx.drawImage(img, 0, 0, w, h)
+        let dataUrl = canvas.toDataURL('image/png')
+        if (dataUrl.length > 420_000) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.85)
+        }
+        resolve(dataUrl.length <= 480_000 ? dataUrl : null)
+      } catch {
+        resolve(null)
+      }
+    }
+    img.onerror = () => resolve(null)
+    img.src = srcUrl
+  })
+}
+
+export async function saveCloudShopLogo(srcUrl: string): Promise<void> {
+  const logoDataUrl = await compressLogoForCloud(srcUrl)
+  if (!logoDataUrl) return
+  try {
+    await setDoc(doc(db, 'config', 'logo'), {
+      logoDataUrl,
+      updatedAt: Date.now(),
+    })
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'config/logo')
   }
 }
 
@@ -476,16 +556,22 @@ export async function saveStaffInvite(invite: {
 }): Promise<void> {
   const email = invite.email.trim().toLowerCase()
   const path = `staff_invites/${email}`
+  const ref = doc(db, 'staff_invites', email)
   try {
-    await setDoc(doc(db, 'staff_invites', email), {
+    const existing = await getDoc(ref)
+    const addedAt =
+      existing.exists() && typeof existing.data()?.addedAt === 'number'
+        ? existing.data().addedAt
+        : Date.now()
+    await setDoc(ref, {
       email,
       salesmanName: invite.salesmanName.trim().slice(0, 80),
       active: invite.active ?? true,
-      addedAt: Date.now(),
+      addedAt,
       permissions: normalizeStaffPermissions(invite.permissions),
     })
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path)
+    handleFirestoreError(err, OperationType.WRITE, path)
   }
 }
 
@@ -541,7 +627,55 @@ export async function deleteStaffInvite(email: string): Promise<void> {
   }
 }
 
-// --- One-time Owner Cloud Seeding ---
+// --- Access Requests (Instant Owner Notification for New Logins) ---
+export async function upsertAccessRequest(user: User): Promise<void> {
+  const email = (user.email || '').trim().toLowerCase()
+  if (!email || !user.emailVerified) return
+  const path = `access_requests/${user.uid}`
+  const ref = doc(db, 'access_requests', user.uid)
+  try {
+    const existing = await getDoc(ref)
+    if (existing.exists() && existing.data()?.status !== 'pending') {
+      return
+    }
+    await setDoc(ref, {
+      uid: user.uid,
+      email,
+      displayName: (user.displayName || email.split('@')[0] || 'Staff User').slice(0, 100),
+      requestedAt: Date.now(),
+      status: 'pending',
+    })
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path)
+  }
+}
+
+export function subscribeAccessRequests(
+  onData: (requests: AccessRequest[]) => void,
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'access_requests'), where('status', '==', 'pending')),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as AccessRequest)
+        .sort((a, b) => (b.requestedAt || 0) - (a.requestedAt || 0))
+      onData(list)
+    },
+    () => {
+      // Ignore transient listener errors
+    },
+  )
+}
+
+export async function deleteAccessRequest(uid: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'access_requests', uid))
+  } catch {
+    // Ignore if already deleted
+  }
+}
+
+// --- One-time / Manual Owner Cloud Seeding ---
 export async function syncLocalItemsAndConfigToCloud(
   localItems: CatalogItem[],
   settings: ShopSettings,
@@ -552,24 +686,31 @@ export async function syncLocalItemsAndConfigToCloud(
     const existing = await getDocs(collection(db, 'items'))
     if (!existing.empty) return 0
   }
-  const batch = writeBatch(db)
   const now = Date.now()
-  for (const item of localItems) {
-    batch.set(
-      doc(db, 'items', item.id),
-      cleanUndefined({
-        id: item.id,
-        name: item.name.slice(0, 200),
-        category: (item.category || 'General').slice(0, 80),
-        sku: (item.sku || 'SKU').slice(0, 64),
-        price: Math.max(0, Math.round(item.price || 0)),
-        warranty: item.warranty ? item.warranty.slice(0, 160) : undefined,
-        createdByUid: ownerUid,
-        updatedAt: now,
-      }),
-    )
+  const chunkSize = 400
+  for (let i = 0; i < localItems.length; i += chunkSize) {
+    const batch = writeBatch(db)
+    const slice = localItems.slice(i, i + chunkSize)
+    for (const item of slice) {
+      batch.set(
+        doc(db, 'items', item.id),
+        cleanUndefined({
+          id: item.id,
+          name: item.name.slice(0, 200),
+          category: (item.category || 'General').slice(0, 80),
+          sku: (item.sku || 'SKU').slice(0, 64),
+          price: Math.max(0, Math.round(item.price || 0)),
+          warranty: item.warranty ? item.warranty.slice(0, 160) : undefined,
+          createdByUid: ownerUid,
+          updatedAt: now,
+        }),
+      )
+    }
+    await batch.commit()
   }
-  await batch.commit()
   await saveCloudShopConfig(settings)
+  if (settings.originalLogoUrl) {
+    void saveCloudShopLogo(settings.originalLogoUrl).catch(() => {})
+  }
   return localItems.length
 }

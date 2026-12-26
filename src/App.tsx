@@ -11,8 +11,10 @@ import {
   Settings,
   ShieldCheck,
   ShoppingCart,
+  UserCheck,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AccessRequestsModal } from './components/modals/AccessRequestsModal'
 import { ApprovalsModal } from './components/modals/ApprovalsModal'
 import { ChaiSlipModal } from './components/modals/ChaiSlipModal'
 import { PrintQueueModal } from './components/modals/PrintQueueModal'
@@ -20,9 +22,9 @@ import { ReceiptPreviewModal } from './components/modals/ReceiptPreviewModal'
 import { ThermalReceipt } from './components/ThermalReceipt'
 import { Toast, type ToastMessage } from './components/Toast'
 import {
-  DEFAULT_STAFF_PERMISSIONS,
   FULL_OWNER_PERMISSIONS,
   createCloudReceipt,
+  deleteAccessRequest,
   deleteCloudHeldBill,
   deleteCloudItem,
   deleteCloudReceipt,
@@ -30,7 +32,10 @@ import {
   normalizeStaffPermissions,
   resolveUserShopRole,
   saveCloudShopConfig,
+  saveCloudShopLogo,
   saveStaffInvite,
+  subscribeAccessRequests,
+  subscribeCloudShopLogo,
   subscribeHeldBills,
   subscribeItems,
   subscribeMyStaffInvite,
@@ -41,6 +46,7 @@ import {
   toggleStaffInviteActive,
   updateCloudReceiptStatus,
   updateStaffInvitePermissions,
+  upsertAccessRequest,
   upsertCloudHeldBill,
   upsertCloudItem,
   upsertUserProfiles,
@@ -74,6 +80,7 @@ import { ReceiptsTab } from './tabs/ReceiptsTab'
 import { RegisterTab } from './tabs/RegisterTab'
 import { SettingsTab } from './tabs/SettingsTab'
 import type {
+  AccessRequest,
   CartItem,
   CatalogItem,
   CloudRole,
@@ -111,6 +118,8 @@ export function App() {
   const permissionsRef = useRef<StaffPermissions>(FULL_OWNER_PERMISSIONS)
   const [assignedSalesman, setAssignedSalesman] = useState<string | undefined>(undefined)
   const [staffInvites, setStaffInvites] = useState<StaffInvite[]>([])
+  const [accessRequests, setAccessRequests] = useState<AccessRequest[]>([])
+  const [authRefreshTick, setAuthRefreshTick] = useState(0)
   const [needsExternalBrowser, setNeedsExternalBrowser] = useState(false)
   const [isSyncingSeed, setIsSyncingSeed] = useState(false)
 
@@ -125,6 +134,7 @@ export function App() {
   const [printJobs, setPrintJobs] = useState<PrintJob[]>([])
   const [queueOpen, setQueueOpen] = useState(false)
   const [approvalsOpen, setApprovalsOpen] = useState(false)
+  const [accessRequestsOpen, setAccessRequestsOpen] = useState(false)
   const [chaiOpen, setChaiOpen] = useState(false)
   const [chaiSlips, setChaiSlips] = useState<ChaiSlipRecord[]>(() => loadAllChaiSlips())
   const [rasterReceipt, setRasterReceipt] = useState<Receipt | null>(null)
@@ -136,6 +146,7 @@ export function App() {
   })
   const processingRef = useRef(false)
   const knownPendingIdsRef = useRef<Set<string>>(new Set())
+  const knownRequestUidsRef = useRef<Set<string>>(new Set())
   const autoPrintedIdsRef = useRef<Set<string>>(new Set())
   const soundEnabledRef = useRef(true)
   const enqueuePrintJobRef = useRef<((receipt: Receipt, options?: { isTestPrint?: boolean }) => void) | null>(null)
@@ -143,6 +154,7 @@ export function App() {
   const settingsRef = useRef<ShopSettings>(DEFAULT_SETTINGS)
   const userRef = useRef<User | null>(null)
   const roleRef = useRef<CloudRole>('signed-out')
+  const configPushTimerRef = useRef<number | null>(null)
 
   const [isDithering, setIsDithering] = useState(false)
   const [toast, setToast] = useState<ToastMessage | null>(null)
@@ -176,10 +188,12 @@ export function App() {
 
   const isCloudMember = cloudRole === 'owner' || cloudRole === 'staff'
   const isOwnerCloud = cloudRole === 'owner'
+  const isStaff = cloudRole === 'staff'
   const canAddCatalog = cloudRole !== 'staff' || staffPermissions.canAddItems
   const canEditCatalog = cloudRole !== 'staff' || staffPermissions.canEditItems
   const canDeleteCatalog = cloudRole !== 'staff' || staffPermissions.canDeleteItems
   const canShareBill = cloudRole !== 'staff' || staffPermissions.canShareReceipts
+  const canEditSettings = cloudRole !== 'staff' || staffPermissions.canEditSettings
   const staffNeedsApproval = cloudRole === 'staff' && !staffPermissions.canDirectPrint
 
   // Initial offline hydration
@@ -224,6 +238,7 @@ export function App() {
         permissionsRef.current = FULL_OWNER_PERMISSIONS
         setAssignedSalesman(undefined)
         setStaffInvites([])
+        setAccessRequests([])
         return
       }
 
@@ -234,7 +249,19 @@ export function App() {
       setAssignedSalesman(resolved.salesmanName)
 
       if (resolved.role !== 'owner' && resolved.role !== 'staff') {
-        showToast('Account pending approval by shop Owner.', 'info')
+        // Send instant access request to Owner & listen for instant approval!
+        void upsertAccessRequest(currentUser).catch(() => {})
+        showToast('Approval request sent to Owner. Waiting for activation...', 'info')
+        if (currentUser.email) {
+          unsubs.push(
+            subscribeMyStaffInvite(currentUser.email, (invite) => {
+              if (invite && invite.active === true) {
+                showToast(`Approved by Owner as ${invite.salesmanName}!`, 'success')
+                setAuthRefreshTick((t) => t + 1)
+              }
+            }),
+          )
+        }
         return
       }
 
@@ -248,8 +275,7 @@ export function App() {
         unsubs.push(
           subscribeMyStaffInvite(currentUser.email, (invite) => {
             if (!invite || invite.active !== true) {
-              setStaffPermissions(DEFAULT_STAFF_PERMISSIONS)
-              permissionsRef.current = DEFAULT_STAFF_PERMISSIONS
+              setAuthRefreshTick((t) => t + 1)
               return
             }
             const nextPerms = normalizeStaffPermissions(invite.permissions)
@@ -257,6 +283,7 @@ export function App() {
             permissionsRef.current = nextPerms
             if (invite.salesmanName) {
               setAssignedSalesman(invite.salesmanName)
+              setSalesman(invite.salesmanName)
             }
           }),
         )
@@ -290,6 +317,8 @@ export function App() {
                 : prev.salesmen,
             showLogoOnReceipt: cfg.showLogoOnReceipt ?? prev.showLogoOnReceipt,
             logoSizePx: cfg.logoSizePx ?? prev.logoSizePx,
+            ditherThreshold: cfg.ditherThreshold ?? prev.ditherThreshold,
+            ditherMode: cfg.ditherMode ?? prev.ditherMode,
             paper: {
               widthMm: cfg.paperWidthMm ?? prev.paper.widthMm,
               marginMm: cfg.marginMm ?? prev.paper.marginMm,
@@ -304,6 +333,18 @@ export function App() {
               cfg.requireApprovalBeforePrint ?? prev.requireApprovalBeforePrint,
             approvalPrintTarget: cfg.approvalPrintTarget ?? prev.approvalPrintTarget,
           }))
+        }),
+      )
+
+      unsubs.push(
+        subscribeCloudShopLogo((logoDataUrl) => {
+          if (logoDataUrl) {
+            setSettings((prev) =>
+              prev.originalLogoUrl === logoDataUrl
+                ? prev
+                : { ...prev, originalLogoUrl: logoDataUrl },
+            )
+          }
         }),
       )
 
@@ -355,6 +396,25 @@ export function App() {
 
       if (ownerFlag) {
         unsubs.push(subscribeStaffInvites((invites) => setStaffInvites(invites)))
+        unsubs.push(
+          subscribeAccessRequests((reqs) => {
+            setAccessRequests(reqs)
+            let newestReq: AccessRequest | null = null
+            for (const r of reqs) {
+              if (!knownRequestUidsRef.current.has(r.uid)) {
+                newestReq = r
+                knownRequestUidsRef.current.add(r.uid)
+              }
+            }
+            if (newestReq) {
+              if (soundEnabledRef.current) playApprovalChime()
+              showToast(
+                `New login request: ${newestReq.displayName} (${newestReq.email})`,
+                'info',
+              )
+            }
+          }),
+        )
       }
     })
 
@@ -362,7 +422,7 @@ export function App() {
       cleanupSubs()
       unsubAuth()
     }
-  }, [showToast])
+  }, [showToast, authRefreshTick])
 
   // Persist changes to IndexedDB + localStorage (offline cache)
   useEffect(() => {
@@ -390,12 +450,18 @@ export function App() {
     void saveDraft({ items: cart, customerName, paymentMethod, salesman, customTotal })
   }, [cart, customerName, paymentMethod, salesman, customTotal, hydrated])
 
-  // Keep valid salesman selected if staff list changes
+  // Keep valid salesman selected; lock strictly to assignedSalesman for staff
   useEffect(() => {
+    if (cloudRole === 'staff' && assignedSalesman) {
+      if (salesman !== assignedSalesman) {
+        setSalesman(assignedSalesman)
+      }
+      return
+    }
     if (settings.salesmen.length > 0 && !settings.salesmen.includes(salesman)) {
       setSalesman(settings.defaultSalesman || settings.salesmen[0])
     }
-  }, [settings.salesmen, settings.defaultSalesman, salesman])
+  }, [cloudRole, assignedSalesman, settings.salesmen, settings.defaultSalesman, salesman])
 
   // Live 1-bit monochrome logo dithering pipeline (high-res for bigger receipt logo)
   useEffect(() => {
@@ -613,9 +679,20 @@ export function App() {
     setIsSyncingSeed(true)
     try {
       const count = await syncLocalItemsAndConfigToCloud(catalog, settings, user.uid, false)
-      showToast(`Synced ${count} items & shop settings to cloud!`, 'success')
-    } catch {
-      showToast('Failed to push items to cloud.', 'error')
+      showToast(`Synced ${count} items, logo & shop settings to cloud!`, 'success')
+    } catch (err) {
+      let msg = 'Failed to push items to cloud.'
+      if (err instanceof Error && err.message) {
+        try {
+          const parsed = JSON.parse(err.message) as { error?: string; path?: string }
+          msg = parsed.error
+            ? `Cloud sync error (${parsed.path || 'write'}): ${parsed.error}`
+            : err.message
+        } catch {
+          msg = err.message
+        }
+      }
+      showToast(msg, 'error')
     } finally {
       setIsSyncingSeed(false)
     }
@@ -634,6 +711,7 @@ export function App() {
         ) {
           setSettings((prev) => {
             const next = { ...prev, salesmen: [...prev.salesmen, cleanName] }
+            void saveSettings(next)
             if (userRef.current && roleRef.current === 'owner') {
               void saveCloudShopConfig(next).catch(() => {})
             }
@@ -644,6 +722,22 @@ export function App() {
       } catch {
         showToast('Could not approve staff email.', 'error')
       }
+    },
+    [showToast],
+  )
+
+  const handleApproveAccessRequest = useCallback(
+    async (req: AccessRequest, salesmanName: string, permissions: StaffPermissions) => {
+      await handleAddStaffInvite(req.email, salesmanName, permissions)
+      await deleteAccessRequest(req.uid)
+    },
+    [handleAddStaffInvite],
+  )
+
+  const handleRejectAccessRequest = useCallback(
+    async (req: AccessRequest) => {
+      await deleteAccessRequest(req.uid)
+      showToast(`Rejected login request from ${req.email}`, 'info')
     },
     [showToast],
   )
@@ -732,15 +826,31 @@ export function App() {
 
   const handleUpdateSettings = useCallback(
     (patch: Partial<ShopSettings>) => {
+      if (roleRef.current === 'staff' && !permissionsRef.current.canEditSettings) {
+        showToast('Settings are locked by the Owner.', 'info')
+        return
+      }
       setSettings((prev) => {
         const next = { ...prev, ...patch }
-        if (userRef.current && roleRef.current === 'owner') {
-          void saveCloudShopConfig(next).catch(() => {})
+        // Always persist locally right away so closing/reopening never reverts settings
+        void saveSettings(next)
+        if (
+          userRef.current &&
+          (roleRef.current === 'owner' ||
+            (roleRef.current === 'staff' && permissionsRef.current.canEditSettings))
+        ) {
+          if (configPushTimerRef.current) window.clearTimeout(configPushTimerRef.current)
+          configPushTimerRef.current = window.setTimeout(() => {
+            void saveCloudShopConfig(next).catch(() => {})
+          }, 350)
+          if (patch.originalLogoUrl && patch.originalLogoUrl !== prev.originalLogoUrl) {
+            void saveCloudShopLogo(next.originalLogoUrl).catch(() => {})
+          }
         }
         return next
       })
     },
-    [],
+    [showToast],
   )
 
   // Cart Operations — always add as a separate row (never merge duplicates into qty)
@@ -1411,6 +1521,21 @@ export function App() {
               <span className="hidden sm:inline">Chai</span>
             </button>
 
+            {isOwnerCloud && accessRequests.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAccessRequestsOpen(true)}
+                aria-label="Review new login access requests"
+                className="relative flex h-9 animate-pulse items-center gap-1.5 rounded-xl border border-rose-400 bg-rose-600 px-2.5 text-xs font-bold text-white shadow-sm transition active:scale-95"
+              >
+                <UserCheck className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Requests</span>
+                <span className="tabular-nums flex h-5 min-w-[20px] items-center justify-center rounded-full bg-white px-1 text-[10px] font-extrabold text-rose-700">
+                  {accessRequests.length}
+                </span>
+              </button>
+            )}
+
             {isOwnerCloud && (
               <button
                 type="button"
@@ -1512,6 +1637,7 @@ export function App() {
             invoiceNumber={nextInvoiceNumber}
             heldBills={heldBills}
             requiresApproval={staffNeedsApproval}
+            isStaff={isStaff}
             settings={settings}
             onAddCatalogItem={handleAddCatalogItem}
             onAddCartItems={handleAddCartItems}
@@ -1564,11 +1690,15 @@ export function App() {
             cloudRole={cloudRole}
             assignedSalesman={assignedSalesman}
             staffInvites={staffInvites}
+            accessRequests={accessRequests}
+            canEditSettings={canEditSettings}
+            isStaff={isStaff}
             needsExternalBrowser={needsExternalBrowser}
             isSyncingSeed={isSyncingSeed}
             onSignIn={handleSignIn}
             onSignOut={handleSignOut}
             onSyncSeedToCloud={handleSyncSeedToCloud}
+            onOpenAccessRequests={() => setAccessRequestsOpen(true)}
             onAddStaffInvite={handleAddStaffInvite}
             onToggleStaffInvite={handleToggleStaffInvite}
             onUpdateStaffPermissions={handleUpdateStaffPermissions}
@@ -1614,6 +1744,11 @@ export function App() {
                       {pendingReceipts.length}
                     </span>
                   )}
+                  {id === 'settings' && isOwnerCloud && accessRequests.length > 0 && (
+                    <span className="tabular-nums absolute -top-1 right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9.5px] font-bold text-white ring-2 ring-white">
+                      {accessRequests.length}
+                    </span>
+                  )}
                 </div>
                 <span className={`text-[11px] ${active ? 'font-bold' : 'font-medium'}`}>
                   {label}
@@ -1633,6 +1768,16 @@ export function App() {
         onCancelAllQueued={handleCancelAllQueued}
         onRetryJob={handleRetryPrintJob}
         onClearFinished={handleClearFinishedJobs}
+      />
+
+      {/* Owner Access Requests Modal (instant login approvals) */}
+      <AccessRequestsModal
+        open={accessRequestsOpen}
+        requests={accessRequests}
+        salesmen={settings.salesmen}
+        onClose={() => setAccessRequestsOpen(false)}
+        onApprove={(req, name, perms) => void handleApproveAccessRequest(req, name, perms)}
+        onReject={(req) => void handleRejectAccessRequest(req)}
       />
 
       {/* Owner Bill Approvals Console */}
