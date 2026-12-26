@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hanan-pos-shell-v3.1.0'
+const CACHE_NAME = 'hanan-pos-shell-v4.3.0'
 const SHELL_ASSETS = [
   '/',
   '/index.html',

@@ -113,6 +113,7 @@ export function getNormalizedPaymentBreakdown(r: Receipt): PaymentEntry[] {
   const defaultSource: 'cash' | AccountChannel = r.paymentMethod === 'Cash' ? 'cash' : 'bank'
   const entries: PaymentEntry[] = []
   const due = Math.max(0, r.remainingBalance ?? 0)
+  const scrapCred = Math.max(0, Math.round(r.scrapCredit ?? 0))
   const hasAdv = typeof r.advancePaid === 'number' && r.advancePaid > 0 && r.advancePaid < r.total
 
   if (r.balanceSettledAt && hasAdv) {
@@ -123,7 +124,7 @@ export function getNormalizedPaymentBreakdown(r: Receipt): PaymentEntry[] {
       at: r.createdAt,
       note: 'Advance (Biyana)',
     })
-    const settledAmt = Math.max(0, Math.round(r.total - r.advancePaid!))
+    const settledAmt = Math.max(0, Math.round(r.total - scrapCred - r.advancePaid!))
     if (settledAmt > 0) {
       entries.push({
         id: `${r.id}_set`,
@@ -136,8 +137,8 @@ export function getNormalizedPaymentBreakdown(r: Receipt): PaymentEntry[] {
     return entries
   }
 
-  const paidNow = Math.max(0, Math.round(r.total - due))
-  if (paidNow > 0 || r.total === 0) {
+  const paidNow = Math.max(0, Math.round(r.total - scrapCred - due))
+  if (paidNow > 0 || (r.total === 0 && scrapCred === 0)) {
     entries.push({
       id: `${r.id}_p1`,
       source: defaultSource,

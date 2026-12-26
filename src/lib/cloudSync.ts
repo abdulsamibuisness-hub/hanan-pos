@@ -449,6 +449,32 @@ export async function createCloudReceipt(receipt: Receipt, uid: string): Promise
   const subtotal = Math.max(0, Math.round(receipt.subtotal))
   const discount = Math.min(subtotal, Math.max(0, Math.round(receipt.discount)))
   const total = subtotal - discount
+  const cleanScrapItems =
+    Array.isArray(receipt.scrapItems) && receipt.scrapItems.length > 0
+      ? receipt.scrapItems.slice(0, 100).map((s) =>
+          cleanUndefined({
+            id: String(s.id || `sc_${Date.now()}`).slice(0, 128),
+            categoryId: String(s.categoryId || '').slice(0, 128),
+            categoryName: String(s.categoryName || 'Scrap').slice(0, 100),
+            weightKg: Math.max(0, Number(String(s.weightKg).replace(/,/g, '')) || 0),
+            ratePerKg: Math.max(0, Math.round(Number(String(s.ratePerKg).replace(/,/g, '')) || 0)),
+            amount: Math.max(0, Math.round(Number(String(s.amount).replace(/,/g, '')) || 0)),
+          }),
+        )
+      : undefined
+  const cleanPaymentBreakdown =
+    Array.isArray(receipt.paymentBreakdown) && receipt.paymentBreakdown.length > 0
+      ? receipt.paymentBreakdown.slice(0, 50).map((p) =>
+          cleanUndefined({
+            id: String(p.id || `pay_${Date.now()}`).slice(0, 128),
+            source: p.source,
+            amount: Math.max(0, Math.round(Number(String(p.amount).replace(/,/g, '')) || 0)),
+            trxId: p.trxId ? String(p.trxId).slice(0, 120) : undefined,
+            at: Math.round(p.at || Date.now()),
+            note: p.note ? String(p.note).slice(0, 200) : undefined,
+          }),
+        )
+      : undefined
   try {
     await setDoc(
       doc(db, 'receipts', receipt.id),
@@ -458,7 +484,9 @@ export async function createCloudReceipt(receipt: Receipt, uid: string): Promise
         createdAt: Math.round(receipt.createdAt),
         createdByUid: uid,
         customerName: receipt.customerName ? receipt.customerName.slice(0, 120) : undefined,
+        customerId: receipt.customerId ? receipt.customerId.slice(0, 128) : undefined,
         salesman: (receipt.salesman || 'Staff').slice(0, 80),
+        salesmanId: receipt.salesmanId ? receipt.salesmanId.slice(0, 128) : undefined,
         paymentMethod: receipt.paymentMethod,
         items: receipt.items.slice(0, 200).map((i) =>
           cleanUndefined({
@@ -488,6 +516,22 @@ export async function createCloudReceipt(receipt: Receipt, uid: string): Promise
         subtotal,
         discount,
         total,
+        paidAmount:
+          typeof receipt.paidAmount === 'number' && Number.isFinite(receipt.paidAmount)
+            ? Math.max(0, Math.round(receipt.paidAmount))
+            : undefined,
+        paymentBreakdown: cleanPaymentBreakdown,
+        scrapItems: cleanScrapItems,
+        scrapCredit:
+          typeof receipt.scrapCredit === 'number' && receipt.scrapCredit > 0
+            ? Math.round(receipt.scrapCredit)
+            : undefined,
+        cashRefundToCustomer:
+          typeof receipt.cashRefundToCustomer === 'number' && receipt.cashRefundToCustomer > 0
+            ? Math.round(receipt.cashRefundToCustomer)
+            : undefined,
+        cashRefundSource:
+          (receipt.cashRefundToCustomer ?? 0) > 0 ? receipt.cashRefundSource || 'upar_galla' : undefined,
         advancePaid:
           typeof receipt.advancePaid === 'number' && receipt.advancePaid > 0
             ? Math.min(total, Math.round(receipt.advancePaid))
@@ -498,6 +542,12 @@ export async function createCloudReceipt(receipt: Receipt, uid: string): Promise
             : undefined,
         balanceSettledAt: receipt.balanceSettledAt ? Math.round(receipt.balanceSettledAt) : undefined,
         balanceSettledMethod: receipt.balanceSettledMethod,
+        clearedAt: receipt.clearedAt ? Math.round(receipt.clearedAt) : undefined,
+        talliedBy: receipt.talliedBy ? receipt.talliedBy.slice(0, 100) : undefined,
+        talliedAt: receipt.talliedAt ? Math.round(receipt.talliedAt) : undefined,
+        approvedBy: receipt.approvedBy ? receipt.approvedBy.slice(0, 100) : undefined,
+        approvedByOwnerId: receipt.approvedByOwnerId ? receipt.approvedByOwnerId.slice(0, 128) : undefined,
+        approvedAt: receipt.approvedAt ? Math.round(receipt.approvedAt) : undefined,
         profit:
           typeof receipt.profit === 'number' && Number.isFinite(receipt.profit)
             ? Math.round(receipt.profit)
@@ -513,6 +563,7 @@ export async function createCloudReceipt(receipt: Receipt, uid: string): Promise
     )
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path)
+    throw err
   }
 }
 
@@ -529,19 +580,98 @@ export async function settleCloudReceiptBalance(
     })
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path)
+    throw err
   }
 }
 
 export async function updateCloudReceiptStatus(
   receiptId: string,
   status: ReceiptStatus,
+  extra?: Partial<Pick<Receipt, 'talliedBy' | 'talliedAt' | 'approvedBy' | 'approvedByOwnerId' | 'approvedAt'>>,
 ): Promise<void> {
   const path = `receipts/${receiptId}`
   try {
-    await updateDoc(doc(db, 'receipts', receiptId), { status })
+    await updateDoc(
+      doc(db, 'receipts', receiptId),
+      cleanUndefined({
+        status,
+        talliedBy: extra?.talliedBy ? extra.talliedBy.slice(0, 100) : undefined,
+        talliedAt: extra?.talliedAt ? Math.round(extra.talliedAt) : undefined,
+        approvedBy: extra?.approvedBy ? extra.approvedBy.slice(0, 100) : undefined,
+        approvedByOwnerId: extra?.approvedByOwnerId ? extra.approvedByOwnerId.slice(0, 128) : undefined,
+        approvedAt: extra?.approvedAt ? Math.round(extra.approvedAt) : undefined,
+      }),
+    )
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path)
+    throw err
   }
+}
+
+export async function saveCloudScrapCategory(cat: {
+  id: string
+  name: string
+  defaultRatePerKg: number
+  currentRatePerKg: number
+}): Promise<void> {
+  await setDoc(doc(db, 'scrap_categories', cat.id), {
+    id: cat.id.slice(0, 128),
+    name: cat.name.trim().slice(0, 100),
+    defaultRatePerKg: Math.max(0, Math.round(Number(cat.defaultRatePerKg) || 0)),
+    currentRatePerKg: Math.max(0, Math.round(Number(cat.currentRatePerKg) || 0)),
+  })
+}
+
+export async function saveCloudScrapIntake(rec: {
+  id: string
+  dateKey: string
+  kind: 'exchange' | 'direct_purchase'
+  lines: { id: string; categoryId: string; categoryName: string; weightKg: number; ratePerKg: number; amount: number }[]
+  totalWeightKg: number
+  totalAmount: number
+  source?: string
+  receiptId?: string
+  invoiceNumber?: string
+  customerName?: string
+  handledBy: string
+  note?: string
+  createdAt: number
+  deletedAt?: number | null
+}): Promise<void> {
+  const payload = cleanUndefined({
+    id: rec.id.slice(0, 128),
+    dateKey: rec.dateKey,
+    kind: rec.kind,
+    lines: rec.lines.slice(0, 100).map((l) => ({
+      id: String(l.id || `sln_${Date.now()}`).slice(0, 128),
+      categoryId: String(l.categoryId || '').slice(0, 128),
+      categoryName: String(l.categoryName || 'Scrap').slice(0, 100),
+      weightKg: Math.max(0, Number(String(l.weightKg).replace(/,/g, '')) || 0),
+      ratePerKg: Math.max(0, Math.round(Number(String(l.ratePerKg).replace(/,/g, '')) || 0)),
+      amount: Math.max(0, Math.round(Number(String(l.amount).replace(/,/g, '')) || 0)),
+    })),
+    totalWeightKg: Math.max(0, Number(String(rec.totalWeightKg).replace(/,/g, '')) || 0),
+    totalAmount: Math.max(0, Math.round(Number(String(rec.totalAmount).replace(/,/g, '')) || 0)),
+    source: rec.source,
+    receiptId: rec.receiptId ? rec.receiptId.slice(0, 128) : undefined,
+    invoiceNumber: rec.invoiceNumber ? rec.invoiceNumber.slice(0, 64) : undefined,
+    customerName: rec.customerName ? rec.customerName.slice(0, 120) : undefined,
+    handledBy: (rec.handledBy || 'Owner').slice(0, 100),
+    note: rec.note ? rec.note.slice(0, 500) : undefined,
+    createdAt: Math.round(rec.createdAt || Date.now()),
+    deletedAt: rec.deletedAt !== undefined ? rec.deletedAt : null,
+  })
+  await setDoc(doc(db, 'scrap_intakes', rec.id), payload)
+}
+
+export async function softDeleteCloudScrapIntake(intakeId: string): Promise<void> {
+  await updateDoc(doc(db, 'scrap_intakes', intakeId), {
+    deletedAt: Date.now(),
+  })
+}
+
+export async function saveCloudScrapSale(sale: Record<string, unknown> & { id: string }): Promise<void> {
+  await setDoc(doc(db, 'scrap_sales', sale.id), cleanUndefined(sale))
 }
 
 export async function softDeleteCloudReceipt(receiptId: string, deletedBy: string): Promise<void> {

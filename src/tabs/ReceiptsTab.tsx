@@ -12,7 +12,7 @@ import {
 import { useMemo, useState } from 'react'
 import { StatusBadge } from '../components/StatusBadge'
 import { ReceiptPreviewModal } from '../components/modals/ReceiptPreviewModal'
-import { formatDateTime, formatRs, getPktDateKey, isSameLocalDay, startOfPktDay } from '../lib/format'
+import { formatDateTime, formatRs, getPktDateKey, startOfPktDay } from '../lib/format'
 import type { PaymentMethod, Receipt, ShopSettings } from '../types'
 
 interface StaffEarningsSummary {
@@ -453,14 +453,18 @@ export function ReceiptsTab({
                     <span className="inline-flex items-center gap-1">
                       <Clock className="h-3 w-3" />
                       {dt.time}
-                      {!isSameLocalDay(receipt.createdAt, Date.now()) && ` (${dt.date})`}
+                      {getPktDateKey(receipt.createdAt) !== getPktDateKey(Date.now()) && ` (${dt.date})`}
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <User className="h-3 w-3" />
                       {receipt.salesman}
                     </span>
                     <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-600">
-                      {receipt.paymentMethod}
+                      {receipt.note === 'Udhaar' ||
+                      ((receipt.remainingBalance ?? 0) > 0 &&
+                        (receipt.paidAmount ?? receipt.advancePaid ?? 0) === 0)
+                        ? 'Udhaar'
+                        : receipt.paymentMethod}
                     </span>
                   </div>
                 </div>
@@ -470,6 +474,16 @@ export function ReceiptsTab({
                     <div className="tabular-nums text-sm font-extrabold text-slate-900 sm:text-base">
                       {formatRs(receipt.total)}
                     </div>
+                    {(receipt.scrapCredit ?? 0) > 0 && (
+                      <div className="tabular-nums inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-900">
+                        Less Scrap: -{formatRs(receipt.scrapCredit ?? 0)}
+                      </div>
+                    )}
+                    {(receipt.cashRefundToCustomer ?? 0) > 0 && (
+                      <div className="tabular-nums inline-block rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-900">
+                        Cash Wapis: {formatRs(receipt.cashRefundToCustomer ?? 0)}
+                      </div>
+                    )}
                     {(receipt.remainingBalance ?? 0) > 0 && (
                       <div className="tabular-nums inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900">
                         Due {formatRs(receipt.remainingBalance ?? 0)}

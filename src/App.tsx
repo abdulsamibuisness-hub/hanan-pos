@@ -39,9 +39,13 @@ import {
   restoreCloudReceipt,
   saveCloudShopConfig,
   saveCloudShopLogo,
+  saveCloudScrapCategory,
+  saveCloudScrapIntake,
+  saveCloudScrapSale,
   saveStaffInvite,
   settleCloudReceiptBalance,
   softDeleteCloudReceipt,
+  softDeleteCloudScrapIntake,
   subscribeAccessRequests,
   subscribeCloudShopLogo,
   subscribeHeldBills,
@@ -792,10 +796,65 @@ export function App() {
           () => {},
         ),
       )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'scrap_intakes'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as ScrapIntakeRecord)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            if (cloudList.length > 0) {
+              setScrapIntakes((prev) => {
+                const cloudIds = new Set(cloudList.map((x) => x.id))
+                const localOnly = prev.filter((x) => !cloudIds.has(x.id))
+                return [...cloudList, ...localOnly].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              })
+            }
+          },
+          (err) => {
+            console.warn('scrap_intakes listener error:', err)
+          },
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'scrap_sales'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as ScrapDealerSale)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            if (cloudList.length > 0) {
+              setScrapSales((prev) => {
+                const cloudIds = new Set(cloudList.map((x) => x.id))
+                const localOnly = prev.filter((x) => !cloudIds.has(x.id))
+                return [...cloudList, ...localOnly].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              })
+            }
+          },
+          (err) => {
+            console.warn('scrap_sales listener error:', err)
+          },
+        ),
+      )
     } else {
       setDailyExpenses([])
       setGallaRecords([])
       setCustomerKhata([])
+    }
+    // Scrap category names & saved intake rates readable by all active shop members for Bill Exchange
+    if (isCloudMember) {
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'scrap_categories'),
+          (snap) => {
+            const cloudCats = snap.docs.map((d) => d.data() as ScrapCategory)
+            if (cloudCats.length > 0) {
+              setScrapCategories(cloudCats)
+            }
+          },
+          () => {},
+        ),
+      )
     }
     return () => {
       for (const u of modUnsubs) u()
@@ -1661,12 +1720,15 @@ export function App() {
 
   const recordBillSideEffects = useCallback(
     (receipt: Receipt, phoneHint?: string) => {
-      // Auto-record Scrap Exchange into Scrap Inventory
+      // Auto-record Scrap Exchange into Scrap Inventory (idempotent ID si_ex_${receipt.id}!)
       if (receipt.scrapItems && receipt.scrapItems.length > 0) {
         const totalWeightKg = Number(
-          receipt.scrapItems.reduce((s, l) => s + (l.weightKg || 0), 0).toFixed(3),
+          receipt.scrapItems.reduce((s, l) => s + (Number(String(l.weightKg).replace(/,/g, '')) || 0), 0).toFixed(3),
         )
-        const totalAmount = receipt.scrapItems.reduce((s, l) => s + (l.amount || 0), 0)
+        const totalAmount = receipt.scrapItems.reduce(
+          (s, l) => s + (Math.round(Number(String(l.amount).replace(/,/g, ''))) || 0),
+          0,
+        )
         const intakeRec: ScrapIntakeRecord = {
           id: `si_ex_${receipt.id}`,
           dateKey: getPktDateKey(receipt.createdAt),
@@ -1683,9 +1745,17 @@ export function App() {
         setScrapIntakes((prev) =>
           prev.some((x) => x.id === intakeRec.id) ? prev : [intakeRec, ...prev],
         )
+        if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+          void saveCloudScrapIntake(intakeRec).catch((err) => {
+            showToast(
+              `Scrap stock sync error: ${err instanceof Error ? err.message : 'Check permissions'}`,
+              'error',
+            )
+          })
+        }
       }
 
-      // Auto-post Udhaar / Remaining Balance into Customer Udhaar Khata
+      // Auto-post Udhaar / Remaining Balance into Customer Udhaar Khata (local + Firestore for Owner)
       const due = Math.max(0, receipt.remainingBalance ?? 0)
       const custName = (receipt.customerName || '').trim()
       if (due > 0 && custName) {
@@ -1715,6 +1785,11 @@ export function App() {
             const nextList = customerKhataRef.current.map((c) => (c.id === existing.id ? updated : c))
             customerKhataRef.current = nextList
             setCustomerKhata(nextList)
+            if (userRef.current && roleRef.current === 'owner') {
+              void setDoc(doc(db, 'customer_khata', updated.id), updated).catch(() => {
+                showToast('Could not sync Customer Udhaar Khata to cloud.', 'error')
+              })
+            }
           }
         } else {
           const entry: CustomerKhataEntry = {
@@ -1730,10 +1805,15 @@ export function App() {
           const nextList = [entry, ...customerKhataRef.current]
           customerKhataRef.current = nextList
           setCustomerKhata(nextList)
+          if (userRef.current && roleRef.current === 'owner') {
+            void setDoc(doc(db, 'customer_khata', entry.id), entry).catch(() => {
+              showToast('Could not sync new Customer Udhaar Khata to cloud.', 'error')
+            })
+          }
         }
       }
     },
-    [],
+    [showToast],
   )
 
   const commitReceipt = useCallback(
@@ -1742,7 +1822,12 @@ export function App() {
       setReceipts((prev) => [receipt, ...prev])
       setSettings((prev) => ({ ...prev, nextInvoiceSeq: prev.nextInvoiceSeq + 1 }))
       if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
-        void createCloudReceipt(receipt, userRef.current.uid).catch(() => {})
+        void createCloudReceipt(receipt, userRef.current.uid).catch((err) => {
+          showToast(
+            `Cloud receipt save error: ${err instanceof Error ? err.message : 'Check connection'}`,
+            'error',
+          )
+        })
       }
 
       // 1. Auto stock deduction from Main Shop for non-outside tracked items
@@ -1935,6 +2020,14 @@ export function App() {
       setReceipts((prev) =>
         prev.map((r) => (r.id === receipt.id ? { ...r, talliedBy: actor, talliedAt: now } : r)),
       )
+      if (userRef.current && roleRef.current === 'owner') {
+        void updateCloudReceiptStatus(receipt.id, receipt.status, {
+          talliedBy: actor,
+          talliedAt: now,
+        }).catch(() => {
+          showToast('Could not sync Tally stamp to cloud.', 'error')
+        })
+      }
       logActivity('Bill Tally', `Tallied ${receipt.salesman}'s pending bill (${receipt.items.length} lines)`, actor, receipt.invoiceNumber)
       showToast(`Tallied ${receipt.salesman}'s bill!`, 'success')
     },
@@ -1959,7 +2052,16 @@ export function App() {
             prev.map((r) => (r.id === receipt.id ? approvedReceipt : r)),
           )
           if (userRef.current && roleRef.current === 'owner') {
-            void updateCloudReceiptStatus(receipt.id, 'Approved').catch(() => {})
+            void updateCloudReceiptStatus(receipt.id, 'Approved', {
+              approvedBy: owner.ownerName,
+              approvedByOwnerId: owner.ownerId,
+              approvedAt: owner.timestamp,
+            }).catch((err) => {
+              showToast(
+                `Approval sync error: ${err instanceof Error ? err.message : 'Check connection'}`,
+                'error',
+              )
+            })
           }
           recordBillSideEffects(approvedReceipt)
           logActivity(
@@ -1992,16 +2094,29 @@ export function App() {
         subtitle: `Enter Owner 4-digit PIN to approve ${receipt.invoiceNumber}`,
         onConfirm: (owner) => {
           setOwnerPinPrompt(null)
+          const approvedReceipt: Receipt = {
+            ...receipt,
+            status: 'Approved',
+            approvedBy: owner.ownerName,
+            approvedByOwnerId: owner.ownerId,
+            approvedAt: owner.timestamp,
+          }
           setReceipts((prev) =>
-            prev.map((r) =>
-              r.id === receipt.id
-                ? { ...r, status: 'Approved', approvedBy: owner.ownerName, approvedByOwnerId: owner.ownerId, approvedAt: owner.timestamp }
-                : r,
-            ),
+            prev.map((r) => (r.id === receipt.id ? approvedReceipt : r)),
           )
           if (userRef.current && roleRef.current === 'owner') {
-            void updateCloudReceiptStatus(receipt.id, 'Approved').catch(() => {})
+            void updateCloudReceiptStatus(receipt.id, 'Approved', {
+              approvedBy: owner.ownerName,
+              approvedByOwnerId: owner.ownerId,
+              approvedAt: owner.timestamp,
+            }).catch((err) => {
+              showToast(
+                `Approval sync error: ${err instanceof Error ? err.message : 'Check connection'}`,
+                'error',
+              )
+            })
           }
+          recordBillSideEffects(approvedReceipt)
           logActivity(
             'Bill Approve',
             `Approved ${receipt.salesman}'s bill without print (Rs. ${receipt.total})`,
@@ -2013,7 +2128,7 @@ export function App() {
         },
       })
     },
-    [logActivity, showToast],
+    [logActivity, recordBillSideEffects, showToast],
   )
 
   const handleRejectReceipt = useCallback(
@@ -2087,12 +2202,24 @@ export function App() {
         showToast('Only the Owner can cancel/delete receipts.', 'info')
         return
       }
+      const now = Date.now()
       const deletedBy = userRef.current?.displayName || 'Owner'
       setReceipts((prev) =>
-        prev.map((r) => (r.id === id ? { ...r, deletedAt: Date.now(), deletedBy } : r)),
+        prev.map((r) => (r.id === id ? { ...r, deletedAt: now, deletedBy } : r)),
+      )
+      // Reverse any linked Scrap Exchange intake so no ghost scrap weight remains
+      const exId = `si_ex_${id}`
+      setScrapIntakes((prev) =>
+        prev.map((si) => (si.id === exId ? { ...si, deletedAt: now } : si)),
       )
       if (userRef.current && roleRef.current === 'owner') {
-        void softDeleteCloudReceipt(id, deletedBy).catch(() => {})
+        void softDeleteCloudReceipt(id, deletedBy).catch((err) => {
+          showToast(
+            `Cloud delete error: ${err instanceof Error ? err.message : 'Check connection'}`,
+            'error',
+          )
+        })
+        void softDeleteCloudScrapIntake(exId).catch(() => {})
       }
       showToast('Bill moved to Cancelled / Trash.', 'info')
     },
@@ -2709,13 +2836,32 @@ export function App() {
     [gallaRecords, handleSaveGallaRecord, logActivity, showToast],
   )
 
-  const handleSaveScrapCategories = useCallback((cats: ScrapCategory[]) => {
-    setScrapCategories(cats)
-  }, [])
+  const handleSaveScrapCategories = useCallback(
+    (cats: ScrapCategory[]) => {
+      setScrapCategories(cats)
+      if (userRef.current && roleRef.current === 'owner') {
+        void Promise.all(cats.map((c) => saveCloudScrapCategory(c))).catch((err) => {
+          showToast(
+            `Scrap rate cloud save error: ${err instanceof Error ? err.message : 'Check permissions'}`,
+            'error',
+          )
+        })
+      }
+    },
+    [showToast],
+  )
 
   const handleAddScrapIntake = useCallback(
     (rec: ScrapIntakeRecord) => {
-      setScrapIntakes((prev) => [rec, ...prev])
+      setScrapIntakes((prev) => (prev.some((x) => x.id === rec.id) ? prev : [rec, ...prev]))
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudScrapIntake(rec).catch((err) => {
+          showToast(
+            `Scrap kharid sync error: ${err instanceof Error ? err.message : 'Check permissions'}`,
+            'error',
+          )
+        })
+      }
       if (rec.kind === 'direct_purchase' && rec.source === 'neeche_daraz') {
         handleAddDarazEntry({
           id: generateId('drz'),
@@ -2744,12 +2890,20 @@ export function App() {
       }
       logActivity('Scrap Intake', `${rec.kind}: ${rec.totalWeightKg}kg (Rs.${rec.totalAmount})`, rec.handledBy, rec.id)
     },
-    [handleAddAccountEntry, handleAddDarazEntry, logActivity],
+    [handleAddAccountEntry, handleAddDarazEntry, logActivity, showToast],
   )
 
   const handleAddScrapDealerSale = useCallback(
     (sale: ScrapDealerSale) => {
-      setScrapSales((prev) => [sale, ...prev])
+      setScrapSales((prev) => (prev.some((x) => x.id === sale.id) ? prev : [sale, ...prev]))
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudScrapSale(sale as unknown as Record<string, unknown> & { id: string }).catch((err) => {
+          showToast(
+            `Scrap sale sync error: ${err instanceof Error ? err.message : 'Check permissions'}`,
+            'error',
+          )
+        })
+      }
       if (sale.cashReceivedAmount > 0 && sale.cashReceivedSource === 'neeche_daraz') {
         handleAddDarazEntry({
           id: generateId('drz'),
@@ -2777,40 +2931,47 @@ export function App() {
           createdAt: Date.now(),
         })
       }
-      logActivity('Scrap Dealer Sale', `${sale.dealerName}: ${sale.totalGrossKg}kg (Kaat ${sale.totalKaatKg}kg) Deal Rs.${sale.totalDealAmount} P&L Rs.${sale.netProfit}`, sale.handledBy, sale.id)
+      logActivity('Scrap Dealer Sale', `${sale.dealerName}: ${sale.totalGrossKg}kg (Kata ${sale.totalKaatKg}kg) Total Bika Rs.${sale.totalDealAmount} Munafa Rs.${sale.netProfit}`, sale.handledBy, sale.id)
     },
-    [handleAddAccountEntry, handleAddDarazEntry, logActivity],
+    [handleAddAccountEntry, handleAddDarazEntry, logActivity, showToast],
   )
 
   const handleSettleDealerSale = useCallback(
     (saleId: string, amount: number, source: MoneySource, trxId?: string) => {
+      const existing = scrapSales.find((s) => s.id === saleId)
+      if (!existing) return
       const now = Date.now()
       const dateKey = getPktDateKey(now)
       const actor = userRef.current?.displayName || 'Owner'
-      setScrapSales((prev) =>
-        prev.map((s) =>
-          s.id === saleId
-            ? {
-                ...s,
-                dealerDueAmount: Math.max(0, s.dealerDueAmount - amount),
-                cashReceivedAmount: s.cashReceivedAmount + amount,
-                settlementLines: [
-                  ...(s.settlementLines || []),
-                  { id: generateId('stl'), amount, source, trxId, dateKey, handledBy: actor, at: now },
-                ],
-              }
-            : s,
-        ),
-      )
-      if (source === 'neeche_daraz') {
-        handleAddDarazEntry({ id: generateId('drz'), dateKey, direction: 'in', category: 'Scrap Purchase / Sale', amount, handledBy: actor, refId: saleId, note: 'Dealer Baqi Settlement', createdAt: now })
-      } else if (source !== 'upar_galla') {
-        handleAddAccountEntry({ id: generateId('acc'), dateKey, channel: source as 'bank' | 'jazzcash' | 'easypaisa', direction: 'in', category: 'Scrap Purchase / Sale', amount, trxId, handledBy: actor, refId: saleId, note: 'Dealer Baqi Settlement', createdAt: now })
+      const safeAmt = Math.max(0, Math.round(Number(amount) || 0))
+      if (safeAmt <= 0) return
+      const updatedSale: ScrapDealerSale = {
+        ...existing,
+        dealerDueAmount: Math.max(0, existing.dealerDueAmount - safeAmt),
+        cashReceivedAmount: existing.cashReceivedAmount + safeAmt,
+        settlementLines: [
+          ...(existing.settlementLines || []),
+          { id: generateId('stl'), amount: safeAmt, source, trxId, dateKey, handledBy: actor, at: now },
+        ],
       }
-      logActivity('Scrap Settlement', `Settled Rs.${amount} (${source})`, actor, saleId)
-      showToast(`Settled Rs.${amount} dealer balance!`, 'success')
+      setScrapSales((prev) => prev.map((s) => (s.id === saleId ? updatedSale : s)))
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudScrapSale(updatedSale as unknown as Record<string, unknown> & { id: string }).catch((err) => {
+          showToast(
+            `Settlement sync error: ${err instanceof Error ? err.message : 'Check permissions'}`,
+            'error',
+          )
+        })
+      }
+      if (source === 'neeche_daraz') {
+        handleAddDarazEntry({ id: generateId('drz'), dateKey, direction: 'in', category: 'Scrap Purchase / Sale', amount: safeAmt, handledBy: actor, refId: saleId, note: 'Dealer Baqi Settlement', createdAt: now })
+      } else if (source !== 'upar_galla') {
+        handleAddAccountEntry({ id: generateId('acc'), dateKey, channel: source as 'bank' | 'jazzcash' | 'easypaisa', direction: 'in', category: 'Scrap Purchase / Sale', amount: safeAmt, trxId, handledBy: actor, refId: saleId, note: 'Dealer Baqi Settlement', createdAt: now })
+      }
+      logActivity('Scrap Settlement', `Settled Rs.${safeAmt} (${source})`, actor, saleId)
+      showToast(`Settled Rs.${safeAmt.toLocaleString('en-PK')} dealer balance!`, 'success')
     },
-    [handleAddAccountEntry, handleAddDarazEntry, logActivity, showToast],
+    [scrapSales, handleAddAccountEntry, handleAddDarazEntry, logActivity, showToast],
   )
 
   const handleCreateMaalTrip = useCallback(

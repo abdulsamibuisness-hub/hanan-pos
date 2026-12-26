@@ -1,4 +1,4 @@
-import { formatRs } from './format'
+import { formatRs, getPktDateKey } from './format'
 import { computeReceiptProfit, getAccountBalances, getDarazRunningBalance, getReceiptPaidInfo } from './financeHelpers'
 import type {
   AccountEntry,
@@ -32,8 +32,7 @@ export function buildNightlyWhatsAppText(p: NightlySummaryParams): string {
   const dayBills = p.receipts.filter(
     (r) => !r.deletedAt && r.status !== 'Rejected' && r.status !== 'Pending Approval',
   )
-  const daySales = dayBills
-    .filter((r) => new Date(r.createdAt + 5 * 3600_000).toISOString().slice(0, 10) === p.dateKey)
+  const daySales = dayBills.filter((r) => getPktDateKey(r.createdAt) === p.dateKey)
   const totalSales = daySales.reduce((s, r) => s + r.total, 0)
   const netProfit = daySales.reduce((s, r) => s + computeReceiptProfit(r), 0)
 
@@ -46,14 +45,14 @@ export function buildNightlyWhatsAppText(p: NightlySummaryParams): string {
   for (const r of dayBills) {
     const info = getReceiptPaidInfo(r)
     for (const pay of info.breakdown) {
-      const pKey = new Date(pay.at + 5 * 3600_000).toISOString().slice(0, 10)
+      const pKey = getPktDateKey(pay.at)
       if (pKey !== p.dateKey) continue
       if (pay.source === 'cash') cashCollected += pay.amount
       else if (pay.source === 'bank') bankCollected += pay.amount
       else if (pay.source === 'jazzcash') jazzCollected += pay.amount
       else if (pay.source === 'easypaisa') easyCollected += pay.amount
     }
-    if (new Date(r.createdAt + 5 * 3600_000).toISOString().slice(0, 10) === p.dateKey && info.remaining > 0) {
+    if (getPktDateKey(r.createdAt) === p.dateKey && info.remaining > 0) {
       pendingUdhaarToday += info.remaining
     }
   }

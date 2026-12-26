@@ -65,7 +65,7 @@ rules_version = '2';
 // - /daraz_entries/{entryId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
 // - /account_entries/{entryId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
 // - /committee_entries/{entryId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
-// - /scrap_categories/{catId}: get/list/create/update/delete = isAdmin() (id immutable on update)
+// - /scrap_categories/{catId}: get/list = isShopMember(); create/update/delete = isAdmin() (id immutable on update)
 // - /scrap_intakes/{intakeId}: get/list/update/delete = isAdmin(); create = isAdmin() || (staffHasPermission('canAddScrapExchange') && kind == 'exchange' && no deletedAt) (id/createdAt immutable on update)
 // - /scrap_sales/{saleId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
 // - /maal_trips/{tripId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
@@ -1348,7 +1348,7 @@ service cloud.firestore {
     }
 
     match /scrap_categories/{catId} {
-      allow get, list: if isAdmin();
+      allow get, list: if isShopMember();
       allow create: if isAdmin() && isValidScrapCategory(request.resource.data, catId);
       allow update: if isAdmin()
         && isValidScrapCategory(request.resource.data, catId)

@@ -254,7 +254,13 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
       </div>
       <div class="t-cell">
         <div class="t-label">Payment</div>
-        <div class="t-val" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.06em;">${escHtml(receipt.paymentMethod)}</div>
+        <div class="t-val" style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.06em;">${escHtml(
+          receipt.note === 'Udhaar' ||
+            ((receipt.remainingBalance ?? 0) > 0 &&
+              (receipt.paidAmount ?? receipt.advancePaid ?? 0) === 0)
+            ? 'UDHAAR'
+            : receipt.paymentMethod,
+        )}</div>
       </div>
     </div>
     <div class="t-billto">
@@ -306,16 +312,46 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
         : ''
     }
     ${
-      typeof receipt.advancePaid === 'number' && receipt.advancePaid > 0
-        ? `<div style="margin-top:6px;border:1.5px dashed #000;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:800;">
-             <div style="display:flex;justify-content:space-between;">
-               <span style="font-size:9.5px;text-transform:uppercase;">Advance Paid (Biyana)</span>
-               <span>${formatReceiptRs(receipt.advancePaid)}</span>
+      (receipt.scrapCredit ?? 0) > 0
+        ? `<div style="margin-top:6px;border:1.5px dashed #000;border-radius:6px;padding:5px 8px;font-size:10.5px;font-weight:800;">
+             <div style="font-size:9px;text-transform:uppercase;letter-spacing:0.1em;border-bottom:1px dashed #333;padding-bottom:2px;margin-bottom:3px;">Less: Scrap / Purane Bartan</div>
+             ${(receipt.scrapItems || [])
+               .map(
+                 (sc) =>
+                   `<div style="display:flex;justify-content:space-between;gap:6px;">
+                      <span>${escHtml(sc.categoryName)} (${sc.weightKg} kg @ ${formatReceiptRs(sc.ratePerKg)})</span>
+                      <span>-${formatReceiptRs(sc.amount)}</span>
+                    </div>`,
+               )
+               .join('')}
+             <div style="display:flex;justify-content:space-between;border-top:1px dashed #333;margin-top:3px;padding-top:3px;font-size:11.5px;">
+               <span style="font-size:9.5px;text-transform:uppercase;">${(receipt.cashRefundToCustomer ?? 0) > 0 ? 'Cash Wapis' : 'Net Payable'}</span>
+               <span>${formatReceiptRs(
+                 (receipt.cashRefundToCustomer ?? 0) > 0
+                   ? receipt.cashRefundToCustomer ?? 0
+                   : Math.max(0, receipt.total - (receipt.scrapCredit ?? 0)),
+               )}</span>
              </div>
+           </div>`
+        : ''
+    }
+    ${
+      (typeof receipt.advancePaid === 'number' && receipt.advancePaid > 0) ||
+      (receipt.remainingBalance ?? 0) > 0 ||
+      Boolean(receipt.balanceSettledAt)
+        ? `<div style="margin-top:6px;border:1.5px dashed #000;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:800;">
+             ${
+               (receipt.advancePaid ?? 0) > 0
+                 ? `<div style="display:flex;justify-content:space-between;">
+                      <span style="font-size:9.5px;text-transform:uppercase;">Advance Paid (Biyana)</span>
+                      <span>${formatReceiptRs(receipt.advancePaid || 0)}</span>
+                    </div>`
+                 : ''
+             }
              ${
                (receipt.remainingBalance ?? 0) > 0
-                 ? `<div style="display:flex;justify-content:space-between;border-top:1px dashed #333;margin-top:3px;padding-top:3px;font-size:12.5px;">
-                      <span style="font-size:9.5px;text-transform:uppercase;">Balance Due</span>
+                 ? `<div style="display:flex;justify-content:space-between;${(receipt.advancePaid ?? 0) > 0 ? 'border-top:1px dashed #333;margin-top:3px;padding-top:3px;' : ''}font-size:12.5px;">
+                      <span style="font-size:9.5px;text-transform:uppercase;">Udhaar / Baqi Due</span>
                       <span>${formatReceiptRs(receipt.remainingBalance ?? 0)}</span>
                     </div>`
                  : receipt.balanceSettledAt

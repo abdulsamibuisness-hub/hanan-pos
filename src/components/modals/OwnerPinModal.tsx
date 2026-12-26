@@ -96,7 +96,24 @@ export function OwnerPinModal({
               maxLength={4}
               autoFocus
               value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/\D/g, '').slice(0, 4)
+                setPin(digits)
+                if (digits.length === 4 && !checking) {
+                  setChecking(true)
+                  setError('')
+                  void verifyPinAgainstOwners(digits, owners, legacyOwnerPin)
+                    .then((matched) => {
+                      if (!matched) {
+                        setError('Invalid Owner PIN. Try again.')
+                        setPin('')
+                        return
+                      }
+                      onVerified({ ...matched, timestamp: Date.now() })
+                    })
+                    .finally(() => setChecking(false))
+                }
+              }}
               placeholder="••••"
               className="h-12 w-full bg-transparent text-center font-mono text-2xl font-extrabold tracking-[0.4em] text-slate-900 focus:outline-none"
             />

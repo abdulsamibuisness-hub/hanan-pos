@@ -68,12 +68,10 @@ const STORAGE_KEY = 'hanan_pos_chai_slips_v1'
 const ESC = 0x1b
 const GS = 0x1d
 
+import { getPktDateKey } from './format'
+
 export function getTodayDateKey(ts = Date.now()): string {
-  const d = new Date(ts)
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+  return getPktDateKey(ts)
 }
 
 export function loadAllChaiSlips(): ChaiSlipRecord[] {
