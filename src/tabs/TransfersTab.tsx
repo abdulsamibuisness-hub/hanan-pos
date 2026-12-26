@@ -1,7 +1,8 @@
-import { ArrowLeftRight, ArrowRight, History, MapPin, Package } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, History, MapPin, Package, RotateCcw, Truck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { formatDateTime, generateId, sanitizeNumberInput } from '../lib/format'
 import {
+  LIVE_STOCK_LOCATIONS,
   STOCK_LOCATIONS,
   type CatalogItem,
   type StockLocationId,
@@ -18,7 +19,7 @@ interface TransfersTabProps {
 const LOC_LABEL: Record<StockLocationId, string> = {
   main: 'Main Shop',
   godown: 'Godown',
-  branch2: 'Second Branch',
+  branch2: 'Second Branch (Dispatch)',
 }
 
 export function TransfersTab({
@@ -28,13 +29,15 @@ export function TransfersTab({
   onExecuteTransfer,
 }: TransfersTabProps) {
   const activeCatalog = useMemo(() => catalog.filter((i) => !i.deletedAt), [catalog])
+  const [mode, setMode] = useState<'transfer' | 'return_b2'>('transfer')
   const [from, setFrom] = useState<StockLocationId>('godown')
   const [to, setTo] = useState<StockLocationId>('main')
+  const [returnTo, setReturnTo] = useState<'main' | 'godown'>('main')
   const [selectedItemId, setSelectedItemId] = useState('')
   const [qty, setQty] = useState('1')
   const [note, setNote] = useState('')
   const [view, setView] = useState<'transfer' | 'stock' | 'history'>('transfer')
-  const [stockFilterLoc, setStockFilterLoc] = useState<StockLocationId | 'all'>('all')
+  const [stockFilterLoc, setStockFilterLoc] = useState<'all' | 'main' | 'godown'>('all')
 
   const selectedItem = useMemo(
     () => activeCatalog.find((i) => i.id === selectedItemId) ?? null,
@@ -43,19 +46,36 @@ export function TransfersTab({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!selectedItem || from === to) return
+    if (!selectedItem) return
     const numQty = Math.max(1, Math.round(sanitizeNumberInput(qty)) || 1)
-    onExecuteTransfer({
-      id: generateId('trf'),
-      itemId: selectedItem.id,
-      itemName: selectedItem.name,
-      from,
-      to,
-      qty: numQty,
-      note: note.trim() || undefined,
-      actorName: actorName || 'Owner',
-      createdAt: Date.now(),
-    })
+    if (mode === 'return_b2') {
+      onExecuteTransfer({
+        id: generateId('trf'),
+        itemId: selectedItem.id,
+        itemName: selectedItem.name,
+        from: 'branch2',
+        to: returnTo,
+        qty: numQty,
+        kind: 'return_branch2',
+        note: note.trim() || 'Returned from Second Branch',
+        actorName: actorName || 'Owner',
+        createdAt: Date.now(),
+      })
+    } else {
+      if (from === to) return
+      onExecuteTransfer({
+        id: generateId('trf'),
+        itemId: selectedItem.id,
+        itemName: selectedItem.name,
+        from,
+        to,
+        qty: numQty,
+        kind: to === 'branch2' ? 'dispatch_branch2' : 'transfer',
+        note: note.trim() || undefined,
+        actorName: actorName || 'Owner',
+        createdAt: Date.now(),
+      })
+    }
     setQty('1')
     setNote('')
   }
@@ -64,10 +84,10 @@ export function TransfersTab({
     <div className="mx-auto w-full max-w-4xl space-y-4 px-4 pt-3 pb-24 lg:px-6 lg:py-5">
       <div>
         <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
-          Multi-Location Stock Transfer
+          Stock Transfer &amp; Branch Dispatch
         </h2>
         <p className="text-xs text-slate-500">
-          Main Shop • Godown • Second Branch (Qty-only transfer, zero impact on daily sales/cash)
+          Live Stock = Main Shop (M) + Godown (G) only • Second Branch = Dispatch / Return History only
         </p>
       </div>
 
@@ -75,8 +95,8 @@ export function TransfersTab({
       <div className="grid grid-cols-3 gap-2">
         {(
           [
-            { id: 'transfer', label: 'New Transfer', icon: ArrowLeftRight },
-            { id: 'stock', label: 'Location Stock', icon: MapPin },
+            { id: 'transfer', label: 'Transfer / Dispatch', icon: ArrowLeftRight },
+            { id: 'stock', label: 'Live Stock (M+G)', icon: MapPin },
             { id: 'history', label: `History (${transfers.length})`, icon: History },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
@@ -101,43 +121,101 @@ export function TransfersTab({
           onSubmit={handleSubmit}
           className="space-y-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs"
         >
-          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">From Location</label>
-              <select
-                value={from}
-                onChange={(e) => setFrom(e.target.value as StockLocationId)}
-                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold text-slate-900"
-              >
-                {STOCK_LOCATIONS.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex h-11 items-center justify-center text-[#146356]">
-              <ArrowRight className="h-5 w-5" />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">To Location</label>
-              <select
-                value={to}
-                onChange={(e) => setTo(e.target.value as StockLocationId)}
-                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold text-slate-900"
-              >
-                {STOCK_LOCATIONS.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {/* Toggle between Transfer/Dispatch vs Return from Second Branch */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setMode('transfer')}
+              className={`flex h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold ${
+                mode === 'transfer'
+                  ? 'bg-slate-900 text-white'
+                  : 'border border-slate-200 bg-slate-50 text-slate-600'
+              }`}
+            >
+              <Truck className="h-3.5 w-3.5" />
+              Transfer / Send to Branch 2
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('return_b2')}
+              className={`flex h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold ${
+                mode === 'return_b2'
+                  ? 'bg-amber-600 text-white'
+                  : 'border border-slate-200 bg-slate-50 text-slate-600'
+              }`}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Return from Second Branch
+            </button>
           </div>
 
-          {from === to && (
+          {mode === 'transfer' ? (
+            <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">From Location</label>
+                <select
+                  value={from}
+                  onChange={(e) => setFrom(e.target.value as StockLocationId)}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold text-slate-900"
+                >
+                  {LIVE_STOCK_LOCATIONS.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex h-11 items-center justify-center text-[#146356]">
+                <ArrowRight className="h-5 w-5" />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">To Location</label>
+                <select
+                  value={to}
+                  onChange={(e) => setTo(e.target.value as StockLocationId)}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold text-slate-900"
+                >
+                  {STOCK_LOCATIONS.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.id === 'branch2' ? 'Second Branch (Dispatch Only)' : l.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3">
+              <label className="mb-1.5 block text-xs font-bold text-amber-950">
+                Return items from Second Branch into:
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {LIVE_STOCK_LOCATIONS.map((l) => (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => setReturnTo(l.id)}
+                    className={`h-10 rounded-xl text-xs font-extrabold ${
+                      returnTo === l.id
+                        ? 'bg-amber-600 text-white'
+                        : 'border border-amber-200 bg-white text-amber-900'
+                    }`}
+                  >
+                    {l.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {mode === 'transfer' && from === to && (
             <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
               From aur To alag alag locations select karein.
+            </div>
+          )}
+
+          {mode === 'transfer' && to === 'branch2' && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900">
+              Second Branch live stock total mein count nahi hoga — sirf {LOC_LABEL[from]} se deduct karke Dispatch History mein log hoga.
             </div>
           )}
 
@@ -151,10 +229,11 @@ export function TransfersTab({
             >
               <option value="">Choose product…</option>
               {activeCatalog.map((item) => {
-                const st = item.stockByLocation || { main: 0, godown: 0, branch2: 0 }
+                const m = item.stockByLocation?.main ?? 0
+                const g = item.stockByLocation?.godown ?? 0
                 return (
                   <option key={item.id} value={item.id}>
-                    {item.name} ({item.barcode || item.sku}) — [M:{st.main} G:{st.godown} B2:{st.branch2}]
+                    {item.name} ({item.barcode || item.sku}) — [M:{m} | G:{g}]
                   </option>
                 )
               })}
@@ -163,14 +242,24 @@ export function TransfersTab({
 
           {selectedItem && (
             <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[#F6F4EE] p-3 text-center text-xs">
-              {STOCK_LOCATIONS.map((l) => (
-                <div key={l.id}>
-                  <div className="text-[10px] font-bold uppercase text-slate-500">{l.label}</div>
-                  <div className="tabular-nums text-base font-extrabold text-[#146356]">
-                    {selectedItem.stockByLocation?.[l.id] ?? 0}
-                  </div>
+              <div>
+                <div className="text-[10px] font-bold uppercase text-slate-500">Main Shop (M)</div>
+                <div className="tabular-nums text-base font-extrabold text-emerald-700">
+                  {selectedItem.stockByLocation?.main ?? 0}
                 </div>
-              ))}
+              </div>
+              <div>
+                <div className="text-[10px] font-bold uppercase text-slate-500">Godown (G)</div>
+                <div className="tabular-nums text-base font-extrabold text-sky-700">
+                  {selectedItem.stockByLocation?.godown ?? 0}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-bold uppercase text-slate-500">Live Total</div>
+                <div className="tabular-nums text-base font-extrabold text-[#146356]">
+                  {(selectedItem.stockByLocation?.main ?? 0) + (selectedItem.stockByLocation?.godown ?? 0)}
+                </div>
+              </div>
             </div>
           )}
 
@@ -193,7 +282,7 @@ export function TransfersTab({
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="e.g., Shifted via loader"
+                placeholder={mode === 'return_b2' ? 'e.g., Unsold stock returned' : 'e.g., Sent via loader'}
                 className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
               />
             </div>
@@ -201,11 +290,26 @@ export function TransfersTab({
 
           <button
             type="submit"
-            disabled={!selectedItem || from === to}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#146356] text-sm font-extrabold text-white transition hover:bg-[#0F4E44] disabled:opacity-40"
+            disabled={!selectedItem || (mode === 'transfer' && from === to)}
+            className={`flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-sm font-extrabold text-white transition disabled:opacity-40 ${
+              mode === 'return_b2'
+                ? 'bg-amber-600 hover:bg-amber-700'
+                : 'bg-[#146356] hover:bg-[#0F4E44]'
+            }`}
           >
-            <ArrowLeftRight className="h-4 w-4" />
-            Transfer Stock ({LOC_LABEL[from]} → {LOC_LABEL[to]})
+            {mode === 'return_b2' ? (
+              <>
+                <RotateCcw className="h-4 w-4" />
+                Return to {LOC_LABEL[returnTo]}
+              </>
+            ) : (
+              <>
+                <ArrowLeftRight className="h-4 w-4" />
+                {to === 'branch2'
+                  ? `Dispatch to Second Branch (from ${LOC_LABEL[from]})`
+                  : `Transfer Stock (${LOC_LABEL[from]} → ${LOC_LABEL[to]})`}
+              </>
+            )}
           </button>
         </form>
       )}
@@ -213,11 +317,11 @@ export function TransfersTab({
       {view === 'stock' && (
         <div className="space-y-3">
           <div className="flex gap-1.5 overflow-x-auto">
-            {[{ id: 'all', label: 'All Locations' }, ...STOCK_LOCATIONS].map((loc) => (
+            {[{ id: 'all', label: 'All Live (M+G)' }, ...LIVE_STOCK_LOCATIONS].map((loc) => (
               <button
                 key={loc.id}
                 type="button"
-                onClick={() => setStockFilterLoc(loc.id as StockLocationId | 'all')}
+                onClick={() => setStockFilterLoc(loc.id as 'all' | 'main' | 'godown')}
                 className={`h-8 shrink-0 rounded-full px-3.5 text-xs font-bold ${
                   stockFilterLoc === loc.id
                     ? 'bg-slate-900 text-white'
@@ -231,40 +335,41 @@ export function TransfersTab({
 
           <div className="space-y-2">
             {activeCatalog.map((item) => {
-              const st = item.stockByLocation || { main: 0, godown: 0, branch2: 0 }
-              const total = (st.main || 0) + (st.godown || 0) + (st.branch2 || 0)
+              const m = item.stockByLocation?.main ?? 0
+              const g = item.stockByLocation?.godown ?? 0
+              const total = m + g
+              const threshold = item.lowStockThreshold ?? 3
+              const godownAlert = m <= threshold && g > 0
               return (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3.5"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-bold text-slate-900">{item.name}</div>
                     <div className="font-mono text-[10.5px] text-slate-500">
                       {item.barcode || item.sku}
                     </div>
+                    {godownAlert && (
+                      <div className="mt-1 inline-block rounded-lg bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">
+                        Main Shop mein kam/0 hai, Godown mein {g} pare hain — mangwa lein.
+                      </div>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5 text-[11px] font-bold">
                     {(stockFilterLoc === 'all' || stockFilterLoc === 'main') && (
                       <span className="rounded-lg bg-emerald-50 px-2 py-1 text-emerald-800">
-                        M: {st.main}
+                        M: {m}
                       </span>
                     )}
                     {(stockFilterLoc === 'all' || stockFilterLoc === 'godown') && (
                       <span className="rounded-lg bg-sky-50 px-2 py-1 text-sky-800">
-                        G: {st.godown}
+                        G: {g}
                       </span>
                     )}
-                    {(stockFilterLoc === 'all' || stockFilterLoc === 'branch2') && (
-                      <span className="rounded-lg bg-amber-50 px-2 py-1 text-amber-800">
-                        B2: {st.branch2}
-                      </span>
-                    )}
-                    {stockFilterLoc === 'all' && (
-                      <span className="rounded-lg bg-slate-900 px-2 py-1 text-white">
-                        Σ {total}
-                      </span>
-                    )}
+                    <span className="rounded-lg bg-slate-100 px-2 py-1 text-slate-800">
+                      Σ {total}
+                    </span>
                   </div>
                 </div>
               )
@@ -277,29 +382,44 @@ export function TransfersTab({
         <div className="space-y-2">
           {transfers.length === 0 ? (
             <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
-              <Package className="mx-auto mb-2 h-7 w-7 text-slate-300" />
-              No stock transfers yet.
+              <Package className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+              No stock transfers or Second Branch dispatches recorded yet.
             </div>
           ) : (
-            transfers.map((t) => {
-              const dt = formatDateTime(t.createdAt)
+            transfers.map((tr) => {
+              const dt = formatDateTime(tr.createdAt)
+              const isDispatch = tr.to === 'branch2' || tr.kind === 'dispatch_branch2'
+              const isReturn = tr.from === 'branch2' || tr.kind === 'return_branch2'
               return (
                 <div
-                  key={t.id}
+                  key={tr.id}
                   className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-bold text-slate-900">{t.itemName}</div>
-                    <div className="mt-0.5 text-[11px] font-semibold text-[#146356]">
-                      {LOC_LABEL[t.from]} → {LOC_LABEL[t.to]}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-sm font-bold text-slate-900">{tr.itemName}</span>
+                      {isDispatch && (
+                        <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                          B2 Dispatch
+                        </span>
+                      )}
+                      {isReturn && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          B2 Return
+                        </span>
+                      )}
                     </div>
-                    <div className="mt-0.5 text-[10.5px] text-slate-400">
-                      {dt.full} • {t.actorName} {t.note ? `• ${t.note}` : ''}
+                    <div className="mt-0.5 text-xs font-semibold text-[#146356]">
+                      {LOC_LABEL[tr.from]} → {LOC_LABEL[tr.to]}
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-500">
+                      {dt.full} • By {tr.actorName}
+                      {tr.note ? ` • ${tr.note}` : ''}
                     </div>
                   </div>
-                  <span className="tabular-nums shrink-0 rounded-xl bg-[#E2EFEA] px-3 py-1.5 text-sm font-extrabold text-[#146356]">
-                    {t.qty} pcs
-                  </span>
+                  <div className="tabular-nums shrink-0 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-extrabold text-white">
+                    {tr.qty} pcs
+                  </div>
                 </div>
               )
             })

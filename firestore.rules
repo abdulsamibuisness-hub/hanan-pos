@@ -1,36 +1,52 @@
 rules_version = '2';
 
-// Assumed Data Model (database: hanan-pos-db, Hanan POS v3.2.0):
+// Assumed Data Model (database: hanan-pos-db, Hanan POS v4.0.0 — Phases 1–3 + v3.2.0 backward-compatible):
 // - /users/{userId} (UID): uid (string, immutable), displayName (string <= 100), salesmanName (string <= 80, optional), role ('owner'|'staff'), updatedAt (number) — PII-free
 // - /users_private/{userId} (UID): uid (string, immutable), email (string <= 320, lowercase == verified auth token email), updatedAt (number)
-// - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number), permissions (optional map: canDirectPrint, canAddItems, canEditItems, canDeleteItems, canShareReceipts, canEditSettings, canPrintChaiSlip, canManageProducts, canAccessComplaints, canAccessTransfers, canAccessDadaAbu — each optional bool; canPrintChaiSlip defaults false)
+// - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number), permissions (optional map: canDirectPrint, canAddItems, canEditItems, canDeleteItems, canShareReceipts, canEditSettings, canPrintChaiSlip, canManageProducts, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, canAddScrapExchange — each optional bool; canPrintChaiSlip defaults false)
 // - /config/shop: shopName, shortName, address, phone, urduPolicy, salesmen (list 1..100), showLogoOnReceipt, logoSizePx (int 60..400), ditherThreshold (optional int 0..255), ditherMode (optional 'floyd-steinberg'|'atkinson'|'threshold'), paperWidthMm, marginMm, printerIp, printerPort (int 1..65535), autoCut, openDrawer, requireApprovalBeforePrint (bool), approvalPrintTarget ('owner-computer'|'staff-phone'), updatedAt
 // - /config/logo: logoDataUrl (string 1..500000 matching data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+), updatedAt (number)
+// - /config/owners_allowlist: emails (list 0..3 lowercase valid emails), updatedAt (timestamp ms) — owner-only (never staff-readable)
+// - /config/owners_pins: owners (list 0..3 OwnerAccount maps: id, displayName, email lowercase, optional pinSalt <= 128, optional pinHash <= 128, updatedAt), updatedAt (timestamp ms) — owner-only (never staff-readable)
 // - /access_requests/{uid} (UID): uid (string == docId, 1..128), email (string <= 320, lowercase == verified auth token email), displayName (string 1..100), requestedAt (number), status ('pending'|'approved'|'rejected')
 // - /items/{itemId}: id (string <= 128), name (<= 200), category (<= 80), sku (<= 64), price (number >= 0), createdByUid (immutable), updatedAt (number); optional: barcode (<= 80), purchaseCost (0..100000000), warranty (<= 160), stockByLocation (map keys in main/godown/branch2, each -1000000..1000000), lowStockThreshold (0..100000), hasPhoto (bool), photoUpdatedAt (timestamp ms), deletedAt (null|timestamp ms), deletedBy (<= 80), createdAt (timestamp ms)
 // - /item_photos/{itemId}: itemId (string == docId, 1..128), dataUrl (string 1..100000 matching data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+), updatedAt (timestamp ms)
-// - /receipts/{receiptId}: id, invoiceNumber, createdAt, createdByUid (immutable), customerName (optional <= 120), salesman (<= 80), paymentMethod ('Cash'|'Card'|'Transfer'), items (list 1..200), subtotal, discount, total (== subtotal - discount), status ('Pending Approval'|'Approved'|'Rejected'|'Printed (LAN)'|'Sent to Print'|'Shared'|'Saved'), paperWidthMm, marginMm, note (optional <= 500); optional: profit (-1000000000..1000000000), stockDeducted (bool), advancePaid (0..total), remainingBalance (0..total), balanceSettledAt (null|timestamp ms), balanceSettledMethod ('Cash'|'Card'|'Transfer'), deletedAt (null|timestamp ms, owner-only update), deletedBy (<= 80, owner-only update)
-// - /heldBills/{billId}: id, ownerId (immutable), label (<= 120), customerName (optional null|string <= 120), items (list 0..200, allows optional item fields such as barcode/purchaseCost/isOutsideItem), paymentMethod, salesman, customTotal (optional null|number 0..1000000000), advancePaid (optional null|number 0..1000000000), heldAt (immutable)
+// - /receipts/{receiptId}: id, invoiceNumber, createdAt, createdByUid (immutable), customerName (optional <= 120), salesman (<= 80), paymentMethod ('Cash'|'Card'|'Transfer'), items (list 1..200), subtotal, discount, total (== subtotal - discount), status ('Pending Approval'|'Approved'|'Rejected'|'Printed (LAN)'|'Sent to Print'|'Shared'|'Saved'), paperWidthMm, marginMm, note (optional <= 500); optional: profit (-1000000000..1000000000), stockDeducted (bool), advancePaid (0..total), remainingBalance (0..total), balanceSettledAt (null|timestamp ms), balanceSettledMethod ('Cash'|'Card'|'Transfer'), paidAmount (0..1000000000), paymentBreakdown (list <= 50), scrapItems (list <= 100), scrapCredit (0..1000000000), cashRefundToCustomer (0..1000000000), cashRefundSource (MoneySource), talliedBy (<= 100), talliedAt (null|timestamp ms), approvedBy (<= 100), approvedByOwnerId (<= 128), approvedAt (null|timestamp ms), clearedAt (null|timestamp ms), customerId (<= 128), salesmanId (<= 128), deletedAt (null|timestamp ms, owner-only update), deletedBy (<= 80, owner-only update)
+// - /heldBills/{billId}: id, ownerId (immutable), label (<= 120), customerName (optional null|string <= 120), items (list 0..200, allows optional item fields such as barcode/purchaseCost/isOutsideItem), paymentMethod, salesman, customTotal (optional null|number 0..1000000000), advancePaid (optional null|number 0..1000000000), paymentBreakdown (optional list <= 50), heldAt (immutable)
 // - /stock_movements/{movementId}: id (immutable), itemId, itemName, location ('main'|'godown'|'branch2'), delta (-1000000..1000000), reason ('sale'|'opening'|'adjust'|'transfer-in'|'transfer-out'|'restore'), refId (optional <= 128), note (optional <= 500), actorName (<= 80), createdAt (immutable)
-// - /stock_transfers/{transferId}: id (immutable), itemId, itemName, from ('main'|'godown'|'branch2'), to ('main'|'godown'|'branch2', != from), qty (0<qty<=1000000), note (optional <= 500), actorName (<= 80), createdAt (immutable)
+// - /stock_transfers/{transferId}: id (immutable), itemId, itemName, from ('main'|'godown'|'branch2'), to ('main'|'godown'|'branch2', != from), qty (0<qty<=1000000), kind (optional 'transfer'|'dispatch_branch2'|'return_branch2'), note (optional <= 500), actorName (<= 80), createdAt (immutable)
 // - /outside_udhaar/{entryId}: id (immutable), shopkeeper (<= 120), itemName (<= 200), salePrice (0..100000000), purchaseCost (null|0..100000000), qty (0<qty<=1000000), paymentMode ('Cash'|'Udhaar'), receiptId (optional <= 128), invoiceNumber (optional <= 64), broughtBy (optional <= 80), reason (optional <= 200), settled (bool), settledAt (optional null|timestamp ms), createdAt (immutable)
 // - /dada_abu_entries/{entryId}: id (immutable), direction ('in'|'out'), itemName (<= 200), qty (0<qty<=1000000), rate (null|0..100000000), note (optional <= 500), createdAt (immutable), weekId (optional null|<= 128)
 // - /dada_abu_settlements/{settlementId}: id (immutable), settledAt (immutable), totalIn (0..10000000000), totalOut (0..10000000000), netBalance (-10000000000..10000000000, == totalIn - totalOut), entryCount (int 0..1000, == entriesSnapshot.size()), entriesSnapshot (list <= 1000)
 // - /complaints/{complaintId}: id (immutable), number (<= 64), customerName (<= 120), phone (<= 40), itemName (<= 200), qty (0<qty<=100000), issue ('Breakage'|'Repair'), company (<= 120), isShopBreakage (bool), status ('pending_send'|'sent_company'|'ready'|'delivered'), statusHistory (optional list <= 50), sentDate (optional null|timestamp ms), sentNote (optional null|<= 500), createdAt (immutable), updatedAt (timestamp ms), deletedAt (optional null|timestamp ms)
-// - /daily_expenses/{expenseId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD, <= 16), category ('Chai'|'Food'|'Loader / Rickshaw'|'Utility / Bills'|'Misc'), amount (number > 0 && <= 100000000), note (optional <= 500), addedBy (1..80), createdAt (timestamp ms, immutable), deletedAt (optional null|timestamp ms)
+// - /daily_expenses/{expenseId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD, <= 16), category ('Chai'|'Food'|'Loader / Rickshaw'|'Utility / Bills'|'Misc'), amount (number > 0 && <= 100000000), source (optional MoneySource), trxId (optional <= 128), handledBy (optional <= 100), note (optional <= 500), addedBy (1..80), createdAt (timestamp ms, immutable), deletedAt (optional null|timestamp ms)
 // - /galla_records/{dateKey}: id (== docId, immutable), dateKey (== docId, YYYY-MM-DD, <= 16, immutable), status ('open'|'closed'), openingCash (0..1000000000), openingCountedBy (1..80), openingAt (timestamp ms, immutable), openingNotes (optional map keys in 5000/1000/500/100/50/20/10), closingExpected (optional -1000000000..1000000000), cashWithdrawal (optional 0..1000000000), closingCash (optional -1000000000..1000000000), physicalCash (optional 0..1000000000), difference (optional -1000000000..1000000000), closingCountedBy (optional <= 80), closingAt (optional timestamp ms), closingNotes (optional map keys in 5000/1000/500/100/50/20/10), note (optional <= 500), updatedAt (timestamp ms)
 // - /customer_khata/{customerId}: id (== docId, 1..128, immutable), name (1..120), phone (<= 40), totalUdhaar (0..1000000000), paymentsReceived (0..1000000000), transactions (list <= 1000), createdAt (timestamp ms, immutable), updatedAt (timestamp ms)
+// - /activity_logs/{logId}: id (== docId, 1..128), timestamp (timestamp ms), dateKey (YYYY-MM-DD), actorName (1..100), actorOwnerId (optional <= 128), actionType (1..80), reference (optional <= 160), summary (1..1000) — append-only
+// - /day_locks/{dateKey}: dateKey (== docId, YYYY-MM-DD, immutable), locked (bool), optional: closedByOwnerId (<= 128), closedByOwnerName (<= 100), closedAt (null|timestamp ms), unlockedByOwnerName (<= 100), unlockedAt (null|timestamp ms)
+// - /staff_roster/{staffId}: id (== docId, 1..128, immutable), name (1..100), role ('Salesman'|'Helper / Chhota Larka'|'Godown'|'Other'), active (bool), createdAt (timestamp ms, immutable); optional: phone (<= 40), monthlySalary (0..100000000), leftAt (null|timestamp ms), linkedEmail ('' or valid email <= 320)
+// - /attendance_records/{recordId}: id (== docId, 1..160, immutable), staffId (1..128, immutable), staffName (1..100), dateKey (YYYY-MM-DD, immutable), status ('present'|'late'|'half_day'|'absent'|'leave'), updatedAt (timestamp ms); optional: arrivalTime (<= 20), departureTime (<= 20), note (<= 500), markedBy (<= 100)
+// - /staff_khata/{entryId}: id (== docId, 1..128, immutable), staffId (1..128, immutable), staffName (1..100), dateKey (YYYY-MM-DD), direction ('credit'|'debit'), type (StaffKhataTxType), amount (0<amount<=1000000000), handledBy (1..100), createdAt (timestamp ms, immutable); optional: source (MoneySource), refId (<= 128), note (<= 500)
+// - /daraz_entries/{entryId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD), direction ('in'|'out'), category (DarazCategory), amount (0<amount<=1000000000), handledBy (1..100), createdAt (timestamp ms, immutable); optional: ownerTag (<= 100), note (<= 500), refId (<= 128)
+// - /account_entries/{entryId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD), channel ('bank'|'jazzcash'|'easypaisa'), direction ('in'|'out'), category (AccountTxCategory), amount (0<amount<=1000000000), handledBy (1..100), createdAt (timestamp ms, immutable); optional: trxId (<= 128), ownerTag (<= 100), note (<= 500), refId (<= 128), linkedSource (MoneySource)
+// - /committee_entries/{entryId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD), totalAmount (0<totalAmount<=1000000000, == uparGallaAmount + neecheDarazAmount + accountAmount), uparGallaAmount (0..1000000000), neecheDarazAmount (0..1000000000), handledBy (1..100), createdAt (timestamp ms, immutable); optional: accountChannel (AccountChannel), accountAmount (0..1000000000), trxId (<= 128), note (<= 500)
+// - /scrap_categories/{catId}: id (== docId, 1..128, immutable), name (1..100), defaultRatePerKg (0..1000000), currentRatePerKg (0..1000000)
+// - /scrap_intakes/{intakeId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD), kind ('exchange'|'direct_purchase'), lines (list 1..100), totalWeightKg (0..1000000), totalAmount (0..1000000000), handledBy (1..100), createdAt (timestamp ms, immutable); optional: source (MoneySource), receiptId (<= 128), invoiceNumber (<= 64), customerName (<= 120), note (<= 500), deletedAt (null|timestamp ms)
+// - /scrap_sales/{saleId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD), dealerName (1..120), lines (list 1..100), totals & settlement fields, handledBy (1..100), createdAt (timestamp ms, immutable); optional: linkedTripId (null|<= 128), maalPartyNote (<= 200), cashReceivedSource/extraPaidSource (MoneySource), cashReceivedTrxId (<= 128), settlementLines (list <= 200), note (<= 500), deletedAt (null|timestamp ms)
+// - /maal_trips/{tripId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD), city ('Lahore ka Maal'|'Gujranwala ka Maal'), whoWent (1..100), status ('open'|'closed'), openingCashFlows (list <= 50), topUpCashFlows (list <= 100), vendorPayments (list <= 100), expenses (list <= 100), createdAt (timestamp ms, immutable); optional: companion (<= 100), note (<= 500), scrapEnabled (bool), returnCashFlows (list <= 50), expectedPocketAtClose/actualReturnedTotal/difference, closeNote (<= 500), closedBy (<= 100), closedByOwnerId (<= 128), closedAt (null|timestamp ms), deletedAt (null|timestamp ms)
 //
-// Access Matrix:
+// Access Matrix (isAdmin() = verified hanan4611100@gmail.com OR verified email in /config/owners_allowlist with size <= 3):
 // - /users/{userId}: get/list = isShopMember(); create = isShopMember() && isOwner (role=='staff' unless isAdmin); update = isAdmin() or (isShopMember() && isOwner with role immutable); delete = isAdmin() || (isShopMember() && isOwner)
 // - /users_private/{userId}: get/delete = isOwner or isAdmin; list = isAdmin; create/update = isShopMember() && isOwner (uid immutable, email == verified lowercase token email)
 // - /staff_invites/{email}: get = isAdmin or matching verified lowercase email; list/create/update/delete = isAdmin
 // - /config/shop: get = isShopMember(); list = denied; create = isAdmin; update = isAdmin OR (staffHasPermission('canEditSettings') with salesmen, requireApprovalBeforePrint, approvalPrintTarget unchanged); delete = denied
 // - /config/logo: get = isShopMember(); list = denied; create/update = isAdmin() || staffHasPermission('canEditSettings'); delete = isAdmin()
+// - /config/owners_allowlist: get/list/create/update/delete = isAdmin() (strictly owner-only, never staff-readable)
+// - /config/owners_pins: get/list/create/update/delete = isAdmin() (strictly owner-only, never staff-readable)
 // - /access_requests/{uid}: get = isAdmin() || (hasVerifiedEmail() && auth.uid == uid); list = isAdmin(); create = isAdmin() || (hasVerifiedEmail() && auth.uid == uid, email == verified lowercase token email, status == 'pending'); update = isAdmin() || (hasVerifiedEmail() && auth.uid == uid, current & new status == 'pending', uid/email immutable); delete = isAdmin() || (hasVerifiedEmail() && auth.uid == uid && status == 'pending')
 // - /items/{itemId}: get/list = isShopMember(); create = (isAdmin() || canManageProducts || canAddItems, no deletedAt/deletedBy for non-admin); update = (id/createdByUid immutable, createdAt immutable if present) && (isAdmin() || ((canManageProducts || canEditItems) with deletedAt/deletedBy unchanged) || ((canManageProducts || canDeleteItems) with affectedKeys only deletedAt/deletedBy/updatedAt) || ((canAccessTransfers || canEditItems || canManageProducts) with affectedKeys only stockByLocation/updatedAt) || (isShopMember with affectedKeys only stockByLocation/updatedAt, godown & branch2 unchanged, 0 <= main <= previous main)); delete = isAdmin()
 // - /item_photos/{itemId}: get = isShopMember(); list = false; create = isAdmin() || canManageProducts || canAddItems || canEditItems; update = isAdmin() || canManageProducts || canEditItems; delete = isAdmin() || canManageProducts || canDeleteItems
-// - /receipts/{receiptId}: get/list = isAdmin or (isShopMember & createdByUid == auth.uid); create = isAdmin (any valid status) OR isShopMember (createdByUid == auth.uid, no deletedAt/deletedBy, status in ['Pending Approval','Saved'], 'Shared' if canShareReceipts (default true), plus 'Sent to Print'/'Printed (LAN)' if canDirectPrint); update = isAdmin (immutable id/createdByUid/createdAt/invoiceNumber) OR (isShopMember & createdByUid == auth.uid, not soft-deleted, status-only: may set 'Pending Approval'/'Saved' from 'Saved', set 'Shared' (if canShareReceipts, default true) from 'Saved'/'Shared'/'Printed (LAN)'/'Sent to Print'/'Approved', mark 'Printed (LAN)'/'Sent to Print' ONLY when current status is 'Approved', or mark 'Printed (LAN)' from 'Sent to Print' if canDirectPrint); delete = isAdmin
+// - /receipts/{receiptId}: get/list = isAdmin or (isShopMember & createdByUid == auth.uid); create = isAdmin (any valid status) OR isShopMember (createdByUid == auth.uid, no deletedAt/deletedBy/approvedBy/approvedByOwnerId/approvedAt/talliedBy/talliedAt/clearedAt, status in ['Pending Approval','Saved'], 'Shared' if canShareReceipts (default true), plus 'Sent to Print'/'Printed (LAN)' if canDirectPrint); update = isAdmin (immutable id/createdByUid/createdAt/invoiceNumber) OR (isShopMember & createdByUid == auth.uid, not soft-deleted, status-only: may set 'Pending Approval'/'Saved' from 'Saved', set 'Shared' (if canShareReceipts, default true) from 'Saved'/'Shared'/'Printed (LAN)'/'Sent to Print'/'Approved', mark 'Printed (LAN)'/'Sent to Print' ONLY when current status is 'Approved', or mark 'Printed (LAN)' from 'Sent to Print' if canDirectPrint); delete = isAdmin
 // - /heldBills/{billId}: get/list/update/delete = isAdmin or (isShopMember & ownerId == auth.uid); create = isShopMember (ownerId == auth.uid)
 // - /stock_movements/{movementId}: get/list = isShopMember(); create = isAdmin() || (isShopMember: 'sale' any member, 'transfer-in'/'transfer-out' requires canAccessTransfers, 'opening'/'adjust'/'restore' requires canEditItems or canManageProducts); update/delete = isAdmin()
 // - /stock_transfers/{transferId}: get/list/create = isAdmin() || staffHasPermission('canAccessTransfers'); update/delete = isAdmin()
@@ -41,6 +57,18 @@ rules_version = '2';
 // - /daily_expenses/{expenseId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
 // - /galla_records/{dateKey}: get/list/create/update/delete = isAdmin() (id/dateKey/openingAt immutable on update)
 // - /customer_khata/{customerId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
+// - /activity_logs/{logId}: get/list/create = isAdmin(); update/delete = false (strictly append-only)
+// - /day_locks/{dateKey}: get/list/create/update/delete = isAdmin() (dateKey immutable on update)
+// - /staff_roster/{staffId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
+// - /attendance_records/{recordId}: get/list/create/update/delete = isAdmin() (id/staffId/dateKey immutable on update)
+// - /staff_khata/{entryId}: get/list/create/update/delete = isAdmin() (strictly owner-only; staffName is not globally unique so staff read is withheld for safety; id/staffId/createdAt immutable on update)
+// - /daraz_entries/{entryId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
+// - /account_entries/{entryId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
+// - /committee_entries/{entryId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
+// - /scrap_categories/{catId}: get/list/create/update/delete = isAdmin() (id immutable on update)
+// - /scrap_intakes/{intakeId}: get/list/update/delete = isAdmin(); create = isAdmin() || (staffHasPermission('canAddScrapExchange') && kind == 'exchange' && no deletedAt) (id/createdAt immutable on update)
+// - /scrap_sales/{saleId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
+// - /maal_trips/{tripId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -58,9 +86,19 @@ service cloud.firestore {
         && request.auth.token.email is string;
     }
 
+    function isInOwnersAllowlist(email) {
+      let allowlistPath = /databases/$(database)/documents/config/owners_allowlist;
+      return exists(allowlistPath)
+        && get(allowlistPath).data.get('emails', []) is list
+        && get(allowlistPath).data.get('emails', []).size() <= 3
+        && email in get(allowlistPath).data.get('emails', []);
+    }
+
     function isAdmin() {
-      return hasVerifiedEmail()
-        && request.auth.token.email.lower() == 'hanan4611100@gmail.com';
+      return hasVerifiedEmail() && (
+        request.auth.token.email.lower() == 'hanan4611100@gmail.com'
+        || isInOwnersAllowlist(request.auth.token.email.lower())
+      );
     }
 
     function isShopMember() {
@@ -153,6 +191,14 @@ service cloud.firestore {
         && (!('10' in notes) || (notes['10'] is number && notes['10'] >= 0 && notes['10'] <= 1000000));
     }
 
+    function isValidAccountChannel(ch) {
+      return ch in ['bank', 'jazzcash', 'easypaisa'];
+    }
+
+    function isValidMoneySource(src) {
+      return src in ['upar_galla', 'neeche_daraz', 'bank', 'jazzcash', 'easypaisa'];
+    }
+
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'displayName', 'salesmanName', 'role', 'updatedAt'])
@@ -185,7 +231,9 @@ service cloud.firestore {
           'canManageProducts',
           'canAccessComplaints',
           'canAccessTransfers',
-          'canAccessDadaAbu'
+          'canAccessDadaAbu',
+          'canViewOwnKhata',
+          'canAddScrapExchange'
         ])
         && (!('canDirectPrint' in perms) || perms.canDirectPrint is bool)
         && (!('canAddItems' in perms) || perms.canAddItems is bool)
@@ -197,7 +245,9 @@ service cloud.firestore {
         && (!('canManageProducts' in perms) || perms.canManageProducts is bool)
         && (!('canAccessComplaints' in perms) || perms.canAccessComplaints is bool)
         && (!('canAccessTransfers' in perms) || perms.canAccessTransfers is bool)
-        && (!('canAccessDadaAbu' in perms) || perms.canAccessDadaAbu is bool);
+        && (!('canAccessDadaAbu' in perms) || perms.canAccessDadaAbu is bool)
+        && (!('canViewOwnKhata' in perms) || perms.canViewOwnKhata is bool)
+        && (!('canAddScrapExchange' in perms) || perms.canAddScrapExchange is bool);
     }
 
     function isValidStaffInvite(data, emailDocId) {
@@ -250,6 +300,44 @@ service cloud.firestore {
         && data.logoDataUrl.size() > 0
         && data.logoDataUrl.size() <= 500000
         && data.logoDataUrl.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$')
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidOwnerEmailEntry(email) {
+      return isValidEmail(email) && email == email.lower();
+    }
+
+    function isValidOwnersAllowlist(data) {
+      return data.keys().hasAll(['emails', 'updatedAt'])
+        && data.keys().hasOnly(['emails', 'updatedAt'])
+        && data.emails is list
+        && data.emails.size() <= 3
+        && (data.emails.size() < 1 || isValidOwnerEmailEntry(data.emails[0]))
+        && (data.emails.size() < 2 || isValidOwnerEmailEntry(data.emails[1]))
+        && (data.emails.size() < 3 || isValidOwnerEmailEntry(data.emails[2]))
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidOwnerAccount(o) {
+      return o is map
+        && o.keys().hasAll(['id', 'displayName', 'email', 'updatedAt'])
+        && o.keys().hasOnly(['id', 'displayName', 'email', 'pinSalt', 'pinHash', 'updatedAt'])
+        && o.id is string && o.id.size() > 0 && o.id.size() <= 128
+        && o.displayName is string && o.displayName.size() > 0 && o.displayName.size() <= 100
+        && isValidEmail(o.email) && o.email == o.email.lower()
+        && isValidOptionalString(o, 'pinSalt', 128)
+        && isValidOptionalString(o, 'pinHash', 128)
+        && isValidTimestampMs(o.updatedAt);
+    }
+
+    function isValidOwnersPins(data) {
+      return data.keys().hasAll(['owners', 'updatedAt'])
+        && data.keys().hasOnly(['owners', 'updatedAt'])
+        && data.owners is list
+        && data.owners.size() <= 3
+        && (data.owners.size() < 1 || isValidOwnerAccount(data.owners[0]))
+        && (data.owners.size() < 2 || isValidOwnerAccount(data.owners[1]))
+        && (data.owners.size() < 3 || isValidOwnerAccount(data.owners[2]))
         && isValidTimestampMs(data.updatedAt);
     }
 
@@ -315,6 +403,10 @@ service cloud.firestore {
           'customerName', 'salesman', 'paymentMethod', 'items',
           'subtotal', 'discount', 'total', 'profit', 'stockDeducted',
           'advancePaid', 'remainingBalance', 'balanceSettledAt', 'balanceSettledMethod',
+          'paidAmount', 'paymentBreakdown', 'scrapItems', 'scrapCredit',
+          'cashRefundToCustomer', 'cashRefundSource',
+          'talliedBy', 'talliedAt', 'approvedBy', 'approvedByOwnerId', 'approvedAt', 'clearedAt',
+          'customerId', 'salesmanId',
           'status', 'paperWidthMm', 'marginMm', 'note',
           'deletedAt', 'deletedBy'
         ])
@@ -336,6 +428,20 @@ service cloud.firestore {
         && (!('remainingBalance' in data) || (data.remainingBalance is number && data.remainingBalance >= 0 && data.remainingBalance <= data.total))
         && isValidOptionalNullableTimestampMs(data, 'balanceSettledAt')
         && (!('balanceSettledMethod' in data) || data.balanceSettledMethod in ['Cash', 'Card', 'Transfer'])
+        && (!('paidAmount' in data) || (data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= 1000000000))
+        && (!('paymentBreakdown' in data) || (data.paymentBreakdown is list && data.paymentBreakdown.size() <= 50))
+        && (!('scrapItems' in data) || (data.scrapItems is list && data.scrapItems.size() <= 100))
+        && (!('scrapCredit' in data) || (data.scrapCredit is number && data.scrapCredit >= 0 && data.scrapCredit <= 1000000000))
+        && (!('cashRefundToCustomer' in data) || (data.cashRefundToCustomer is number && data.cashRefundToCustomer >= 0 && data.cashRefundToCustomer <= 1000000000))
+        && (!('cashRefundSource' in data) || isValidMoneySource(data.cashRefundSource))
+        && isValidOptionalString(data, 'talliedBy', 100)
+        && isValidOptionalNullableTimestampMs(data, 'talliedAt')
+        && isValidOptionalString(data, 'approvedBy', 100)
+        && isValidOptionalString(data, 'approvedByOwnerId', 128)
+        && isValidOptionalNullableTimestampMs(data, 'approvedAt')
+        && isValidOptionalNullableTimestampMs(data, 'clearedAt')
+        && isValidOptionalString(data, 'customerId', 128)
+        && isValidOptionalString(data, 'salesmanId', 128)
         && data.status in ['Pending Approval', 'Approved', 'Rejected', 'Printed (LAN)', 'Sent to Print', 'Shared', 'Saved']
         && data.paperWidthMm in [58, 72, 80]
         && data.marginMm is number && data.marginMm >= 0 && data.marginMm <= 20
@@ -346,7 +452,7 @@ service cloud.firestore {
 
     function isValidHeldBill(data) {
       return data.keys().hasAll(['id', 'ownerId', 'label', 'items', 'paymentMethod', 'salesman', 'heldAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'label', 'customerName', 'items', 'paymentMethod', 'salesman', 'customTotal', 'advancePaid', 'heldAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'label', 'customerName', 'items', 'paymentMethod', 'salesman', 'customTotal', 'advancePaid', 'paymentBreakdown', 'heldAt'])
         && data.id is string && data.id.size() > 0 && data.id.size() <= 128
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
         && data.label is string && data.label.size() > 0 && data.label.size() <= 120
@@ -356,6 +462,7 @@ service cloud.firestore {
         && data.salesman is string && data.salesman.size() > 0 && data.salesman.size() <= 80
         && (!('customTotal' in data) || data.customTotal == null || (data.customTotal is number && data.customTotal >= 0 && data.customTotal <= 1000000000))
         && (!('advancePaid' in data) || data.advancePaid == null || (data.advancePaid is number && data.advancePaid >= 0 && data.advancePaid <= 1000000000))
+        && (!('paymentBreakdown' in data) || (data.paymentBreakdown is list && data.paymentBreakdown.size() <= 50))
         && isValidTimestampMs(data.heldAt);
     }
 
@@ -378,7 +485,7 @@ service cloud.firestore {
     function isValidStockTransfer(data) {
       return data.keys().size() <= 20
         && data.keys().hasAll(['id', 'itemId', 'itemName', 'from', 'to', 'qty', 'actorName', 'createdAt'])
-        && data.keys().hasOnly(['id', 'itemId', 'itemName', 'from', 'to', 'qty', 'note', 'actorName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'itemId', 'itemName', 'from', 'to', 'qty', 'kind', 'note', 'actorName', 'createdAt'])
         && data.id is string && data.id.size() > 0 && data.id.size() <= 128
         && data.itemId is string && data.itemId.size() > 0 && data.itemId.size() <= 128
         && data.itemName is string && data.itemName.size() > 0 && data.itemName.size() <= 200
@@ -386,6 +493,7 @@ service cloud.firestore {
         && data.to in ['main', 'godown', 'branch2']
         && data.from != data.to
         && data.qty is number && data.qty > 0 && data.qty <= 1000000
+        && (!('kind' in data) || data.kind in ['transfer', 'dispatch_branch2', 'return_branch2'])
         && isValidOptionalString(data, 'note', 500)
         && data.actorName is string && data.actorName.size() > 0 && data.actorName.size() <= 80
         && isValidTimestampMs(data.createdAt);
@@ -464,12 +572,15 @@ service cloud.firestore {
 
     function isValidDailyExpense(data, expenseId) {
       return data.keys().hasAll(['id', 'dateKey', 'category', 'amount', 'addedBy', 'createdAt'])
-        && data.keys().hasOnly(['id', 'dateKey', 'category', 'amount', 'note', 'addedBy', 'createdAt', 'deletedAt'])
+        && data.keys().hasOnly(['id', 'dateKey', 'category', 'amount', 'source', 'trxId', 'handledBy', 'note', 'addedBy', 'createdAt', 'deletedAt'])
         && data.id is string && data.id.size() > 0 && data.id.size() <= 128
         && data.id == expenseId
         && isValidDateKey(data.dateKey)
         && data.category in ['Chai', 'Food', 'Loader / Rickshaw', 'Utility / Bills', 'Misc']
         && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && (!('source' in data) || isValidMoneySource(data.source))
+        && isValidOptionalString(data, 'trxId', 128)
+        && isValidOptionalString(data, 'handledBy', 100)
         && isValidOptionalString(data, 'note', 500)
         && data.addedBy is string && data.addedBy.size() > 0 && data.addedBy.size() <= 80
         && isValidTimestampMs(data.createdAt)
@@ -517,6 +628,287 @@ service cloud.firestore {
         && data.transactions is list && data.transactions.size() <= 1000
         && isValidTimestampMs(data.createdAt)
         && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidActivityLog(data, logId) {
+      return data.keys().hasAll(['id', 'timestamp', 'dateKey', 'actorName', 'actionType', 'summary'])
+        && data.keys().hasOnly(['id', 'timestamp', 'dateKey', 'actorName', 'actorOwnerId', 'actionType', 'reference', 'summary'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == logId
+        && isValidTimestampMs(data.timestamp)
+        && isValidDateKey(data.dateKey)
+        && data.actorName is string && data.actorName.size() > 0 && data.actorName.size() <= 100
+        && isValidOptionalString(data, 'actorOwnerId', 128)
+        && data.actionType is string && data.actionType.size() > 0 && data.actionType.size() <= 80
+        && isValidOptionalString(data, 'reference', 160)
+        && data.summary is string && data.summary.size() > 0 && data.summary.size() <= 1000;
+    }
+
+    function isValidDayLock(data, dateKeyDoc) {
+      return data.keys().hasAll(['dateKey', 'locked'])
+        && data.keys().hasOnly([
+          'dateKey', 'locked', 'closedByOwnerId', 'closedByOwnerName',
+          'closedAt', 'unlockedByOwnerName', 'unlockedAt'
+        ])
+        && isValidDateKey(data.dateKey)
+        && data.dateKey == dateKeyDoc
+        && data.locked is bool
+        && isValidOptionalString(data, 'closedByOwnerId', 128)
+        && isValidOptionalString(data, 'closedByOwnerName', 100)
+        && isValidOptionalNullableTimestampMs(data, 'closedAt')
+        && isValidOptionalString(data, 'unlockedByOwnerName', 100)
+        && isValidOptionalNullableTimestampMs(data, 'unlockedAt');
+    }
+
+    function isValidStaffMember(data, staffId) {
+      return data.keys().hasAll(['id', 'name', 'role', 'active', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'role', 'active', 'phone',
+          'monthlySalary', 'leftAt', 'createdAt', 'linkedEmail'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == staffId
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.role in ['Salesman', 'Helper / Chhota Larka', 'Godown', 'Other']
+        && data.active is bool
+        && isValidOptionalString(data, 'phone', 40)
+        && (!('monthlySalary' in data) || (data.monthlySalary is number && data.monthlySalary >= 0 && data.monthlySalary <= 100000000))
+        && isValidOptionalNullableTimestampMs(data, 'leftAt')
+        && isValidTimestampMs(data.createdAt)
+        && (!('linkedEmail' in data) || data.linkedEmail == '' || isValidEmail(data.linkedEmail));
+    }
+
+    function isValidAttendanceRecord(data, recordId) {
+      return data.keys().hasAll(['id', 'staffId', 'staffName', 'dateKey', 'status', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'staffId', 'staffName', 'dateKey', 'status',
+          'arrivalTime', 'departureTime', 'note', 'markedBy', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 160
+        && data.id == recordId
+        && data.staffId is string && data.staffId.size() > 0 && data.staffId.size() <= 128
+        && data.staffName is string && data.staffName.size() > 0 && data.staffName.size() <= 100
+        && isValidDateKey(data.dateKey)
+        && data.status in ['present', 'late', 'half_day', 'absent', 'leave']
+        && isValidOptionalString(data, 'arrivalTime', 20)
+        && isValidOptionalString(data, 'departureTime', 20)
+        && isValidOptionalString(data, 'note', 500)
+        && isValidOptionalString(data, 'markedBy', 100)
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidStaffKhataEntry(data, entryId) {
+      return data.keys().hasAll(['id', 'staffId', 'staffName', 'dateKey', 'direction', 'type', 'amount', 'handledBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'staffId', 'staffName', 'dateKey', 'direction', 'type',
+          'amount', 'source', 'refId', 'note', 'handledBy', 'createdAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == entryId
+        && data.staffId is string && data.staffId.size() > 0 && data.staffId.size() <= 128
+        && data.staffName is string && data.staffName.size() > 0 && data.staffName.size() <= 100
+        && isValidDateKey(data.dateKey)
+        && data.direction in ['credit', 'debit']
+        && data.type in [
+          'commission', 'target_bonus', 'salary_credit',
+          'daily_commission_taken', 'target_bonus_taken',
+          'advance', 'salary_payment', 'other_credit', 'other_debit'
+        ]
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && (!('source' in data) || isValidMoneySource(data.source))
+        && isValidOptionalString(data, 'refId', 128)
+        && isValidOptionalString(data, 'note', 500)
+        && data.handledBy is string && data.handledBy.size() > 0 && data.handledBy.size() <= 100
+        && isValidTimestampMs(data.createdAt);
+    }
+
+    function isValidDarazEntry(data, entryId) {
+      return data.keys().hasAll(['id', 'dateKey', 'direction', 'category', 'amount', 'handledBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'dateKey', 'direction', 'category', 'amount',
+          'handledBy', 'ownerTag', 'note', 'refId', 'createdAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == entryId
+        && isValidDateKey(data.dateKey)
+        && data.direction in ['in', 'out']
+        && data.category in [
+          'Shift from Upar Galla', 'Shift to Upar Galla', 'Daily Committee',
+          'Home / Personal Withdrawal', 'Supplier / Maal Payment', 'Shop Expense',
+          'Staff Payment / Advance', 'Account Cash-In / Cash-Out',
+          'Scrap Purchase / Sale', 'Maal Trip Out (Lahore / Gujranwala)',
+          'Maal Trip Return (Lahore / Gujranwala)', 'Other'
+        ]
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && data.handledBy is string && data.handledBy.size() > 0 && data.handledBy.size() <= 100
+        && isValidOptionalString(data, 'ownerTag', 100)
+        && isValidOptionalString(data, 'note', 500)
+        && isValidOptionalString(data, 'refId', 128)
+        && isValidTimestampMs(data.createdAt);
+    }
+
+    function isValidAccountEntry(data, entryId) {
+      return data.keys().hasAll(['id', 'dateKey', 'channel', 'direction', 'category', 'amount', 'handledBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'dateKey', 'channel', 'direction', 'category', 'amount',
+          'trxId', 'handledBy', 'ownerTag', 'note', 'refId', 'linkedSource', 'createdAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == entryId
+        && isValidDateKey(data.dateKey)
+        && isValidAccountChannel(data.channel)
+        && data.direction in ['in', 'out']
+        && data.category in [
+          'Account Opening Balance', 'Bill / Split Payment', 'Biyana / Udhaar Collection',
+          'Expense / Maal Payment', 'Staff Payment', 'Owner Home Withdrawal',
+          'Account <-> Cash Drawer', 'Account Transfer', 'Daily Committee',
+          'Scrap Purchase / Sale', 'Maal Trip Out (Lahore / Gujranwala)',
+          'Maal Trip Return (Lahore / Gujranwala)', 'Other'
+        ]
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && isValidOptionalString(data, 'trxId', 128)
+        && data.handledBy is string && data.handledBy.size() > 0 && data.handledBy.size() <= 100
+        && isValidOptionalString(data, 'ownerTag', 100)
+        && isValidOptionalString(data, 'note', 500)
+        && isValidOptionalString(data, 'refId', 128)
+        && (!('linkedSource' in data) || isValidMoneySource(data.linkedSource))
+        && isValidTimestampMs(data.createdAt);
+    }
+
+    function isValidCommitteeEntry(data, entryId) {
+      return data.keys().hasAll(['id', 'dateKey', 'totalAmount', 'uparGallaAmount', 'neecheDarazAmount', 'handledBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'dateKey', 'totalAmount', 'uparGallaAmount', 'neecheDarazAmount',
+          'accountChannel', 'accountAmount', 'trxId', 'handledBy', 'note', 'createdAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == entryId
+        && isValidDateKey(data.dateKey)
+        && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 1000000000
+        && data.uparGallaAmount is number && data.uparGallaAmount >= 0 && data.uparGallaAmount <= 1000000000
+        && data.neecheDarazAmount is number && data.neecheDarazAmount >= 0 && data.neecheDarazAmount <= 1000000000
+        && (!('accountChannel' in data) || isValidAccountChannel(data.accountChannel))
+        && (!('accountAmount' in data) || (data.accountAmount is number && data.accountAmount >= 0 && data.accountAmount <= 1000000000))
+        && data.totalAmount == data.uparGallaAmount + data.neecheDarazAmount + data.get('accountAmount', 0)
+        && isValidOptionalString(data, 'trxId', 128)
+        && data.handledBy is string && data.handledBy.size() > 0 && data.handledBy.size() <= 100
+        && isValidOptionalString(data, 'note', 500)
+        && isValidTimestampMs(data.createdAt);
+    }
+
+    function isValidScrapCategory(data, catId) {
+      return data.keys().hasAll(['id', 'name', 'defaultRatePerKg', 'currentRatePerKg'])
+        && data.keys().hasOnly(['id', 'name', 'defaultRatePerKg', 'currentRatePerKg'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == catId
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.defaultRatePerKg is number && data.defaultRatePerKg >= 0 && data.defaultRatePerKg <= 1000000
+        && data.currentRatePerKg is number && data.currentRatePerKg >= 0 && data.currentRatePerKg <= 1000000;
+    }
+
+    function isValidScrapIntake(data, intakeId) {
+      return data.keys().hasAll(['id', 'dateKey', 'kind', 'lines', 'totalWeightKg', 'totalAmount', 'handledBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'dateKey', 'kind', 'lines', 'totalWeightKg', 'totalAmount',
+          'source', 'receiptId', 'invoiceNumber', 'customerName',
+          'handledBy', 'note', 'createdAt', 'deletedAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == intakeId
+        && isValidDateKey(data.dateKey)
+        && data.kind in ['exchange', 'direct_purchase']
+        && data.lines is list && data.lines.size() >= 1 && data.lines.size() <= 100
+        && data.totalWeightKg is number && data.totalWeightKg >= 0 && data.totalWeightKg <= 1000000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000000
+        && (!('source' in data) || isValidMoneySource(data.source))
+        && isValidOptionalString(data, 'receiptId', 128)
+        && isValidOptionalString(data, 'invoiceNumber', 64)
+        && isValidOptionalString(data, 'customerName', 120)
+        && data.handledBy is string && data.handledBy.size() > 0 && data.handledBy.size() <= 100
+        && isValidOptionalString(data, 'note', 500)
+        && isValidTimestampMs(data.createdAt)
+        && isValidOptionalNullableTimestampMs(data, 'deletedAt');
+    }
+
+    function isValidScrapSale(data, saleId) {
+      return data.keys().hasAll([
+          'id', 'dateKey', 'dealerName', 'lines',
+          'totalGrossKg', 'totalKaatKg', 'totalVarianceKg',
+          'totalDealAmount', 'totalCostBasis', 'netProfit',
+          'maalPurchaseAmount', 'tripExpenseAmount', 'cashReceivedAmount',
+          'dealerDueAmount', 'extraPaidAmount', 'handledBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'dateKey', 'dealerName', 'lines',
+          'totalGrossKg', 'totalKaatKg', 'totalVarianceKg',
+          'totalDealAmount', 'totalCostBasis', 'netProfit',
+          'linkedTripId', 'maalPurchaseAmount', 'maalPartyNote', 'tripExpenseAmount',
+          'cashReceivedAmount', 'cashReceivedSource', 'cashReceivedTrxId',
+          'dealerDueAmount', 'extraPaidAmount', 'extraPaidSource',
+          'settlementLines', 'handledBy', 'note', 'createdAt', 'deletedAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == saleId
+        && isValidDateKey(data.dateKey)
+        && data.dealerName is string && data.dealerName.size() > 0 && data.dealerName.size() <= 120
+        && data.lines is list && data.lines.size() >= 1 && data.lines.size() <= 100
+        && data.totalGrossKg is number && data.totalGrossKg >= 0 && data.totalGrossKg <= 1000000
+        && data.totalKaatKg is number && data.totalKaatKg >= 0 && data.totalKaatKg <= 1000000
+        && data.totalVarianceKg is number && data.totalVarianceKg >= -1000000 && data.totalVarianceKg <= 1000000
+        && data.totalDealAmount is number && data.totalDealAmount >= 0 && data.totalDealAmount <= 1000000000
+        && data.totalCostBasis is number && data.totalCostBasis >= 0 && data.totalCostBasis <= 1000000000
+        && data.netProfit is number && data.netProfit >= -1000000000 && data.netProfit <= 1000000000
+        && isValidOptionalNullableString(data, 'linkedTripId', 128)
+        && data.maalPurchaseAmount is number && data.maalPurchaseAmount >= 0 && data.maalPurchaseAmount <= 1000000000
+        && isValidOptionalString(data, 'maalPartyNote', 200)
+        && data.tripExpenseAmount is number && data.tripExpenseAmount >= 0 && data.tripExpenseAmount <= 1000000000
+        && data.cashReceivedAmount is number && data.cashReceivedAmount >= 0 && data.cashReceivedAmount <= 1000000000
+        && (!('cashReceivedSource' in data) || isValidMoneySource(data.cashReceivedSource))
+        && isValidOptionalString(data, 'cashReceivedTrxId', 128)
+        && data.dealerDueAmount is number && data.dealerDueAmount >= 0 && data.dealerDueAmount <= 1000000000
+        && data.extraPaidAmount is number && data.extraPaidAmount >= 0 && data.extraPaidAmount <= 1000000000
+        && (!('extraPaidSource' in data) || isValidMoneySource(data.extraPaidSource))
+        && (!('settlementLines' in data) || (data.settlementLines is list && data.settlementLines.size() <= 200))
+        && data.handledBy is string && data.handledBy.size() > 0 && data.handledBy.size() <= 100
+        && isValidOptionalString(data, 'note', 500)
+        && isValidTimestampMs(data.createdAt)
+        && isValidOptionalNullableTimestampMs(data, 'deletedAt');
+    }
+
+    function isValidMaalTrip(data, tripId) {
+      return data.keys().hasAll([
+          'id', 'dateKey', 'city', 'whoWent', 'status',
+          'openingCashFlows', 'topUpCashFlows', 'vendorPayments', 'expenses', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'dateKey', 'city', 'whoWent', 'companion', 'note', 'status', 'scrapEnabled',
+          'openingCashFlows', 'topUpCashFlows', 'vendorPayments', 'expenses',
+          'returnCashFlows', 'expectedPocketAtClose', 'actualReturnedTotal', 'difference',
+          'closeNote', 'closedBy', 'closedByOwnerId', 'closedAt', 'createdAt', 'deletedAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == tripId
+        && isValidDateKey(data.dateKey)
+        && data.city in ['Lahore ka Maal', 'Gujranwala ka Maal']
+        && data.whoWent is string && data.whoWent.size() > 0 && data.whoWent.size() <= 100
+        && isValidOptionalString(data, 'companion', 100)
+        && isValidOptionalString(data, 'note', 500)
+        && data.status in ['open', 'closed']
+        && (!('scrapEnabled' in data) || data.scrapEnabled is bool)
+        && data.openingCashFlows is list && data.openingCashFlows.size() <= 50
+        && data.topUpCashFlows is list && data.topUpCashFlows.size() <= 100
+        && data.vendorPayments is list && data.vendorPayments.size() <= 100
+        && data.expenses is list && data.expenses.size() <= 100
+        && (!('returnCashFlows' in data) || (data.returnCashFlows is list && data.returnCashFlows.size() <= 50))
+        && (!('expectedPocketAtClose' in data) || (data.expectedPocketAtClose is number && data.expectedPocketAtClose >= -1000000000 && data.expectedPocketAtClose <= 1000000000))
+        && (!('actualReturnedTotal' in data) || (data.actualReturnedTotal is number && data.actualReturnedTotal >= 0 && data.actualReturnedTotal <= 1000000000))
+        && (!('difference' in data) || (data.difference is number && data.difference >= -1000000000 && data.difference <= 1000000000))
+        && isValidOptionalString(data, 'closeNote', 500)
+        && isValidOptionalString(data, 'closedBy', 100)
+        && isValidOptionalString(data, 'closedByOwnerId', 128)
+        && isValidOptionalNullableTimestampMs(data, 'closedAt')
+        && isValidTimestampMs(data.createdAt)
+        && isValidOptionalNullableTimestampMs(data, 'deletedAt');
     }
 
     match /users/{userId} {
@@ -593,6 +985,18 @@ service cloud.firestore {
         && isValidShopLogo(request.resource.data)
       );
       allow delete: if configId == 'logo' && isAdmin();
+    }
+
+    match /config/owners_allowlist {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidOwnersAllowlist(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /config/owners_pins {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidOwnersPins(request.resource.data);
+      allow delete: if isAdmin();
     }
 
     match /access_requests/{uid} {
@@ -688,6 +1092,12 @@ service cloud.firestore {
           || (
             (!('deletedAt' in request.resource.data) || request.resource.data.deletedAt == null)
             && !('deletedBy' in request.resource.data)
+            && !('approvedBy' in request.resource.data)
+            && !('approvedByOwnerId' in request.resource.data)
+            && !('approvedAt' in request.resource.data)
+            && !('talliedBy' in request.resource.data)
+            && !('talliedAt' in request.resource.data)
+            && !('clearedAt' in request.resource.data)
           )
         )
         && (
@@ -861,6 +1271,122 @@ service cloud.firestore {
       allow create: if isAdmin() && isValidCustomerKhata(request.resource.data, customerId);
       allow update: if isAdmin()
         && isValidCustomerKhata(request.resource.data, customerId)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    // --- Hanan POS v4.0.0: Append-only Owner Activity Log ---
+    match /activity_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidActivityLog(request.resource.data, logId);
+      allow update, delete: if false;
+    }
+
+    // --- Hanan POS v4.0.0: Phase 1–3 Owner-Only Collections ---
+    match /day_locks/{dateKey} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidDayLock(request.resource.data, dateKey);
+      allow update: if isAdmin()
+        && isValidDayLock(request.resource.data, dateKey)
+        && areImmutableFieldsUnchanged(['dateKey']);
+      allow delete: if isAdmin();
+    }
+
+    match /staff_roster/{staffId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidStaffMember(request.resource.data, staffId);
+      allow update: if isAdmin()
+        && isValidStaffMember(request.resource.data, staffId)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /attendance_records/{recordId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidAttendanceRecord(request.resource.data, recordId);
+      allow update: if isAdmin()
+        && isValidAttendanceRecord(request.resource.data, recordId)
+        && areImmutableFieldsUnchanged(['id', 'staffId', 'dateKey']);
+      allow delete: if isAdmin();
+    }
+
+    // Strictly owner-only: staffName binding is not globally unique (linkedEmail not bound to khata entries).
+    match /staff_khata/{entryId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidStaffKhataEntry(request.resource.data, entryId);
+      allow update: if isAdmin()
+        && isValidStaffKhataEntry(request.resource.data, entryId)
+        && areImmutableFieldsUnchanged(['id', 'staffId', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /daraz_entries/{entryId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidDarazEntry(request.resource.data, entryId);
+      allow update: if isAdmin()
+        && isValidDarazEntry(request.resource.data, entryId)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /account_entries/{entryId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidAccountEntry(request.resource.data, entryId);
+      allow update: if isAdmin()
+        && isValidAccountEntry(request.resource.data, entryId)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /committee_entries/{entryId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidCommitteeEntry(request.resource.data, entryId);
+      allow update: if isAdmin()
+        && isValidCommitteeEntry(request.resource.data, entryId)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /scrap_categories/{catId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidScrapCategory(request.resource.data, catId);
+      allow update: if isAdmin()
+        && isValidScrapCategory(request.resource.data, catId)
+        && areImmutableFieldsUnchanged(['id']);
+      allow delete: if isAdmin();
+    }
+
+    match /scrap_intakes/{intakeId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidScrapIntake(request.resource.data, intakeId)
+        && (
+          isAdmin()
+          || (
+            staffHasPermission('canAddScrapExchange')
+            && request.resource.data.kind == 'exchange'
+            && (!('deletedAt' in request.resource.data) || request.resource.data.deletedAt == null)
+          )
+        );
+      allow update: if isAdmin()
+        && isValidScrapIntake(request.resource.data, intakeId)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /scrap_sales/{saleId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidScrapSale(request.resource.data, saleId);
+      allow update: if isAdmin()
+        && isValidScrapSale(request.resource.data, saleId)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /maal_trips/{tripId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidMaalTrip(request.resource.data, tripId);
+      allow update: if isAdmin()
+        && isValidMaalTrip(request.resource.data, tripId)
         && areImmutableFieldsUnchanged(['id', 'createdAt']);
       allow delete: if isAdmin();
     }

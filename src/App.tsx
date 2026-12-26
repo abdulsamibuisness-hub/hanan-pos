@@ -20,7 +20,9 @@ import { Sidebar } from './components/Sidebar'
 import { AccessRequestsModal } from './components/modals/AccessRequestsModal'
 import { ApprovalsModal } from './components/modals/ApprovalsModal'
 import { ChaiSlipModal } from './components/modals/ChaiSlipModal'
+import { CloseDayModal } from './components/modals/CloseDayModal'
 import type { OutsideItemPayload } from './components/modals/OutsideItemModal'
+import { OwnerPinModal, type VerifiedOwner } from './components/modals/OwnerPinModal'
 import { PinLockModal } from './components/modals/PinLockModal'
 import { PrintQueueModal } from './components/modals/PrintQueueModal'
 import { ReceiptPreviewModal } from './components/modals/ReceiptPreviewModal'
@@ -69,19 +71,38 @@ import { ditherImageToMonochrome } from './lib/dithering'
 import { checkLanPrinterStatus, printRawBytesToLan, printViaLanOrFallback } from './lib/escpos'
 import { buildRasterEscPosFromNode } from './lib/escposRaster'
 import { auth, db, signInWithGooglePopup, signOutFirebase } from './lib/firebase'
+import {
+  calculateUparGallaExpected,
+  getAccountBalances,
+  getDarazRunningBalance,
+  mergeLegacySalesmenIntoRoster,
+} from './lib/financeHelpers'
 import { formatInvoiceNumber, generateId, getPktDateKey, isSameLocalDay, startOfPktDay } from './lib/format'
 import {
   calcProfitCommission,
   calcTargetBonus,
   exportCsvExcel,
   loadAllModulesData,
+  saveAccountEntries,
+  saveActivityLogs,
+  saveAttendanceRecords,
+  saveCommitteeEntries,
   saveComplaints,
   saveCustomerKhata,
   saveDadaAbuEntries,
   saveDadaAbuSettlements,
   saveDailyExpenses,
+  saveDarazEntries,
+  saveDayLocks,
   saveGallaRecords,
+  saveMaalTrips,
   saveOutsideEntries,
+  saveOwnersConfig,
+  saveScrapCategories,
+  saveScrapIntakes,
+  saveScrapSales,
+  saveStaffKhataEntries,
+  saveStaffRoster,
   saveStockMovements,
   saveStockTransfers,
   triggerFileDownload,
@@ -97,6 +118,7 @@ import {
 import { playApprovalChime, printReceiptFromComputer } from './lib/printWindow'
 import { shareReceiptImage } from './lib/receiptExport'
 import { DEFAULT_SETTINGS } from './lib/seedData'
+import { DEFAULT_SCRAP_CATEGORIES } from './lib/scrapHelpers'
 import {
   loadAllData,
   saveDraft,
@@ -105,7 +127,10 @@ import {
   saveReceipts,
   saveSettings,
 } from './lib/storage'
+import { buildNightlyWhatsAppText, openNightlyWhatsApp } from './lib/whatsappSummary'
 import { collection, deleteDoc, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore'
+import { AccountsTab } from './tabs/AccountsTab'
+import { ActivityLogTab } from './tabs/ActivityLogTab'
 import { ComplaintsTab } from './tabs/ComplaintsTab'
 import { CustomerKhataTab } from './tabs/CustomerKhataTab'
 import { DadaAbuTab } from './tabs/DadaAbuTab'
@@ -113,33 +138,53 @@ import { DashboardTab } from './tabs/DashboardTab'
 import { ExpensesTab } from './tabs/ExpensesTab'
 import { GallaTab } from './tabs/GallaTab'
 import { ItemsTab } from './tabs/ItemsTab'
+import { MaalTripsTab } from './tabs/MaalTripsTab'
 import { OutsideKhataTab } from './tabs/OutsideKhataTab'
 import { ReceiptsTab } from './tabs/ReceiptsTab'
 import { RegisterTab, type StaffHistoryDay } from './tabs/RegisterTab'
+import { ScrapTab } from './tabs/ScrapTab'
 import { SettingsTab } from './tabs/SettingsTab'
+import { StaffAttendanceTab } from './tabs/StaffAttendanceTab'
+import { StaffKhataTab } from './tabs/StaffKhataTab'
 import { TransfersTab } from './tabs/TransfersTab'
 import { TrashTab } from './tabs/TrashTab'
 import type {
   AccessRequest,
+  AccountEntry,
+  ActivityLogEntry,
+  AttendanceRecord,
   CartItem,
   CatalogItem,
   CloudRole,
+  CommitteeEntry,
   Complaint,
   ComplaintStatus,
   CustomerKhataEntry,
   DadaAbuEntry,
   DadaAbuWeekSettlement,
   DailyExpense,
+  DarazEntry,
+  DayLockRecord,
   GallaRecord,
   HeldBill,
+  MaalTrip,
+  MaalTripCashFlow,
+  MoneySource,
   OutsideEntry,
+  OwnerAccount,
+  PaymentEntry,
   PaymentMethod,
   PrinterStatus,
   PrintJob,
   Receipt,
   ReceiptStatus,
+  ScrapCategory,
+  ScrapDealerSale,
+  ScrapIntakeRecord,
   ShopSettings,
   StaffInvite,
+  StaffKhataEntry,
+  StaffMember,
   StaffPermissions,
   StockLocationId,
   StockMovement,
@@ -178,6 +223,27 @@ export function App() {
   const [dailyExpenses, setDailyExpenses] = useState<DailyExpense[]>([])
   const [gallaRecords, setGallaRecords] = useState<GallaRecord[]>([])
   const [customerKhata, setCustomerKhata] = useState<CustomerKhataEntry[]>([])
+  // Phase 1-3 state
+  const [staffRoster, setStaffRoster] = useState<StaffMember[]>([])
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([])
+  const [staffKhataEntries, setStaffKhataEntries] = useState<StaffKhataEntry[]>([])
+  const [darazEntries, setDarazEntries] = useState<DarazEntry[]>([])
+  const [accountEntries, setAccountEntries] = useState<AccountEntry[]>([])
+  const [committeeEntries, setCommitteeEntries] = useState<CommitteeEntry[]>([])
+  const [ownersConfig, setOwnersConfig] = useState<OwnerAccount[]>([])
+  const [dayLocks, setDayLocks] = useState<DayLockRecord[]>([])
+  const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([])
+  const [scrapCategories, setScrapCategories] = useState<ScrapCategory[]>(DEFAULT_SCRAP_CATEGORIES)
+  const [scrapIntakes, setScrapIntakes] = useState<ScrapIntakeRecord[]>([])
+  const [scrapSales, setScrapSales] = useState<ScrapDealerSale[]>([])
+  const [maalTrips, setMaalTrips] = useState<MaalTrip[]>([])
+  const [closeDayOpen, setCloseDayOpen] = useState(false)
+  const [scrapLinkTripId, setScrapLinkTripId] = useState<string | null>(null)
+  const [ownerPinPrompt, setOwnerPinPrompt] = useState<{
+    title: string
+    subtitle?: string
+    onConfirm: (owner: VerifiedOwner) => void
+  } | null>(null)
   const catalogRef = useRef<CatalogItem[]>([])
   const complaintsRef = useRef<Complaint[]>([])
   const customerKhataRef = useRef<CustomerKhataEntry[]>([])
@@ -328,6 +394,7 @@ export function App() {
   const canAccessComplaints = isOwnerCloud || (isStaff && staffPermissions.canAccessComplaints)
   const canAccessTransfers = isOwnerCloud || (isStaff && staffPermissions.canAccessTransfers)
   const canAccessDadaAbu = isOwnerCloud || (isStaff && staffPermissions.canAccessDadaAbu)
+  const canViewOwnKhata = isOwnerCloud || (isStaff && Boolean(staffPermissions.canViewOwnKhata))
   const staffNeedsApproval = cloudRole === 'staff' && !staffPermissions.canDirectPrint
   void canManageProducts
 
@@ -353,6 +420,19 @@ export function App() {
       setDailyExpenses(mod.dailyExpenses)
       setGallaRecords(mod.gallaRecords)
       setCustomerKhata(mod.customerKhata)
+      setStaffRoster(mergeLegacySalesmenIntoRoster(mod.staffRoster, data.settings.salesmen || []))
+      setAttendanceRecords(mod.attendanceRecords)
+      setStaffKhataEntries(mod.staffKhataEntries)
+      setDarazEntries(mod.darazEntries)
+      setAccountEntries(mod.accountEntries)
+      setCommitteeEntries(mod.committeeEntries)
+      setOwnersConfig(mod.ownersConfig)
+      setDayLocks(mod.dayLocks)
+      setActivityLogs(mod.activityLogs)
+      setScrapCategories(mod.scrapCategories)
+      setScrapIntakes(mod.scrapIntakes)
+      setScrapSales(mod.scrapSales)
+      setMaalTrips(mod.maalTrips)
       if (data.draft) {
         setCart(data.draft.items || [])
         setCustomerName(data.draft.customerName || '')
@@ -799,6 +879,49 @@ export function App() {
     if (!hydrated) return
     void saveCustomerKhata(customerKhata)
   }, [customerKhata, hydrated])
+
+  useEffect(() => { if (hydrated) void saveStaffRoster(staffRoster) }, [staffRoster, hydrated])
+  useEffect(() => { if (hydrated) void saveAttendanceRecords(attendanceRecords) }, [attendanceRecords, hydrated])
+  useEffect(() => { if (hydrated) void saveStaffKhataEntries(staffKhataEntries) }, [staffKhataEntries, hydrated])
+  useEffect(() => { if (hydrated) void saveDarazEntries(darazEntries) }, [darazEntries, hydrated])
+  useEffect(() => { if (hydrated) void saveAccountEntries(accountEntries) }, [accountEntries, hydrated])
+  useEffect(() => { if (hydrated) void saveCommitteeEntries(committeeEntries) }, [committeeEntries, hydrated])
+  useEffect(() => { if (hydrated) void saveOwnersConfig(ownersConfig) }, [ownersConfig, hydrated])
+  useEffect(() => { if (hydrated) void saveDayLocks(dayLocks) }, [dayLocks, hydrated])
+  useEffect(() => { if (hydrated) void saveActivityLogs(activityLogs) }, [activityLogs, hydrated])
+  useEffect(() => { if (hydrated) void saveScrapCategories(scrapCategories) }, [scrapCategories, hydrated])
+  useEffect(() => { if (hydrated) void saveScrapIntakes(scrapIntakes) }, [scrapIntakes, hydrated])
+  useEffect(() => { if (hydrated) void saveScrapSales(scrapSales) }, [scrapSales, hydrated])
+  useEffect(() => { if (hydrated) void saveMaalTrips(maalTrips) }, [maalTrips, hydrated])
+
+  // Append-only Owner Activity Log helper
+  const logActivity = useCallback(
+    (actionType: string, summary: string, actorName?: string, reference?: string, actorOwnerId?: string) => {
+      const now = Date.now()
+      const entry: ActivityLogEntry = {
+        id: generateId('log'),
+        timestamp: now,
+        dateKey: getPktDateKey(now),
+        actorName: actorName || userRef.current?.displayName || 'Owner',
+        actorOwnerId,
+        actionType,
+        reference,
+        summary,
+      }
+      setActivityLogs((prev) => [entry, ...prev].slice(0, 1500))
+      if (userRef.current && roleRef.current === 'owner') {
+        const clean = Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== undefined))
+        void setDoc(doc(db, 'activity_logs', entry.id), clean).catch(() => {})
+      }
+    },
+    [],
+  )
+
+  const isDateLocked = useCallback(
+    (dateKey: string) => Boolean(dayLocks.find((d) => d.dateKey === dateKey)?.locked),
+    [dayLocks],
+  )
+  void isDateLocked
 
   // Keep valid salesman selected; lock strictly to assignedSalesman for staff
   useEffect(() => {
@@ -1595,31 +1718,48 @@ export function App() {
   )
 
   const handleSettleReceiptBalance = useCallback(
-    (receipt: Receipt, method: PaymentMethod) => {
+    (receipt: Receipt, method: PaymentMethod, splitEntries?: PaymentEntry[]) => {
       const settledAt = Date.now()
+      const existingBreakdown = receipt.paymentBreakdown || []
+      const newEntries = splitEntries && splitEntries.length > 0 ? splitEntries : []
+      const combined = newEntries.length > 0 ? [...existingBreakdown, ...newEntries] : existingBreakdown
+      const addedTotal = newEntries.reduce((s, p) => s + Math.max(0, Math.round(p.amount || 0)), 0)
+      const prevDue = Math.max(0, receipt.remainingBalance ?? 0)
+      const nextDue = newEntries.length > 0 ? Math.max(0, prevDue - addedTotal) : 0
+      const isCleared = nextDue <= 0
       setReceipts((prev) =>
         prev.map((r) =>
           r.id === receipt.id
             ? {
                 ...r,
-                remainingBalance: 0,
-                balanceSettledAt: settledAt,
-                balanceSettledMethod: method,
+                paymentBreakdown: combined.length > 0 ? combined : r.paymentBreakdown,
+                remainingBalance: nextDue,
+                balanceSettledAt: isCleared ? settledAt : r.balanceSettledAt,
+                balanceSettledMethod: isCleared ? method : r.balanceSettledMethod,
+                clearedAt: isCleared ? settledAt : r.clearedAt,
               }
             : r,
         ),
       )
-      if (userRef.current && roleRef.current === 'owner') {
+      if (isCleared && userRef.current && roleRef.current === 'owner') {
         void settleCloudReceiptBalance(receipt.id, method).catch(() => {
           showToast('Could not sync balance settlement to cloud.', 'error')
         })
       }
+      logActivity(
+        'Biyana Settlement',
+        `${receipt.invoiceNumber}: paid ${addedTotal > 0 ? addedTotal : prevDue} (${method}) — ${isCleared ? 'CLEARED 100%' : `Rem ${nextDue}`}`,
+        userRef.current?.displayName || 'Owner',
+        receipt.invoiceNumber,
+      )
       showToast(
-        `Balance settled for ${receipt.invoiceNumber} via ${method === 'Cash' ? 'Cash' : 'Account'}!`,
+        isCleared
+          ? `Balance cleared for ${receipt.invoiceNumber}!`
+          : `Partial payment recorded — remaining Rs. ${nextDue}`,
         'success',
       )
     },
-    [showToast],
+    [logActivity, showToast],
   )
 
   const handleSaveBill = useCallback(() => {
@@ -1665,42 +1805,91 @@ export function App() {
     [receipts],
   )
 
+  const handleTallyReceipt = useCallback(
+    (receipt: Receipt) => {
+      const now = Date.now()
+      const actor = userRef.current?.displayName || 'Owner'
+      setReceipts((prev) =>
+        prev.map((r) => (r.id === receipt.id ? { ...r, talliedBy: actor, talliedAt: now } : r)),
+      )
+      logActivity('Bill Tally', `Tallied ${receipt.salesman}'s pending bill (${receipt.items.length} lines)`, actor, receipt.invoiceNumber)
+      showToast(`Tallied ${receipt.salesman}'s bill!`, 'success')
+    },
+    [logActivity, showToast],
+  )
+
   const handleApproveAndPrint = useCallback(
     async (receipt: Receipt) => {
-      const approvedReceipt: Receipt = { ...receipt, status: 'Approved' }
-      setReceipts((prev) =>
-        prev.map((r) => (r.id === receipt.id ? approvedReceipt : r)),
-      )
-      if (userRef.current && roleRef.current === 'owner') {
-        void updateCloudReceiptStatus(receipt.id, 'Approved').catch(() => {})
-      }
-
-      if (settingsRef.current.approvalPrintTarget === 'staff-phone') {
-        showToast(`Approved ${receipt.salesman}'s bill — staff phone will auto-print!`, 'success')
-        return
-      }
-
-      if (Capacitor.isNativePlatform()) {
-        enqueuePrintJob(approvedReceipt)
-      } else {
-        printReceiptFromComputer(approvedReceipt, settingsRef.current)
-        showToast(`Approved & printing ${receipt.salesman}'s bill (${receipt.invoiceNumber})!`, 'success')
-      }
+      setOwnerPinPrompt({
+        title: 'Approve & Print Bill',
+        subtitle: `Enter Owner 4-digit PIN to approve ${receipt.salesman}'s bill (${receipt.invoiceNumber})`,
+        onConfirm: (owner) => {
+          setOwnerPinPrompt(null)
+          const approvedReceipt: Receipt = {
+            ...receipt,
+            status: 'Approved',
+            approvedBy: owner.ownerName,
+            approvedByOwnerId: owner.ownerId,
+            approvedAt: owner.timestamp,
+          }
+          setReceipts((prev) =>
+            prev.map((r) => (r.id === receipt.id ? approvedReceipt : r)),
+          )
+          if (userRef.current && roleRef.current === 'owner') {
+            void updateCloudReceiptStatus(receipt.id, 'Approved').catch(() => {})
+          }
+          logActivity(
+            'Bill Approve',
+            `Approved & printed ${receipt.salesman}'s bill (Rs. ${receipt.total})`,
+            owner.ownerName,
+            receipt.invoiceNumber,
+            owner.ownerId,
+          )
+          if (settingsRef.current.approvalPrintTarget === 'staff-phone') {
+            showToast(`Approved by ${owner.ownerName} — staff phone will auto-print!`, 'success')
+            return
+          }
+          if (Capacitor.isNativePlatform()) {
+            enqueuePrintJob(approvedReceipt)
+          } else {
+            printReceiptFromComputer(approvedReceipt, settingsRef.current)
+            showToast(`Approved by ${owner.ownerName} & printing ${receipt.invoiceNumber}!`, 'success')
+          }
+        },
+      })
     },
-    [enqueuePrintJob, showToast],
+    [enqueuePrintJob, logActivity, showToast],
   )
 
   const handleApproveOnly = useCallback(
     (receipt: Receipt) => {
-      setReceipts((prev) =>
-        prev.map((r) => (r.id === receipt.id ? { ...r, status: 'Approved' } : r)),
-      )
-      if (userRef.current && roleRef.current === 'owner') {
-        void updateCloudReceiptStatus(receipt.id, 'Approved').catch(() => {})
-      }
-      showToast(`Approved ${receipt.salesman}'s bill (${receipt.invoiceNumber})`, 'success')
+      setOwnerPinPrompt({
+        title: 'Approve Bill (No Print)',
+        subtitle: `Enter Owner 4-digit PIN to approve ${receipt.invoiceNumber}`,
+        onConfirm: (owner) => {
+          setOwnerPinPrompt(null)
+          setReceipts((prev) =>
+            prev.map((r) =>
+              r.id === receipt.id
+                ? { ...r, status: 'Approved', approvedBy: owner.ownerName, approvedByOwnerId: owner.ownerId, approvedAt: owner.timestamp }
+                : r,
+            ),
+          )
+          if (userRef.current && roleRef.current === 'owner') {
+            void updateCloudReceiptStatus(receipt.id, 'Approved').catch(() => {})
+          }
+          logActivity(
+            'Bill Approve',
+            `Approved ${receipt.salesman}'s bill without print (Rs. ${receipt.total})`,
+            owner.ownerName,
+            receipt.invoiceNumber,
+            owner.ownerId,
+          )
+          showToast(`Approved by ${owner.ownerName} (${receipt.invoiceNumber})`, 'success')
+        },
+      })
     },
-    [showToast],
+    [logActivity, showToast],
   )
 
   const handleRejectReceipt = useCallback(
@@ -2247,6 +2436,345 @@ export function App() {
     [showToast],
   )
 
+  // --- Phase 1-3 Handlers ---
+  const handleSaveStaffMember = useCallback(
+    (member: StaffMember) => {
+      setStaffRoster((prev) => {
+        const exists = prev.some((s) => s.id === member.id)
+        return exists ? prev.map((s) => (s.id === member.id ? member : s)) : [member, ...prev]
+      })
+      if (member.role === 'Salesman' && member.active) {
+        setSettings((prev) =>
+          prev.salesmen.some((s) => s.toLowerCase() === member.name.toLowerCase())
+            ? prev
+            : { ...prev, salesmen: [...prev.salesmen, member.name] },
+        )
+      }
+      logActivity('Staff Update', `${member.name} (${member.role}) — ${member.active ? 'Active' : 'Left / Archived'}`, userRef.current?.displayName || 'Owner', member.id)
+    },
+    [logActivity],
+  )
+
+  const handleMarkAttendance = useCallback((record: AttendanceRecord) => {
+    setAttendanceRecords((prev) => {
+      const exists = prev.some((r) => r.id === record.id)
+      return exists ? prev.map((r) => (r.id === record.id ? record : r)) : [record, ...prev]
+    })
+  }, [])
+
+  const handleAddStaffKhataEntry = useCallback(
+    (entry: StaffKhataEntry) => {
+      setStaffKhataEntries((prev) => [entry, ...prev])
+      if (entry.direction === 'debit' && entry.source === 'neeche_daraz') {
+        setDarazEntries((prev) => [
+          {
+            id: generateId('drz'),
+            dateKey: entry.dateKey,
+            direction: 'out',
+            category: 'Staff Payment / Advance',
+            amount: entry.amount,
+            handledBy: entry.handledBy,
+            refId: entry.id,
+            note: `${entry.staffName} — ${entry.type}`,
+            createdAt: Date.now(),
+          },
+          ...prev,
+        ])
+      } else if (entry.direction === 'debit' && entry.source && entry.source !== 'upar_galla') {
+        setAccountEntries((prev) => [
+          {
+            id: generateId('acc'),
+            dateKey: entry.dateKey,
+            channel: entry.source as 'bank' | 'jazzcash' | 'easypaisa',
+            direction: 'out',
+            category: 'Staff Payment',
+            amount: entry.amount,
+            handledBy: entry.handledBy,
+            refId: entry.id,
+            note: `${entry.staffName} — ${entry.type}`,
+            createdAt: Date.now(),
+          },
+          ...prev,
+        ])
+      }
+      logActivity('Staff Khata', `${entry.staffName}: ${entry.direction} Rs.${entry.amount} (${entry.type})`, entry.handledBy, entry.id)
+    },
+    [logActivity],
+  )
+
+  const handleAddDarazEntry = useCallback(
+    (entry: DarazEntry) => {
+      setDarazEntries((prev) => [entry, ...prev])
+      logActivity('Neeche Daraz', `${entry.direction.toUpperCase()} Rs.${entry.amount} (${entry.category})`, entry.handledBy, entry.id)
+    },
+    [logActivity],
+  )
+
+  const handleAddAccountEntry = useCallback(
+    (entry: AccountEntry) => {
+      setAccountEntries((prev) => [entry, ...prev])
+      logActivity('Account Ledger', `${entry.channel} ${entry.direction.toUpperCase()} Rs.${entry.amount} (${entry.category})`, entry.handledBy, entry.trxId || entry.id)
+    },
+    [logActivity],
+  )
+
+  const handleAddCommitteeEntry = useCallback(
+    (entry: CommitteeEntry) => {
+      setCommitteeEntries((prev) => [entry, ...prev])
+      logActivity('Daily Committee', `Total Rs.${entry.totalAmount} (Upar ${entry.uparGallaAmount} / Daraz ${entry.neecheDarazAmount})`, entry.handledBy, entry.id)
+    },
+    [logActivity],
+  )
+
+  const handleSaveOwners = useCallback(
+    (next: OwnerAccount[]) => {
+      setOwnersConfig(next)
+      logActivity('Owners Config', `Updated Main Owners list (${next.length}/3 configured)`, userRef.current?.displayName || 'Owner')
+    },
+    [logActivity],
+  )
+
+  const handleFinalizeCloseDay = useCallback(
+    (params: {
+      dateKey: string
+      closingExpected: number
+      cashWithdrawal: number
+      closingCash: number
+      physicalCash?: number
+      difference?: number
+      closingNotes?: import('./types').NoteBreakdown
+      closingCountedBy: string
+      ownerId: string
+      ownerName: string
+    }) => {
+      const now = Date.now()
+      const existing = gallaRecords.find((r) => r.dateKey === params.dateKey)
+      const gallaRec: GallaRecord = {
+        id: params.dateKey,
+        dateKey: params.dateKey,
+        status: 'closed',
+        openingCash: existing?.openingCash ?? 0,
+        openingCountedBy: existing?.openingCountedBy ?? params.closingCountedBy,
+        openingAt: existing?.openingAt ?? now,
+        closingExpected: params.closingExpected,
+        cashWithdrawal: params.cashWithdrawal,
+        closingCash: params.closingCash,
+        physicalCash: params.physicalCash,
+        difference: params.difference,
+        closingNotes: params.closingNotes,
+        closingCountedBy: params.closingCountedBy,
+        closingAt: now,
+        updatedAt: now,
+      }
+      handleSaveGallaRecord(gallaRec)
+      setDayLocks((prev) => {
+        const nextLock: DayLockRecord = {
+          dateKey: params.dateKey,
+          locked: true,
+          closedByOwnerId: params.ownerId,
+          closedByOwnerName: params.ownerName,
+          closedAt: now,
+        }
+        return prev.some((d) => d.dateKey === params.dateKey)
+          ? prev.map((d) => (d.dateKey === params.dateKey ? nextLock : d))
+          : [nextLock, ...prev]
+      })
+      logActivity('Day Close / Lock', `Closed & locked ${params.dateKey} (Closing Rs.${params.closingCash})`, params.ownerName, params.dateKey, params.ownerId)
+      showToast(`Day ${params.dateKey} closed & locked by ${params.ownerName}!`, 'success')
+    },
+    [gallaRecords, handleSaveGallaRecord, logActivity, showToast],
+  )
+
+  const handleSaveScrapCategories = useCallback((cats: ScrapCategory[]) => {
+    setScrapCategories(cats)
+  }, [])
+
+  const handleAddScrapIntake = useCallback(
+    (rec: ScrapIntakeRecord) => {
+      setScrapIntakes((prev) => [rec, ...prev])
+      if (rec.kind === 'direct_purchase' && rec.source === 'neeche_daraz') {
+        handleAddDarazEntry({
+          id: generateId('drz'),
+          dateKey: rec.dateKey,
+          direction: 'out',
+          category: 'Scrap Purchase / Sale',
+          amount: rec.totalAmount,
+          handledBy: rec.handledBy,
+          refId: rec.id,
+          note: `Direct Scrap Buy (${rec.totalWeightKg}kg)`,
+          createdAt: Date.now(),
+        })
+      } else if (rec.kind === 'direct_purchase' && rec.source && rec.source !== 'upar_galla') {
+        handleAddAccountEntry({
+          id: generateId('acc'),
+          dateKey: rec.dateKey,
+          channel: rec.source as 'bank' | 'jazzcash' | 'easypaisa',
+          direction: 'out',
+          category: 'Scrap Purchase / Sale',
+          amount: rec.totalAmount,
+          handledBy: rec.handledBy,
+          refId: rec.id,
+          note: `Direct Scrap Buy (${rec.totalWeightKg}kg)`,
+          createdAt: Date.now(),
+        })
+      }
+      logActivity('Scrap Intake', `${rec.kind}: ${rec.totalWeightKg}kg (Rs.${rec.totalAmount})`, rec.handledBy, rec.id)
+    },
+    [handleAddAccountEntry, handleAddDarazEntry, logActivity],
+  )
+
+  const handleAddScrapDealerSale = useCallback(
+    (sale: ScrapDealerSale) => {
+      setScrapSales((prev) => [sale, ...prev])
+      if (sale.cashReceivedAmount > 0 && sale.cashReceivedSource === 'neeche_daraz') {
+        handleAddDarazEntry({
+          id: generateId('drz'),
+          dateKey: sale.dateKey,
+          direction: 'in',
+          category: 'Scrap Purchase / Sale',
+          amount: sale.cashReceivedAmount,
+          handledBy: sale.handledBy,
+          refId: sale.id,
+          note: `Scrap Sale cash from ${sale.dealerName}`,
+          createdAt: Date.now(),
+        })
+      } else if (sale.cashReceivedAmount > 0 && sale.cashReceivedSource && sale.cashReceivedSource !== 'upar_galla') {
+        handleAddAccountEntry({
+          id: generateId('acc'),
+          dateKey: sale.dateKey,
+          channel: sale.cashReceivedSource as 'bank' | 'jazzcash' | 'easypaisa',
+          direction: 'in',
+          category: 'Scrap Purchase / Sale',
+          amount: sale.cashReceivedAmount,
+          trxId: sale.cashReceivedTrxId,
+          handledBy: sale.handledBy,
+          refId: sale.id,
+          note: `Scrap Sale from ${sale.dealerName}`,
+          createdAt: Date.now(),
+        })
+      }
+      logActivity('Scrap Dealer Sale', `${sale.dealerName}: ${sale.totalGrossKg}kg (Kaat ${sale.totalKaatKg}kg) Deal Rs.${sale.totalDealAmount} P&L Rs.${sale.netProfit}`, sale.handledBy, sale.id)
+    },
+    [handleAddAccountEntry, handleAddDarazEntry, logActivity],
+  )
+
+  const handleSettleDealerSale = useCallback(
+    (saleId: string, amount: number, source: MoneySource, trxId?: string) => {
+      const now = Date.now()
+      const dateKey = getPktDateKey(now)
+      const actor = userRef.current?.displayName || 'Owner'
+      setScrapSales((prev) =>
+        prev.map((s) =>
+          s.id === saleId
+            ? {
+                ...s,
+                dealerDueAmount: Math.max(0, s.dealerDueAmount - amount),
+                cashReceivedAmount: s.cashReceivedAmount + amount,
+                settlementLines: [
+                  ...(s.settlementLines || []),
+                  { id: generateId('stl'), amount, source, trxId, dateKey, handledBy: actor, at: now },
+                ],
+              }
+            : s,
+        ),
+      )
+      if (source === 'neeche_daraz') {
+        handleAddDarazEntry({ id: generateId('drz'), dateKey, direction: 'in', category: 'Scrap Purchase / Sale', amount, handledBy: actor, refId: saleId, note: 'Dealer Baqi Settlement', createdAt: now })
+      } else if (source !== 'upar_galla') {
+        handleAddAccountEntry({ id: generateId('acc'), dateKey, channel: source as 'bank' | 'jazzcash' | 'easypaisa', direction: 'in', category: 'Scrap Purchase / Sale', amount, trxId, handledBy: actor, refId: saleId, note: 'Dealer Baqi Settlement', createdAt: now })
+      }
+      logActivity('Scrap Settlement', `Settled Rs.${amount} (${source})`, actor, saleId)
+      showToast(`Settled Rs.${amount} dealer balance!`, 'success')
+    },
+    [handleAddAccountEntry, handleAddDarazEntry, logActivity, showToast],
+  )
+
+  const handleCreateMaalTrip = useCallback(
+    (trip: MaalTrip) => {
+      setMaalTrips((prev) => [trip, ...prev])
+      for (const cf of trip.openingCashFlows) {
+        if (cf.source === 'neeche_daraz') {
+          handleAddDarazEntry({ id: generateId('drz'), dateKey: trip.dateKey, direction: 'out', category: 'Maal Trip Out (Lahore / Gujranwala)', amount: cf.amount, handledBy: trip.whoWent, refId: trip.id, note: trip.city, createdAt: cf.at })
+        } else if (cf.source !== 'upar_galla') {
+          handleAddAccountEntry({ id: generateId('acc'), dateKey: trip.dateKey, channel: cf.source as 'bank' | 'jazzcash' | 'easypaisa', direction: 'out', category: 'Maal Trip Out (Lahore / Gujranwala)', amount: cf.amount, trxId: cf.trxId, handledBy: trip.whoWent, refId: trip.id, note: trip.city, createdAt: cf.at })
+        }
+      }
+      logActivity('Maal Trip Open', `Opened ${trip.city} (${trip.whoWent})`, trip.whoWent, trip.id)
+      showToast(`Opened ${trip.city}!`, 'success')
+    },
+    [handleAddAccountEntry, handleAddDarazEntry, logActivity, showToast],
+  )
+
+  const handleUpdateMaalTrip = useCallback(
+    (trip: MaalTrip) => {
+      setMaalTrips((prev) => prev.map((t) => (t.id === trip.id ? trip : t)))
+    },
+    [],
+  )
+
+  const handleRequestCloseTrip = useCallback(
+    (trip: MaalTrip, expectedPocket: number, returnFlows: MaalTripCashFlow[], closeNote: string) => {
+      setOwnerPinPrompt({
+        title: 'Close Maal Trip',
+        subtitle: `Confirm 4-digit Owner PIN to lock ${trip.city}`,
+        onConfirm: (owner) => {
+          setOwnerPinPrompt(null)
+          const actual = returnFlows.reduce((s, f) => s + f.amount, 0)
+          const closed: MaalTrip = {
+            ...trip,
+            status: 'closed',
+            returnCashFlows: returnFlows,
+            expectedPocketAtClose: expectedPocket,
+            actualReturnedTotal: actual,
+            difference: actual - expectedPocket,
+            closeNote: closeNote || undefined,
+            closedBy: owner.ownerName,
+            closedByOwnerId: owner.ownerId,
+            closedAt: owner.timestamp,
+          }
+          setMaalTrips((prev) => prev.map((t) => (t.id === trip.id ? closed : t)))
+          for (const rf of returnFlows) {
+            if (rf.source === 'neeche_daraz') {
+              handleAddDarazEntry({ id: generateId('drz'), dateKey: trip.dateKey, direction: 'in', category: 'Maal Trip Return (Lahore / Gujranwala)', amount: rf.amount, handledBy: owner.ownerName, refId: trip.id, note: trip.city, createdAt: owner.timestamp })
+            } else if (rf.source !== 'upar_galla') {
+              handleAddAccountEntry({ id: generateId('acc'), dateKey: trip.dateKey, channel: rf.source as 'bank' | 'jazzcash' | 'easypaisa', direction: 'in', category: 'Maal Trip Return (Lahore / Gujranwala)', amount: rf.amount, trxId: rf.trxId, handledBy: owner.ownerName, refId: trip.id, note: trip.city, createdAt: owner.timestamp })
+            }
+          }
+          logActivity('Maal Trip Close', `Closed ${trip.city} — Returned Rs.${actual} (Exp Rs.${expectedPocket})`, owner.ownerName, trip.id, owner.ownerId)
+          showToast(`${trip.city} closed! Remember to update stock & cost in Items.`, 'success')
+        },
+      })
+    },
+    [handleAddAccountEntry, handleAddDarazEntry, logActivity, showToast],
+  )
+
+  const handleSendNightlyWhatsApp = useCallback(() => {
+    const todayKey = getPktDateKey(Date.now())
+    const closed = gallaRecords.find((r) => r.dateKey === todayKey)
+    const text = buildNightlyWhatsAppText({
+      dateKey: todayKey,
+      shopShortName: settings.shortName,
+      closedByName: closed?.closingCountedBy || userRef.current?.displayName || 'Owner',
+      receipts,
+      expenses: dailyExpenses,
+      committeeEntries,
+      darazEntries,
+      accountEntries,
+      staffKhataEntries,
+      scrapIntakes,
+      scrapSales,
+      maalTrips,
+      uparClosingCash: closed?.closingCash ?? closed?.openingCash ?? 0,
+    })
+    openNightlyWhatsApp(text, settings.ownerWhatsApp)
+  }, [gallaRecords, settings, receipts, dailyExpenses, committeeEntries, darazEntries, accountEntries, staffKhataEntries, scrapIntakes, scrapSales, maalTrips])
+
+  const liveAccountBalances = useMemo(
+    () => getAccountBalances(receipts, accountEntries),
+    [receipts, accountEntries],
+  )
+  const liveDarazBalance = useMemo(() => getDarazRunningBalance(darazEntries), [darazEntries])
+
   const buildBackupPayload = useCallback(
     () => ({
       exportedAt: new Date().toISOString(),
@@ -2263,6 +2791,18 @@ export function App() {
       dailyExpenses,
       gallaRecords,
       customerKhata,
+      staffRoster,
+      attendanceRecords,
+      staffKhataEntries,
+      darazEntries,
+      accountEntries,
+      committeeEntries,
+      dayLocks,
+      activityLogs,
+      scrapCategories,
+      scrapIntakes,
+      scrapSales,
+      maalTrips,
       chaiSlips,
       settings: { ...settings, originalLogoUrl: '(excluded)', ditheredLogoUrl: '' },
     }),
@@ -2280,6 +2820,18 @@ export function App() {
       dailyExpenses,
       gallaRecords,
       customerKhata,
+      staffRoster,
+      attendanceRecords,
+      staffKhataEntries,
+      darazEntries,
+      accountEntries,
+      committeeEntries,
+      dayLocks,
+      activityLogs,
+      scrapCategories,
+      scrapIntakes,
+      scrapSales,
+      maalTrips,
       chaiSlips,
     ],
   )
@@ -2651,11 +3203,20 @@ export function App() {
         showToast('Dada Abu Khata access is disabled by Owner.', 'info')
         return
       }
+      if (tab === 'staff_khata' && !isOwnerCloud && !canViewOwnKhata) {
+        showToast('My Running Khata access is disabled by Owner.', 'info')
+        return
+      }
       if (
         (tab === 'outside_khata' ||
           tab === 'trash' ||
           tab === 'expenses' ||
           tab === 'galla' ||
+          tab === 'accounts' ||
+          tab === 'staff_attendance' ||
+          tab === 'scrap' ||
+          tab === 'maal_trips' ||
+          tab === 'activity_log' ||
           tab === 'customer_khata') &&
         !isOwnerCloud
       ) {
@@ -2664,7 +3225,7 @@ export function App() {
       }
       setActiveTab(tab)
     },
-    [isOwnerCloud, pinUnlocked, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, showToast],
+    [isOwnerCloud, pinUnlocked, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, showToast],
   )
 
   const openComplaintsCount = useMemo(
@@ -2938,6 +3499,7 @@ export function App() {
         ) : activeTab === 'items' ? (
           <ItemsTab
             catalog={catalog}
+            isOwner={isOwnerCloud}
             canAdd={canAddCatalog}
             canEdit={canEditCatalog}
             canDelete={canDeleteCatalog}
@@ -2975,7 +3537,11 @@ export function App() {
             dadaAbuEntries={dadaAbuEntries}
             complaints={complaints}
             defaultLowThreshold={settings.defaultLowStockThreshold || 3}
+            accountBalances={liveAccountBalances}
+            darazBalance={liveDarazBalance}
             onNavigateTab={handleNavigateTab}
+            onOpenCloseDay={() => setCloseDayOpen(true)}
+            onSendNightlyWhatsApp={handleSendNightlyWhatsApp}
             onLockDashboard={() => {
               setPinUnlocked(false)
               setActiveTab('register')
@@ -3026,11 +3592,81 @@ export function App() {
             receipts={receipts}
             outsideEntries={outsideEntries}
             expenses={dailyExpenses}
+            darazEntries={darazEntries}
+            accountEntries={accountEntries}
+            staffKhataEntries={staffKhataEntries}
+            committeeEntries={committeeEntries}
             peopleOptions={settings.salesmen}
             defaultPerson={user.displayName || 'Owner'}
             onSaveRecord={handleSaveGallaRecord}
+            onAddDarazEntry={handleAddDarazEntry}
+            onAddAccountEntry={handleAddAccountEntry}
+            onAddCommitteeEntry={handleAddCommitteeEntry}
             onToast={showToast}
           />
+        ) : activeTab === 'accounts' && isOwnerCloud ? (
+          <AccountsTab
+            receipts={receipts}
+            entries={accountEntries}
+            darazEntries={darazEntries}
+            peopleOptions={settings.salesmen}
+            defaultPerson={user.displayName || 'Owner'}
+            onAddAccountEntry={handleAddAccountEntry}
+            onAddDarazEntry={handleAddDarazEntry}
+          />
+        ) : activeTab === 'staff_attendance' && isOwnerCloud ? (
+          <StaffAttendanceTab
+            roster={staffRoster}
+            records={attendanceRecords}
+            lateAfterTime={settings.lateAfterTime || '10:30'}
+            actorName={user.displayName || 'Owner'}
+            onChangeLateAfterTime={(time) => handleUpdateSettings({ lateAfterTime: time })}
+            onSaveStaffMember={handleSaveStaffMember}
+            onMarkAttendance={handleMarkAttendance}
+            onToast={showToast}
+          />
+        ) : activeTab === 'staff_khata' && (isOwnerCloud || canViewOwnKhata) ? (
+          <StaffKhataTab
+            roster={staffRoster}
+            entries={staffKhataEntries}
+            isOwner={isOwnerCloud}
+            lockedStaffName={assignedSalesman || salesman}
+            actorName={user.displayName || 'Owner'}
+            onAddEntry={handleAddStaffKhataEntry}
+          />
+        ) : activeTab === 'scrap' && isOwnerCloud ? (
+          <ScrapTab
+            categories={scrapCategories}
+            intakes={scrapIntakes}
+            sales={scrapSales}
+            openTrips={maalTrips.filter((t) => !t.deletedAt && t.status === 'open')}
+            actorName={user.displayName || 'Owner'}
+            initialLinkTripId={scrapLinkTripId}
+            onClearInitialLinkTrip={() => setScrapLinkTripId(null)}
+            onSaveCategories={handleSaveScrapCategories}
+            onAddIntake={handleAddScrapIntake}
+            onAddDealerSale={handleAddScrapDealerSale}
+            onSettleDealerSale={handleSettleDealerSale}
+            onOpenMaalTrips={() => setActiveTab('maal_trips')}
+            onToast={showToast}
+          />
+        ) : activeTab === 'maal_trips' && isOwnerCloud ? (
+          <MaalTripsTab
+            trips={maalTrips}
+            scrapSales={scrapSales}
+            peopleOptions={settings.salesmen}
+            defaultPerson={user.displayName || 'Owner'}
+            onCreateTrip={handleCreateMaalTrip}
+            onUpdateTrip={handleUpdateMaalTrip}
+            onRequestCloseTrip={handleRequestCloseTrip}
+            onOpenScrapForTrip={(tripId) => {
+              setScrapLinkTripId(tripId)
+              setActiveTab('scrap')
+            }}
+            onToast={showToast}
+          />
+        ) : activeTab === 'activity_log' && isOwnerCloud ? (
+          <ActivityLogTab logs={activityLogs} />
         ) : activeTab === 'customer_khata' && isOwnerCloud ? (
           <CustomerKhataTab
             entries={customerKhata}
@@ -3058,6 +3694,8 @@ export function App() {
             accessRequests={accessRequests}
             canEditSettings={canEditSettings}
             isStaff={isStaff}
+            ownersConfig={ownersConfig}
+            onSaveOwners={isOwnerCloud ? handleSaveOwners : undefined}
             needsExternalBrowser={needsExternalBrowser}
             isSyncingSeed={isSyncingSeed}
             folderStatus={folderStatus}
@@ -3145,6 +3783,7 @@ export function App() {
         canAccessTransfers={canAccessTransfers}
         canAccessDadaAbu={canAccessDadaAbu}
         canAccessComplaints={canAccessComplaints}
+        canViewOwnKhata={canViewOwnKhata}
         pinUnlocked={pinUnlocked}
         userName={user.displayName || salesman || 'Shop User'}
         userEmail={user.email || ''}
@@ -3154,6 +3793,7 @@ export function App() {
           cartPcs: totalCartPcs,
           pendingApprovals: isOwnerCloud ? pendingReceipts.length : 0,
           pendingComplaints: canAccessComplaints ? openComplaintsCount : 0,
+          openTrips: isOwnerCloud ? maalTrips.filter((t) => !t.deletedAt && t.status === 'open').length : 0,
           trashCount: isOwnerCloud ? trashCount : 0,
         }}
         onClose={() => setSidebarOpen(false)}
@@ -3206,18 +3846,108 @@ export function App() {
         onReject={(req) => void handleRejectAccessRequest(req)}
       />
 
-      {/* Owner Bill Approvals Console */}
+      {/* Owner Bill Approvals Console (2-Button Tally + PIN Approve) */}
       <ApprovalsModal
         open={approvalsOpen}
         pendingReceipts={pendingReceipts}
         settings={settings}
         soundEnabled={soundEnabled}
+        actingOwnerName={user.displayName || 'Owner'}
         onToggleSound={() => setSoundEnabled((prev) => !prev)}
         onClose={() => setApprovalsOpen(false)}
+        onTallyReceipt={handleTallyReceipt}
         onApproveAndPrint={(r) => void handleApproveAndPrint(r)}
         onApproveOnly={handleApproveOnly}
         onReject={handleRejectReceipt}
         onPreview={(r) => setApprovalPreviewReceipt(r)}
+      />
+
+      {/* Fast Counter 4-Digit Owner PIN Switch Modal */}
+      <OwnerPinModal
+        open={Boolean(ownerPinPrompt)}
+        title={ownerPinPrompt?.title}
+        subtitle={ownerPinPrompt?.subtitle}
+        owners={ownersConfig}
+        legacyOwnerPin={settings.ownerPin || '1234'}
+        onClose={() => setOwnerPinPrompt(null)}
+        onVerified={(owner) => ownerPinPrompt?.onConfirm(owner)}
+      />
+
+      {/* Guided 4-Step Close Day Wizard */}
+      <CloseDayModal
+        open={closeDayOpen}
+        dateKey={getPktDateKey(Date.now())}
+        shopShortName={settings.shortName}
+        ownerWhatsApp={settings.ownerWhatsApp}
+        owners={ownersConfig}
+        legacyOwnerPin={settings.ownerPin || '1234'}
+        expectedUparCash={(() => {
+          const dk = getPktDateKey(Date.now())
+          const openCash = gallaRecords.find((r) => r.dateKey === dk)?.openingCash ?? 0
+          const scrapCashOut = scrapIntakes
+            .filter((s) => !s.deletedAt && s.kind === 'direct_purchase' && s.dateKey === dk && (s.source || 'upar_galla') === 'upar_galla')
+            .reduce((sum, x) => sum + x.totalAmount, 0)
+          const scrapRefundOut = receipts
+            .filter((r) => !r.deletedAt && getPktDateKey(r.createdAt) === dk && (r.cashRefundToCustomer ?? 0) > 0 && (r.cashRefundSource || 'upar_galla') === 'upar_galla')
+            .reduce((sum, r) => sum + (r.cashRefundToCustomer || 0), 0)
+          const scrapDealerCashIn = scrapSales
+            .filter((s) => !s.deletedAt && s.dateKey === dk && s.cashReceivedSource === 'upar_galla')
+            .reduce((sum, x) => sum + x.cashReceivedAmount, 0)
+          const scrapExtraPaidOut = scrapSales
+            .filter((s) => !s.deletedAt && !s.linkedTripId && s.dateKey === dk && s.extraPaidSource === 'upar_galla')
+            .reduce((sum, x) => sum + x.extraPaidAmount, 0)
+          const maalTripCashOut = maalTrips
+            .filter((t) => !t.deletedAt && t.dateKey === dk)
+            .reduce((sum, t) => sum + [...t.openingCashFlows, ...t.topUpCashFlows].filter((cf) => cf.source === 'upar_galla').reduce((s, c) => s + c.amount, 0), 0)
+          const maalTripCashIn = maalTrips
+            .filter((t) => !t.deletedAt && t.status === 'closed' && t.closedAt && getPktDateKey(t.closedAt) === dk)
+            .reduce((sum, t) => sum + (t.returnCashFlows || []).filter((cf) => cf.source === 'upar_galla').reduce((s, c) => s + c.amount, 0), 0)
+          return calculateUparGallaExpected({
+            openingCash: openCash,
+            dateKey: dk,
+            receipts,
+            outsideEntries,
+            expenses: dailyExpenses,
+            darazEntries,
+            accountEntries,
+            staffKhataEntries,
+            committeeEntries,
+            scrapCashOut,
+            scrapRefundOut,
+            scrapDealerCashIn,
+            scrapExtraPaidOut,
+            maalTripCashOut,
+            maalTripCashIn,
+          }).expectedCash
+        })()}
+        openingCash={
+          gallaRecords.find((r) => r.dateKey === getPktDateKey(Date.now()))?.openingCash ?? 0
+        }
+        receipts={receipts}
+        expenses={dailyExpenses}
+        committeeEntries={committeeEntries}
+        darazEntries={darazEntries}
+        accountEntries={accountEntries}
+        staffKhataEntries={staffKhataEntries}
+        scrapIntakes={scrapIntakes}
+        scrapSales={scrapSales}
+        maalTrips={maalTrips}
+        peopleOptions={settings.salesmen}
+        defaultPerson={user.displayName || 'Owner'}
+        onClose={() => setCloseDayOpen(false)}
+        onShiftToDaraz={(amt, handledBy, note) =>
+          handleAddDarazEntry({
+            id: generateId('drz'),
+            dateKey: getPktDateKey(Date.now()),
+            direction: 'in',
+            category: 'Shift from Upar Galla',
+            amount: amt,
+            handledBy,
+            note,
+            createdAt: Date.now(),
+          })
+        }
+        onFinalizeCloseDay={handleFinalizeCloseDay}
       />
 
       {/* Chai Slip Printer Modal (permission-gated) */}

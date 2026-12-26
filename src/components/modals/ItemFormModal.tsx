@@ -15,6 +15,7 @@ interface ItemFormModalProps {
   item: CatalogItem | null
   existingCategories: string[]
   allowCloudPhoto?: boolean
+  isOwner?: boolean
   onClose: () => void
   onSave: (item: CatalogItem) => void
   onDelete?: (id: string) => void
@@ -25,6 +26,7 @@ export function ItemFormModal({
   item,
   existingCategories,
   allowCloudPhoto = true,
+  isOwner = false,
   onClose,
   onSave,
   onDelete,
@@ -216,7 +218,7 @@ export function ItemFormModal({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className={`grid gap-3 ${isOwner ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <div>
               <label htmlFor="item-price" className="mb-1 block text-xs font-semibold text-slate-600">
                 Sale Price (optional)
@@ -232,28 +234,30 @@ export function ItemFormModal({
                 className="tabular-nums h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold focus:border-[#146356] focus:bg-white focus:outline-none"
               />
             </div>
-            <div>
-              <label htmlFor="item-cost" className="mb-1 block text-xs font-semibold text-slate-600">
-                Purchase Cost (optional)
-              </label>
-              <input
-                id="item-cost"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                value={purchaseCost}
-                onChange={(e) => setPurchaseCost(e.target.value)}
-                placeholder="For profit calc"
-                className="tabular-nums h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold focus:border-[#146356] focus:bg-white focus:outline-none"
-              />
-            </div>
+            {isOwner && (
+              <div>
+                <label htmlFor="item-cost" className="mb-1 block text-xs font-semibold text-slate-600">
+                  Purchase Cost / Kharid Rate (Owner Only)
+                </label>
+                <input
+                  id="item-cost"
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  value={purchaseCost}
+                  onChange={(e) => setPurchaseCost(e.target.value)}
+                  placeholder="For profit calc"
+                  className="tabular-nums h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold focus:border-[#146356] focus:bg-white focus:outline-none"
+                />
+              </div>
+            )}
           </div>
 
-          {/* Multi-location Opening / Current Stock */}
+          {/* 2 Live Locations Only: Main Shop + Godown (Second Branch = Dispatch History only) */}
           <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                Stock by Location
+                Live Stock (Main Shop + Godown)
               </span>
               <span className="text-[10.5px] font-semibold text-slate-500">
                 Low alert ≤
@@ -266,9 +270,9 @@ export function ItemFormModal({
                 />
               </span>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="mb-0.5 block text-[10px] font-bold text-slate-500">Main Shop</label>
+                <label className="mb-0.5 block text-[10px] font-bold text-slate-500">Main Shop (M)</label>
                 <input
                   type="number"
                   inputMode="numeric"
@@ -279,24 +283,13 @@ export function ItemFormModal({
                 />
               </div>
               <div>
-                <label className="mb-0.5 block text-[10px] font-bold text-slate-500">Godown</label>
+                <label className="mb-0.5 block text-[10px] font-bold text-slate-500">Godown (G)</label>
                 <input
                   type="number"
                   inputMode="numeric"
                   min="0"
                   value={stockGodown}
                   onChange={(e) => setStockGodown(e.target.value)}
-                  className="tabular-nums h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold"
-                />
-              </div>
-              <div>
-                <label className="mb-0.5 block text-[10px] font-bold text-slate-500">Branch 2</label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  value={stockBranch2}
-                  onChange={(e) => setStockBranch2(e.target.value)}
                   className="tabular-nums h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold"
                 />
               </div>

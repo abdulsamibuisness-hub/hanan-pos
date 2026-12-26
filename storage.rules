@@ -1,0 +1,31 @@
+rules_version = '2';
+
+// Hanan POS v4.0.0 Firebase Storage Security Rules
+// Strictly Owner-only access for Maal Trip invoice / parchi / bilty photos.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isMainOwner() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email.lower() == 'hanan4611100@gmail.com'
+          || (
+            firestore.exists(/databases/hanan-pos-db/documents/config/owners_allowlist)
+            && request.auth.token.email.lower() in firestore.get(/databases/hanan-pos-db/documents/config/owners_allowlist).data.emails
+          )
+        );
+    }
+
+    match /maal-trips/{tripId}/{fileName} {
+      allow read: if isMainOwner();
+      allow write: if isMainOwner()
+        && request.resource.size <= 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

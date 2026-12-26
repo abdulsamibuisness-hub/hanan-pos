@@ -1,9 +1,10 @@
 import { CheckCircle2, Download, MessageCircle, Printer, Share2, Trash2, X } from 'lucide-react'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { buildEscPosReceipt, downloadEscPosFile } from '../../lib/escpos'
-import { formatDateTime, formatRs } from '../../lib/format'
+import { ACCOUNT_CHANNELS } from '../../lib/financeHelpers'
+import { formatDateTime, formatRs, generateId, sanitizeNumberInput } from '../../lib/format'
 import { openWhatsAppShareText } from '../../lib/receiptExport'
-import type { PaymentMethod, Receipt, ShopSettings } from '../../types'
+import type { AccountChannel, PaymentEntry, PaymentMethod, Receipt, ShopSettings } from '../../types'
 import { StatusBadge } from '../StatusBadge'
 import { ThermalReceipt } from '../ThermalReceipt'
 
@@ -14,7 +15,7 @@ interface ReceiptPreviewModalProps {
   onClose: () => void
   onReprint: (receipt: Receipt) => void
   onApproveAndPrint?: (receipt: Receipt) => void
-  onSettleBalance?: (receipt: Receipt, method: PaymentMethod) => void
+  onSettleBalance?: (receipt: Receipt, method: PaymentMethod, splitEntries?: PaymentEntry[]) => void
   onReshare: (receipt: Receipt, node: HTMLElement | null) => void
   onDelete?: (id: string) => void
 }
@@ -31,6 +32,11 @@ export function ReceiptPreviewModal({
   onDelete,
 }: ReceiptPreviewModalProps) {
   const receiptRef = useRef<HTMLDivElement>(null)
+  const [splitCash, setSplitCash] = useState('')
+  const [splitAccAmt, setSplitAccAmt] = useState('')
+  const [splitChannel, setSplitChannel] = useState<AccountChannel>('jazzcash')
+  const [splitTrxId, setSplitTrxId] = useState('')
+  const [showSplit, setShowSplit] = useState(false)
 
   if (!receipt) return null
   const dt = formatDateTime(receipt.createdAt)
@@ -40,6 +46,34 @@ export function ReceiptPreviewModal({
   const handleDownloadEscPos = () => {
     const bytes = buildEscPosReceipt(receipt, settings)
     downloadEscPosFile(bytes, `${receipt.invoiceNumber}.bin`)
+  }
+
+  const handleSplitSettle = () => {
+    if (!onSettleBalance) return
+    const now = Date.now()
+    const cAmt = Math.max(0, Math.round(sanitizeNumberInput(splitCash)))
+    const aAmt = Math.max(0, Math.round(sanitizeNumberInput(splitAccAmt)))
+    if (cAmt + aAmt <= 0) return
+    const entries: PaymentEntry[] = []
+    if (cAmt > 0) {
+      entries.push({ id: generateId('pay'), source: 'cash', amount: cAmt, at: now, note: 'Settlement' })
+    }
+    if (aAmt > 0) {
+      entries.push({
+        id: generateId('pay'),
+        source: splitChannel,
+        amount: aAmt,
+        trxId: splitTrxId.trim() || undefined,
+        at: now,
+        note: 'Settlement',
+      })
+    }
+    onSettleBalance(receipt, aAmt >= cAmt && aAmt > 0 ? 'Transfer' : 'Cash', entries)
+    setSplitCash('')
+    setSplitAccAmt('')
+    setSplitTrxId('')
+    setShowSplit(false)
+    onClose()
   }
 
   return (
@@ -87,35 +121,108 @@ export function ReceiptPreviewModal({
 
         <div className="space-y-2 rounded-b-3xl border-t border-slate-200 bg-white p-4 pb-safe">
           {balanceDue > 0 && onSettleBalance && (
-            <div className="rounded-2xl border border-amber-300 bg-amber-50 p-2.5">
-              <div className="mb-1.5 flex items-center justify-between text-xs font-extrabold text-amber-950">
+            <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-2.5">
+              <div className="flex items-center justify-between text-xs font-extrabold text-amber-950">
                 <span>Remaining Balance (Biyana Due)</span>
                 <span className="tabular-nums">{formatRs(balanceDue)}</span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSettleBalance(receipt, 'Cash')
-                    onClose()
-                  }}
-                  className="flex h-9 items-center justify-center gap-1 rounded-xl bg-emerald-600 text-[11px] font-extrabold text-white transition hover:bg-emerald-700"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Receive Cash
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSettleBalance(receipt, 'Transfer')
-                    onClose()
-                  }}
-                  className="flex h-9 items-center justify-center gap-1 rounded-xl bg-sky-600 text-[11px] font-extrabold text-white transition hover:bg-sky-700"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Receive Account
-                </button>
-              </div>
+              {showSplit ? (
+                <div className="space-y-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="Cash (Upar Galla)"
+                      value={splitCash}
+                      onChange={(e) => setSplitCash(e.target.value)}
+                      className="h-9 rounded-lg border border-amber-200 bg-white px-2 text-xs font-bold"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="Digital Amount"
+                      value={splitAccAmt}
+                      onChange={(e) => setSplitAccAmt(e.target.value)}
+                      className="h-9 rounded-lg border border-amber-200 bg-white px-2 text-xs font-bold"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={splitChannel}
+                      onChange={(e) => setSplitChannel(e.target.value as AccountChannel)}
+                      className="h-9 rounded-lg border border-amber-200 bg-white px-2 text-xs font-bold"
+                    >
+                      {ACCOUNT_CHANNELS.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      placeholder="Trx ID (optional)"
+                      value={splitTrxId}
+                      onChange={(e) => setSplitTrxId(e.target.value)}
+                      className="h-9 rounded-lg border border-amber-200 bg-white px-2 text-xs"
+                    />
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowSplit(false)}
+                      className="h-8 flex-1 rounded-lg border border-amber-300 bg-white text-[11px] font-bold text-amber-900"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSplitSettle}
+                      className="h-8 flex-[1.5] rounded-lg bg-[#146356] text-[11px] font-extrabold text-white"
+                    >
+                      Save Payment
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSettleBalance(receipt, 'Cash', [
+                        { id: generateId('pay'), source: 'cash', amount: balanceDue, at: Date.now(), note: 'Settlement' },
+                      ])
+                      onClose()
+                    }}
+                    className="flex h-9 items-center justify-center gap-1 rounded-xl bg-emerald-600 text-[10.5px] font-extrabold text-white"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Cash
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSettleBalance(receipt, 'Transfer', [
+                        { id: generateId('pay'), source: 'bank', amount: balanceDue, at: Date.now(), note: 'Settlement' },
+                      ])
+                      onClose()
+                    }}
+                    className="flex h-9 items-center justify-center gap-1 rounded-xl bg-sky-600 text-[10.5px] font-extrabold text-white"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Bank
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitCash('')
+                      setSplitAccAmt(String(balanceDue))
+                      setShowSplit(true)
+                    }}
+                    className="h-9 rounded-xl border border-amber-400 bg-white text-[10.5px] font-extrabold text-amber-950"
+                  >
+                    Split / Jazz
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

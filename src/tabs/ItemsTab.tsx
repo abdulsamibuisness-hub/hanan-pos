@@ -17,11 +17,12 @@ import { CsvImportModal } from '../components/modals/CsvImportModal'
 import { ItemFormModal } from '../components/modals/ItemFormModal'
 import { RapidScanModal } from '../components/modals/RapidScanModal'
 import { formatRs } from '../lib/format'
-import { getTotalItemStock } from '../lib/modulesStore'
+import { getSmartStockStatus } from '../lib/financeHelpers'
 import type { CatalogItem, StockLocationId } from '../types'
 
 interface ItemsTabProps {
   catalog: CatalogItem[]
+  isOwner?: boolean
   canAdd?: boolean
   canEdit?: boolean
   canDelete?: boolean
@@ -36,6 +37,7 @@ interface ItemsTabProps {
 
 export function ItemsTab({
   catalog,
+  isOwner = false,
   canAdd = true,
   canEdit = true,
   canDelete = true,
@@ -65,10 +67,8 @@ export function ItemsTab({
 
   const lowStockCount = useMemo(
     () =>
-      activeCatalog.filter((item) => {
-        if (!item.stockByLocation) return false
-        return getTotalItemStock(item.stockByLocation) <= (item.lowStockThreshold ?? defaultLowThreshold)
-      }).length,
+      activeCatalog.filter((item) => getSmartStockStatus(item, defaultLowThreshold).isTrueLowStock)
+        .length,
     [activeCatalog, defaultLowThreshold],
   )
 
@@ -77,11 +77,8 @@ export function ItemsTab({
     return activeCatalog.filter((item) => {
       const catMatch = selectedCategory === 'All' || item.category === selectedCategory
       if (!catMatch) return false
-      if (lowOnly) {
-        if (!item.stockByLocation) return false
-        if (getTotalItemStock(item.stockByLocation) > (item.lowStockThreshold ?? defaultLowThreshold)) {
-          return false
-        }
+      if (lowOnly && !getSmartStockStatus(item, defaultLowThreshold).isTrueLowStock) {
+        return false
       }
       if (!q) return true
       return (
@@ -216,10 +213,7 @@ export function ItemsTab({
           </div>
         ) : (
           filtered.map((item) => {
-            const hasStock = Boolean(item.stockByLocation)
-            const totalStock = hasStock ? getTotalItemStock(item.stockByLocation) : null
-            const isLow =
-              totalStock !== null && totalStock <= (item.lowStockThreshold ?? defaultLowThreshold)
+            const st = getSmartStockStatus(item, defaultLowThreshold)
             return (
               <div
                 key={item.id}
@@ -254,13 +248,20 @@ export function ItemsTab({
                     <span className="font-mono text-slate-500">
                       #{item.barcode || item.sku}
                     </span>
-                    {totalStock !== null && (
+                    {st.hasStockTracking && (
                       <span
                         className={`rounded-md px-1.5 py-0.5 font-bold ${
-                          isLow ? 'bg-rose-100 text-rose-800' : 'bg-emerald-50 text-emerald-800'
+                          st.isTrueLowStock
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-emerald-50 text-emerald-800'
                         }`}
                       >
-                        Stock: {totalStock}
+                        M:{st.main} G:{st.godown} (Σ{st.total})
+                      </span>
+                    )}
+                    {isOwner && typeof item.purchaseCost === 'number' && item.purchaseCost > 0 && (
+                      <span className="rounded-md bg-amber-50 px-1.5 py-0.5 font-bold text-amber-800">
+                        Cost: {formatRs(item.purchaseCost)}
                       </span>
                     )}
                     {item.warranty && (
@@ -270,6 +271,11 @@ export function ItemsTab({
                       </span>
                     )}
                   </div>
+                  {st.isGodownAlert && (
+                    <div className="mt-1.5 inline-block rounded-lg bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">
+                      Main Shop mein kam/0 hai, Godown mein {st.godown} pare hain — mangwa lein.
+                    </div>
+                  )}
                 </button>
 
                 <div className="flex shrink-0 items-center gap-2.5">
@@ -300,6 +306,7 @@ export function ItemsTab({
         item={editingItem}
         existingCategories={categories}
         allowCloudPhoto={allowCloudPhoto}
+        isOwner={isOwner}
         onClose={() => setModalOpen(false)}
         onSave={onSaveItem}
         onDelete={canDelete ? onDeleteItem : undefined}
@@ -321,6 +328,7 @@ export function ItemsTab({
 
       <CsvImportModal
         open={csvOpen}
+        isOwner={isOwner}
         onClose={() => setCsvOpen(false)}
         onImportItems={(items, loc) => onBulkSaveItems(items, loc)}
       />

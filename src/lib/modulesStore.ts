@@ -1,14 +1,28 @@
 import type {
+  AccountEntry,
+  AttendanceRecord,
+  CommitteeEntry,
   Complaint,
   CustomerKhataEntry,
   DadaAbuEntry,
   DadaAbuWeekSettlement,
   DailyExpense,
+  DarazEntry,
+  DayLockRecord,
   GallaRecord,
+  MaalTrip,
   OutsideEntry,
+  OwnerAccount,
+  ScrapCategory,
+  ScrapDealerSale,
+  ScrapIntakeRecord,
+  StaffKhataEntry,
+  StaffMember,
   StockMovement,
   StockTransfer,
+  ActivityLogEntry,
 } from '../types'
+import { DEFAULT_SCRAP_CATEGORIES } from './scrapHelpers'
 import { idbGet, idbSet } from './storage'
 
 export interface ModulesState {
@@ -21,6 +35,21 @@ export interface ModulesState {
   dailyExpenses: DailyExpense[]
   gallaRecords: GallaRecord[]
   customerKhata: CustomerKhataEntry[]
+  staffRoster: StaffMember[]
+  attendanceRecords: AttendanceRecord[]
+  staffKhataEntries: StaffKhataEntry[]
+  darazEntries: DarazEntry[]
+  accountEntries: AccountEntry[]
+  committeeEntries: CommitteeEntry[]
+  // Phase 2
+  ownersConfig: OwnerAccount[]
+  dayLocks: DayLockRecord[]
+  activityLogs: ActivityLogEntry[]
+  // Phase 3
+  scrapCategories: ScrapCategory[]
+  scrapIntakes: ScrapIntakeRecord[]
+  scrapSales: ScrapDealerSale[]
+  maalTrips: MaalTrip[]
 }
 
 const KEYS = {
@@ -33,20 +62,23 @@ const KEYS = {
   dailyExpenses: 'mod_daily_expenses',
   gallaRecords: 'mod_galla_records',
   customerKhata: 'mod_customer_khata',
+  staffRoster: 'mod_staff_roster',
+  attendanceRecords: 'mod_attendance_records',
+  staffKhataEntries: 'mod_staff_khata_entries',
+  darazEntries: 'mod_daraz_entries',
+  accountEntries: 'mod_account_entries',
+  committeeEntries: 'mod_committee_entries',
+  ownersConfig: 'mod_owners_config',
+  dayLocks: 'mod_day_locks',
+  activityLogs: 'mod_activity_logs',
+  scrapCategories: 'mod_scrap_categories',
+  scrapIntakes: 'mod_scrap_intakes',
+  scrapSales: 'mod_scrap_sales',
+  maalTrips: 'mod_maal_trips',
 }
 
 export async function loadAllModulesData(): Promise<ModulesState> {
-  const [
-    stockMovements,
-    stockTransfers,
-    outsideEntries,
-    dadaAbuEntries,
-    dadaAbuSettlements,
-    complaints,
-    dailyExpenses,
-    gallaRecords,
-    customerKhata,
-  ] = await Promise.all([
+  const results = await Promise.all([
     idbGet<StockMovement[]>(KEYS.stockMovements),
     idbGet<StockTransfer[]>(KEYS.stockTransfers),
     idbGet<OutsideEntry[]>(KEYS.outsideEntries),
@@ -56,17 +88,44 @@ export async function loadAllModulesData(): Promise<ModulesState> {
     idbGet<DailyExpense[]>(KEYS.dailyExpenses),
     idbGet<GallaRecord[]>(KEYS.gallaRecords),
     idbGet<CustomerKhataEntry[]>(KEYS.customerKhata),
+    idbGet<StaffMember[]>(KEYS.staffRoster),
+    idbGet<AttendanceRecord[]>(KEYS.attendanceRecords),
+    idbGet<StaffKhataEntry[]>(KEYS.staffKhataEntries),
+    idbGet<DarazEntry[]>(KEYS.darazEntries),
+    idbGet<AccountEntry[]>(KEYS.accountEntries),
+    idbGet<CommitteeEntry[]>(KEYS.committeeEntries),
+    idbGet<OwnerAccount[]>(KEYS.ownersConfig),
+    idbGet<DayLockRecord[]>(KEYS.dayLocks),
+    idbGet<ActivityLogEntry[]>(KEYS.activityLogs),
+    idbGet<ScrapCategory[]>(KEYS.scrapCategories),
+    idbGet<ScrapIntakeRecord[]>(KEYS.scrapIntakes),
+    idbGet<ScrapDealerSale[]>(KEYS.scrapSales),
+    idbGet<MaalTrip[]>(KEYS.maalTrips),
   ])
+  const arr = <T,>(v: T[] | undefined | null): T[] => (Array.isArray(v) ? v : [])
   return {
-    stockMovements: Array.isArray(stockMovements) ? stockMovements : [],
-    stockTransfers: Array.isArray(stockTransfers) ? stockTransfers : [],
-    outsideEntries: Array.isArray(outsideEntries) ? outsideEntries : [],
-    dadaAbuEntries: Array.isArray(dadaAbuEntries) ? dadaAbuEntries : [],
-    dadaAbuSettlements: Array.isArray(dadaAbuSettlements) ? dadaAbuSettlements : [],
-    complaints: Array.isArray(complaints) ? complaints : [],
-    dailyExpenses: Array.isArray(dailyExpenses) ? dailyExpenses : [],
-    gallaRecords: Array.isArray(gallaRecords) ? gallaRecords : [],
-    customerKhata: Array.isArray(customerKhata) ? customerKhata : [],
+    stockMovements: arr(results[0]),
+    stockTransfers: arr(results[1]),
+    outsideEntries: arr(results[2]),
+    dadaAbuEntries: arr(results[3]),
+    dadaAbuSettlements: arr(results[4]),
+    complaints: arr(results[5]),
+    dailyExpenses: arr(results[6]),
+    gallaRecords: arr(results[7]),
+    customerKhata: arr(results[8]),
+    staffRoster: arr(results[9]),
+    attendanceRecords: arr(results[10]),
+    staffKhataEntries: arr(results[11]),
+    darazEntries: arr(results[12]),
+    accountEntries: arr(results[13]),
+    committeeEntries: arr(results[14]),
+    ownersConfig: arr(results[15]),
+    dayLocks: arr(results[16]),
+    activityLogs: arr(results[17]),
+    scrapCategories: arr(results[18]).length > 0 ? arr(results[18]) : DEFAULT_SCRAP_CATEGORIES,
+    scrapIntakes: arr(results[19]),
+    scrapSales: arr(results[20]),
+    maalTrips: arr(results[21]),
   }
 }
 
@@ -80,8 +139,20 @@ export const saveComplaints = (v: Complaint[]) => idbSet(KEYS.complaints, v)
 export const saveDailyExpenses = (v: DailyExpense[]) => idbSet(KEYS.dailyExpenses, v)
 export const saveGallaRecords = (v: GallaRecord[]) => idbSet(KEYS.gallaRecords, v)
 export const saveCustomerKhata = (v: CustomerKhataEntry[]) => idbSet(KEYS.customerKhata, v)
+export const saveStaffRoster = (v: StaffMember[]) => idbSet(KEYS.staffRoster, v)
+export const saveAttendanceRecords = (v: AttendanceRecord[]) => idbSet(KEYS.attendanceRecords, v)
+export const saveStaffKhataEntries = (v: StaffKhataEntry[]) => idbSet(KEYS.staffKhataEntries, v)
+export const saveDarazEntries = (v: DarazEntry[]) => idbSet(KEYS.darazEntries, v)
+export const saveAccountEntries = (v: AccountEntry[]) => idbSet(KEYS.accountEntries, v)
+export const saveCommitteeEntries = (v: CommitteeEntry[]) => idbSet(KEYS.committeeEntries, v)
+export const saveOwnersConfig = (v: OwnerAccount[]) => idbSet(KEYS.ownersConfig, v)
+export const saveDayLocks = (v: DayLockRecord[]) => idbSet(KEYS.dayLocks, v)
+export const saveActivityLogs = (v: ActivityLogEntry[]) => idbSet(KEYS.activityLogs, v)
+export const saveScrapCategories = (v: ScrapCategory[]) => idbSet(KEYS.scrapCategories, v)
+export const saveScrapIntakes = (v: ScrapIntakeRecord[]) => idbSet(KEYS.scrapIntakes, v)
+export const saveScrapSales = (v: ScrapDealerSale[]) => idbSet(KEYS.scrapSales, v)
+export const saveMaalTrips = (v: MaalTrip[]) => idbSet(KEYS.maalTrips, v)
 
-// Strict Staff Commission & 150k Target Formula
 export function calcProfitCommission(totalProfit: number): number {
   if (!Number.isFinite(totalProfit) || totalProfit <= 0) return 0
   return Math.floor(totalProfit / 500) * 25
@@ -98,8 +169,6 @@ export function calcTargetBonus(totalSales: number): {
 } {
   const safeSales = Math.max(0, Number.isFinite(totalSales) ? totalSales : 0)
   const achieved = safeSales >= SALES_TARGET_AMOUNT
-  // Once sales reach 150,000, award 1% in Rs. 1,000 slabs (Rs. 10 per Rs. 1,000):
-  // 150k = Rs. 1,500 | 151k = Rs. 1,510 | 160k = Rs. 1,600 | 200k = Rs. 2,000
   const bonus = achieved ? Math.floor(safeSales / 1_000) * 10 : 0
   return {
     achieved,
@@ -109,9 +178,10 @@ export function calcTargetBonus(totalSales: number): {
   }
 }
 
+// Live Total Stock = Main Shop (M) + Godown (G) ONLY (Second Branch excluded!)
 export function getTotalItemStock(stock?: { main?: number; godown?: number; branch2?: number }): number {
   if (!stock) return 0
-  return (stock.main || 0) + (stock.godown || 0) + (stock.branch2 || 0)
+  return (stock.main || 0) + (stock.godown || 0)
 }
 
 export function triggerFileDownload(filename: string, content: string, mimeType: string) {
@@ -129,12 +199,9 @@ export function triggerFileDownload(filename: string, content: string, mimeType:
 export function exportCsvExcel(filename: string, headers: string[], rows: (string | number | null | undefined)[][]) {
   const esc = (cell: string | number | null | undefined) => {
     const str = cell === null || cell === undefined ? '' : String(cell)
-    if (/[",\n\r]/.test(str)) {
-      return `"${str.replace(/"/g, '""')}"`
-    }
+    if (/[",\n\r]/.test(str)) return `"${str.replace(/"/g, '""')}"`
     return str
   }
-  // UTF-8 BOM so Microsoft Excel renders Urdu/symbols properly
   const csv = '\uFEFF' + [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\r\n')
   triggerFileDownload(filename, csv, 'text/csv;charset=utf-8;')
 }

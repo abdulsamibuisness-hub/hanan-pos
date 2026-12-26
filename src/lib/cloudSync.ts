@@ -40,6 +40,8 @@ export const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
   canAccessComplaints: false,
   canAccessTransfers: false,
   canAccessDadaAbu: false,
+  canViewOwnKhata: false,
+  canAddScrapExchange: false,
 }
 
 export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
@@ -54,6 +56,8 @@ export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
   canAccessComplaints: true,
   canAccessTransfers: true,
   canAccessDadaAbu: true,
+  canViewOwnKhata: true,
+  canAddScrapExchange: true,
 }
 
 export function normalizeStaffPermissions(
@@ -76,6 +80,8 @@ export function normalizeStaffPermissions(
     canAccessComplaints: raw?.canAccessComplaints === true,
     canAccessTransfers: raw?.canAccessTransfers === true,
     canAccessDadaAbu: raw?.canAccessDadaAbu === true,
+    canViewOwnKhata: raw?.canViewOwnKhata === true,
+    canAddScrapExchange: raw?.canAddScrapExchange === true,
   }
 }
 

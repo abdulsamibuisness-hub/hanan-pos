@@ -1,7 +1,8 @@
 import { Plus, Trash2, Wallet, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { MONEY_SOURCES, MONEY_SOURCE_LABEL } from '../lib/financeHelpers'
 import { formatDateTime, formatRs, generateId, getPktDateKey, sanitizeNumberInput } from '../lib/format'
-import type { DailyExpense, ExpenseCategory } from '../types'
+import type { DailyExpense, ExpenseCategory, MoneySource } from '../types'
 
 interface ExpensesTabProps {
   expenses: DailyExpense[]
@@ -31,6 +32,8 @@ export function ExpensesTab({
 
   const [category, setCategory] = useState<ExpenseCategory>('Chai')
   const [amount, setAmount] = useState('')
+  const [source, setSource] = useState<MoneySource>('upar_galla')
+  const [trxId, setTrxId] = useState('')
   const [note, setNote] = useState('')
   const [dateKey, setDateKey] = useState(todayKey)
 
@@ -75,11 +78,16 @@ export function ExpensesTab({
       dateKey: dateKey || todayKey,
       category,
       amount: numAmt,
+      source,
+      trxId: trxId.trim() || undefined,
+      handledBy: actorName || 'Owner',
       note: note.trim() || undefined,
       addedBy: actorName || 'Owner',
       createdAt: now,
     })
     setAmount('')
+    setSource('upar_galla')
+    setTrxId('')
     setNote('')
     setDateKey(todayKey)
     setFormOpen(false)
@@ -93,7 +101,7 @@ export function ExpensesTab({
             Daily Expenses (Kharchay)
           </h2>
           <p className="text-xs text-slate-500">
-            Cash shop expenses auto-deduct from today&apos;s Galla expected cash
+            Select source (Upar Galla / Neeche Daraz / Bank / JazzCash / EasyPaisa)
           </p>
         </div>
         <button
@@ -201,7 +209,13 @@ export function ExpensesTab({
                   {exp.note && (
                     <div className="mt-1 text-sm font-bold text-slate-900">{exp.note}</div>
                   )}
-                  <div className="mt-0.5 text-[10.5px] text-slate-400">Added by {exp.addedBy}</div>
+                  <div className="mt-0.5 text-[10.5px] text-slate-400">
+                    Added by {exp.addedBy} •{' '}
+                    <span className="font-bold text-slate-600">
+                      {MONEY_SOURCE_LABEL[exp.source || 'upar_galla']}
+                    </span>
+                    {exp.trxId ? ` • Trx: ${exp.trxId}` : ''}
+                  </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <span className="tabular-nums text-sm font-extrabold text-rose-700">
@@ -286,6 +300,31 @@ export function ExpensesTab({
                   />
                 </div>
               </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Payment Source
+                </label>
+                <select
+                  value={source}
+                  onChange={(e) => setSource(e.target.value as MoneySource)}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold"
+                >
+                  {MONEY_SOURCES.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {source !== 'upar_galla' && source !== 'neeche_daraz' && (
+                <input
+                  type="text"
+                  value={trxId}
+                  onChange={(e) => setTrxId(e.target.value)}
+                  placeholder="Trx ID / Reference (optional)"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs"
+                />
+              )}
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-600">
                   Note / Description

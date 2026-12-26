@@ -132,13 +132,12 @@ export function RapidScanModal({
         </div>
 
         <div className="space-y-3.5 p-5">
-          {/* Location selector */}
-          <div className="grid grid-cols-3 gap-1.5">
+          {/* Location selector (2 live locations only: Main Shop + Godown) */}
+          <div className="grid grid-cols-2 gap-1.5">
             {(
               [
                 { id: 'main', label: 'Main Shop' },
                 { id: 'godown', label: 'Godown' },
-                { id: 'branch2', label: 'Branch 2' },
               ] as const
             ).map((loc) => (
               <button

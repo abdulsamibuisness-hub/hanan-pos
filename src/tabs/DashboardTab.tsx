@@ -4,6 +4,7 @@ import {
   BookOpen,
   ChevronRight,
   Lock,
+  MessageCircle,
   Package,
   ReceiptText,
   Store,
@@ -21,6 +22,7 @@ import {
   calcTargetBonus,
   getTotalItemStock,
 } from '../lib/modulesStore'
+import { getSmartStockStatus } from '../lib/financeHelpers'
 import type {
   CatalogItem,
   Complaint,
@@ -37,7 +39,11 @@ interface DashboardTabProps {
   dadaAbuEntries: DadaAbuEntry[]
   complaints: Complaint[]
   defaultLowThreshold: number
+  accountBalances?: { bank: number; jazzcash: number; easypaisa: number; total: number }
+  darazBalance?: number
   onNavigateTab: (tab: TabId) => void
+  onOpenCloseDay?: () => void
+  onSendNightlyWhatsApp?: () => void
   onLockDashboard: () => void
 }
 
@@ -65,7 +71,11 @@ export function DashboardTab({
   dadaAbuEntries,
   complaints,
   defaultLowThreshold,
+  accountBalances,
+  darazBalance = 0,
   onNavigateTab,
+  onOpenCloseDay,
+  onSendNightlyWhatsApp,
   onLockDashboard,
 }: DashboardTabProps) {
   const [subTab, setSubTab] = useState<'main' | 'stock'>('main')
@@ -518,21 +528,68 @@ export function DashboardTab({
                 {formatRs(kpis.avgBill)}
               </div>
             </div>
-            <div className="col-span-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs sm:col-span-1">
-              <div className="text-[10.5px] font-bold uppercase text-slate-500">Cash vs Account</div>
-              <div className="tabular-nums mt-1 text-xs font-extrabold text-emerald-800">
-                Cash: {formatRs(kpis.cashInHand)}
-              </div>
-              <div className="tabular-nums text-[10.5px] font-bold text-sky-700">
-                Account: {formatRs(kpis.accountSales)}
-              </div>
-              {outsideCashInRange > 0 && (
-                <div className="tabular-nums text-[10px] font-bold text-rose-600">
-                  − Outside Cash: {formatRs(outsideCashInRange)}
+            <div className="col-span-2 grid grid-cols-2 gap-2.5 sm:col-span-3 lg:col-span-5">
+              <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-3.5 shadow-2xs">
+                <div className="text-[10px] font-bold uppercase text-emerald-800">Shop Cash (Galla)</div>
+                <div className="tabular-nums mt-1 text-base font-extrabold text-emerald-950 sm:text-lg">
+                  {formatRs(kpis.cashInHand)}
                 </div>
-              )}
+                <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-bold">
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800">
+                    Range: {formatRs(kpis.cashSales)}
+                  </span>
+                  {darazBalance > 0 && (
+                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-indigo-800">
+                      Daraz: {formatRs(darazBalance)}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white p-3.5 shadow-2xs">
+                <div className="text-[10px] font-bold uppercase text-sky-800">Account / Digital</div>
+                <div className="tabular-nums mt-1 text-base font-extrabold text-sky-950 sm:text-lg">
+                  {formatRs(accountBalances ? accountBalances.total : kpis.accountSales)}
+                </div>
+                <div className="mt-1 flex flex-wrap gap-1 text-[9.5px] font-bold">
+                  <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-sky-900">
+                    Bank: {formatCompactRs(accountBalances?.bank ?? kpis.accountSales)}
+                  </span>
+                  <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-rose-800">
+                    JC: {formatCompactRs(accountBalances?.jazzcash ?? 0)}
+                  </span>
+                  <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-emerald-800">
+                    EP: {formatCompactRs(accountBalances?.easypaisa ?? 0)}
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
+
+          {/* Close Day & Standalone Nightly WhatsApp Summary Actions */}
+          {(onOpenCloseDay || onSendNightlyWhatsApp) && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {onOpenCloseDay && (
+                <button
+                  type="button"
+                  onClick={onOpenCloseDay}
+                  className="flex h-11 items-center justify-center gap-2 rounded-2xl bg-slate-900 text-xs font-extrabold text-white shadow-sm hover:bg-slate-800"
+                >
+                  <Lock className="h-4 w-4" />
+                  Close Day (4-Step Wizard)
+                </button>
+              )}
+              {onSendNightlyWhatsApp && (
+                <button
+                  type="button"
+                  onClick={onSendNightlyWhatsApp}
+                  className="flex h-11 items-center justify-center gap-2 rounded-2xl bg-emerald-600 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  Send Nightly Summary (WhatsApp)
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Upgraded Modern Gradient Sales & Profit Bar Chart */}
           <div className="rounded-3xl border border-slate-200 bg-gradient-to-b from-white via-white to-[#F8FAF9] p-4 shadow-sm sm:p-5">
@@ -747,7 +804,7 @@ export function DashboardTab({
             {salesmanStats.length === 0 ? (
               <p className="py-6 text-center text-xs text-slate-500">No sales in selected date range.</p>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {salesmanStats.map((s) => (
                   <button
                     key={s.name}
@@ -836,10 +893,36 @@ export function DashboardTab({
             </div>
           </div>
 
+          {/* Smart "Godown se Mangwa Lein" Alert */}
+          <div className="rounded-3xl border border-amber-200 bg-amber-50/60 p-4">
+            <h3 className="mb-2 flex items-center gap-1.5 text-sm font-extrabold text-amber-900">
+              <AlertTriangle className="h-4 w-4" /> Godown se Mangwa Lein
+            </h3>
+            {catalog.filter((i) => !i.deletedAt && getSmartStockStatus(i, defaultLowThreshold).isGodownAlert).length === 0 ? (
+              <p className="text-xs text-amber-800/80">All Main Shop items are well stocked vs Godown.</p>
+            ) : (
+              <div className="space-y-1.5">
+                {catalog
+                  .filter((i) => !i.deletedAt && getSmartStockStatus(i, defaultLowThreshold).isGodownAlert)
+                  .map((i) => {
+                    const st = getSmartStockStatus(i, defaultLowThreshold)
+                    return (
+                      <div key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-xs">
+                        <span className="font-bold text-slate-900">{i.name}</span>
+                        <span className="font-extrabold text-amber-800">
+                          Main: {st.main} • Godown: {st.godown} — mangwa lein!
+                        </span>
+                      </div>
+                    )
+                  })}
+              </div>
+            )}
+          </div>
+
           {/* Low Stock Alerts */}
           <div className="rounded-3xl border border-slate-200 bg-white p-4">
             <h3 className="mb-2 flex items-center gap-1.5 text-sm font-extrabold text-rose-700">
-              <AlertTriangle className="h-4 w-4" /> Low Stock Alerts
+              <AlertTriangle className="h-4 w-4" /> True Low Stock / Reorder (M+G)
             </h3>
             {stockStats.lowStock.length === 0 ? (
               <p className="text-xs text-slate-500">All tracked items have healthy stock.</p>

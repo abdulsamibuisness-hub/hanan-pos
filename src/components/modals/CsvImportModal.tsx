@@ -9,10 +9,12 @@ interface ParsedRow {
   name: string
   openingStock: number
   price: number
+  purchaseCost?: number
 }
 
 interface CsvImportModalProps {
   open: boolean
+  isOwner?: boolean
   onClose: () => void
   onImportItems: (items: CatalogItem[], location: StockLocationId) => void
 }
@@ -61,16 +63,20 @@ function parseCsvText(text: string): ParsedRow[] {
     const name = (cols[1] || '').trim()
     const openingStock = Math.max(0, Math.round(Number(cols[2]) || 0))
     const price = Math.max(0, Math.round(Number(cols[3]) || 0))
+    const purchaseCost =
+      cols[4] !== undefined && cols[4].trim() !== ''
+        ? Math.max(0, Math.round(Number(cols[4]) || 0))
+        : undefined
     if (!barcode || !name) continue
-    rows.push({ barcode, name, openingStock, price })
+    rows.push({ barcode, name, openingStock, price, purchaseCost })
   }
   return rows
 }
 
-export function CsvImportModal({ open, onClose, onImportItems }: CsvImportModalProps) {
+export function CsvImportModal({ open, isOwner = false, onClose, onImportItems }: CsvImportModalProps) {
   const [rows, setRows] = useState<ParsedRow[]>([])
   const [pasteText, setPasteText] = useState('')
-  const [location, setLocation] = useState<StockLocationId>('main')
+  const [location, setLocation] = useState<'main' | 'godown'>('main')
   const fileRef = useRef<HTMLInputElement>(null)
 
   if (!open) return null
@@ -86,11 +92,18 @@ export function CsvImportModal({ open, onClose, onImportItems }: CsvImportModalP
   const handleDownloadSample = () => {
     exportCsvExcel(
       'hanan-opening-stock-template.csv',
-      ['Barcode', 'Name', 'Opening Stock', 'Price'],
-      [
-        ['8901001', 'Dinner Set 72 Pcs', 10, 18500],
-        ['8901002', 'Steel Tea Set 21 Pcs', 15, 4200],
-      ],
+      isOwner
+        ? ['Barcode', 'Name', 'Opening Stock', 'Price', 'Purchase Cost']
+        : ['Barcode', 'Name', 'Opening Stock', 'Price'],
+      isOwner
+        ? [
+            ['8901001', 'Dinner Set 72 Pcs', 10, 18500, 14500],
+            ['8901002', 'Steel Tea Set 21 Pcs', 15, 4200, 3100],
+          ]
+        : [
+            ['8901001', 'Dinner Set 72 Pcs', 10, 18500],
+            ['8901002', 'Steel Tea Set 21 Pcs', 15, 4200],
+          ],
     )
   }
 
@@ -104,10 +117,11 @@ export function CsvImportModal({ open, onClose, onImportItems }: CsvImportModalP
       name: r.name,
       category: 'General',
       price: r.price,
+      purchaseCost: isOwner ? r.purchaseCost : undefined,
       stockByLocation: {
         main: location === 'main' ? r.openingStock : 0,
         godown: location === 'godown' ? r.openingStock : 0,
-        branch2: location === 'branch2' ? r.openingStock : 0,
+        branch2: 0,
       },
       lowStockThreshold: 3,
       createdAt: now,
@@ -138,7 +152,9 @@ export function CsvImportModal({ open, onClose, onImportItems }: CsvImportModalP
             <div>
               <h2 className="text-base font-bold text-slate-900">Excel / CSV Opening Stock</h2>
               <p className="text-xs text-slate-500">
-                Columns: Barcode, Name, Opening Stock, Price
+                {isOwner
+                  ? 'Columns: Barcode, Name, Opening Stock, Price, Purchase Cost (opt.)'
+                  : 'Columns: Barcode, Name, Opening Stock, Price'}
               </p>
             </div>
           </div>
@@ -153,12 +169,11 @@ export function CsvImportModal({ open, onClose, onImportItems }: CsvImportModalP
         </div>
 
         <div className="flex-1 space-y-3.5 overflow-y-auto p-5">
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
             {(
               [
                 { id: 'main', label: 'Main Shop' },
                 { id: 'godown', label: 'Godown' },
-                { id: 'branch2', label: 'Branch 2' },
               ] as const
             ).map((loc) => (
               <button

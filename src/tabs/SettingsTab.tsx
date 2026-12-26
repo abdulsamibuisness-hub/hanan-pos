@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { CloudSyncCard } from '../components/CloudSyncCard'
+import { OwnersSetupCard } from '../components/OwnersSetupCard'
 import { readFileAsDataUrl } from '../lib/dithering'
 import { formatDateTime } from '../lib/format'
 import type { FolderLinkStatus } from '../lib/pcFolderBackup'
@@ -31,6 +32,7 @@ import type {
   AccessRequest,
   CloudRole,
   DitherMode,
+  OwnerAccount,
   PaperWidthMm,
   PrinterStatus,
   ShopSettings,
@@ -50,6 +52,8 @@ interface SettingsTabProps {
   accessRequests?: AccessRequest[]
   canEditSettings?: boolean
   isStaff?: boolean
+  ownersConfig?: OwnerAccount[]
+  onSaveOwners?: (owners: OwnerAccount[]) => void
   needsExternalBrowser: boolean
   isSyncingSeed: boolean
   // Hybrid PC Folder Auto-Save (File System Access API)
@@ -105,6 +109,8 @@ export function SettingsTab({
   accessRequests = [],
   canEditSettings = true,
   isStaff = false,
+  ownersConfig = [],
+  onSaveOwners,
   needsExternalBrowser,
   isSyncingSeed,
   folderStatus = 'unsupported',
@@ -928,6 +934,17 @@ export function SettingsTab({
           </div>
         )}
       </section>
+      )}
+
+      {/* 5c. 3 Equal Main Owners & Counter PIN Switch (Owner Only) */}
+      {!isStaff && onSaveOwners && (
+        <OwnersSetupCard
+          owners={ownersConfig}
+          ownerWhatsApp={settings.ownerWhatsApp}
+          onSaveOwners={onSaveOwners}
+          onUpdateWhatsApp={(num) => onUpdateSettings({ ownerWhatsApp: num })}
+          onToast={onToast}
+        />
       )}
 
       {/* 5d. Owner PIN Lock & Manual 1-Click Export */}
