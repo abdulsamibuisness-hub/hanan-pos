@@ -187,6 +187,17 @@ export function buildEscPosReceipt(
       chunks.push(new Uint8Array([GS, 0x21, 0x00, ESC, 0x45, 0x00]))
       chunks.push(encodeText(heavyRule))
     }
+    if (typeof receipt.advancePaid === 'number' && receipt.advancePaid > 0) {
+      chunks.push(encodeText(twoCol('Advance (Biyana)', formatRs(receipt.advancePaid), cols) + '\n'))
+      if ((receipt.remainingBalance ?? 0) > 0) {
+        chunks.push(new Uint8Array([ESC, 0x45, 0x01]))
+        chunks.push(encodeText(twoCol('BALANCE DUE', formatRs(receipt.remainingBalance ?? 0), cols) + '\n'))
+        chunks.push(new Uint8Array([ESC, 0x45, 0x00]))
+      } else if (receipt.balanceSettledAt) {
+        chunks.push(encodeText(`BALANCE SETTLED (${receipt.balanceSettledMethod || 'Cash'})\n`))
+      }
+      chunks.push(encodeText(rule))
+    }
   }
 
   // Footer

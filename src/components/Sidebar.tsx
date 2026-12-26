@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  Banknote,
   BookOpen,
   LayoutDashboard,
   Lock,
@@ -11,6 +12,8 @@ import {
   Store,
   Trash2,
   Unlock,
+  Users,
+  Wallet,
   Wrench,
   X,
 } from 'lucide-react'
@@ -78,6 +81,27 @@ export function Sidebar({
       icon: LayoutDashboard,
       visible: isOwner,
       pinProtected: true,
+    },
+    {
+      id: 'galla',
+      label: 'Cash Register (Galla)',
+      sub: 'Open / Close & Note Counter',
+      icon: Banknote,
+      visible: isOwner,
+    },
+    {
+      id: 'expenses',
+      label: 'Daily Expenses',
+      sub: 'Chai, Food, Loader, Misc',
+      icon: Wallet,
+      visible: isOwner,
+    },
+    {
+      id: 'customer_khata',
+      label: 'Customer Udhaar Khata',
+      sub: 'Credit & WhatsApp Reminder',
+      icon: Users,
+      visible: isOwner,
     },
     {
       id: 'transfers',

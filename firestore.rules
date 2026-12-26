@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Assumed Data Model (database: hanan-pos-db, Hanan POS v3.1.0):
+// Assumed Data Model (database: hanan-pos-db, Hanan POS v3.2.0):
 // - /users/{userId} (UID): uid (string, immutable), displayName (string <= 100), salesmanName (string <= 80, optional), role ('owner'|'staff'), updatedAt (number) — PII-free
 // - /users_private/{userId} (UID): uid (string, immutable), email (string <= 320, lowercase == verified auth token email), updatedAt (number)
 // - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number), permissions (optional map: canDirectPrint, canAddItems, canEditItems, canDeleteItems, canShareReceipts, canEditSettings, canPrintChaiSlip, canManageProducts, canAccessComplaints, canAccessTransfers, canAccessDadaAbu — each optional bool; canPrintChaiSlip defaults false)
@@ -9,14 +9,17 @@ rules_version = '2';
 // - /access_requests/{uid} (UID): uid (string == docId, 1..128), email (string <= 320, lowercase == verified auth token email), displayName (string 1..100), requestedAt (number), status ('pending'|'approved'|'rejected')
 // - /items/{itemId}: id (string <= 128), name (<= 200), category (<= 80), sku (<= 64), price (number >= 0), createdByUid (immutable), updatedAt (number); optional: barcode (<= 80), purchaseCost (0..100000000), warranty (<= 160), stockByLocation (map keys in main/godown/branch2, each -1000000..1000000), lowStockThreshold (0..100000), hasPhoto (bool), photoUpdatedAt (timestamp ms), deletedAt (null|timestamp ms), deletedBy (<= 80), createdAt (timestamp ms)
 // - /item_photos/{itemId}: itemId (string == docId, 1..128), dataUrl (string 1..100000 matching data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+), updatedAt (timestamp ms)
-// - /receipts/{receiptId}: id, invoiceNumber, createdAt, createdByUid (immutable), customerName (optional <= 120), salesman (<= 80), paymentMethod ('Cash'|'Card'|'Transfer'), items (list 1..200), subtotal, discount, total (== subtotal - discount), status ('Pending Approval'|'Approved'|'Rejected'|'Printed (LAN)'|'Sent to Print'|'Shared'|'Saved'), paperWidthMm, marginMm, note (optional <= 500); optional: profit (-1000000000..1000000000), stockDeducted (bool), deletedAt (null|timestamp ms, owner-only update), deletedBy (<= 80, owner-only update)
-// - /heldBills/{billId}: id, ownerId (immutable), label (<= 120), customerName (optional null|string <= 120), items (list 0..200, allows optional item fields such as barcode/purchaseCost/isOutsideItem), paymentMethod, salesman, customTotal (optional null|number 0..1000000000), heldAt (immutable)
+// - /receipts/{receiptId}: id, invoiceNumber, createdAt, createdByUid (immutable), customerName (optional <= 120), salesman (<= 80), paymentMethod ('Cash'|'Card'|'Transfer'), items (list 1..200), subtotal, discount, total (== subtotal - discount), status ('Pending Approval'|'Approved'|'Rejected'|'Printed (LAN)'|'Sent to Print'|'Shared'|'Saved'), paperWidthMm, marginMm, note (optional <= 500); optional: profit (-1000000000..1000000000), stockDeducted (bool), advancePaid (0..total), remainingBalance (0..total), balanceSettledAt (null|timestamp ms), balanceSettledMethod ('Cash'|'Card'|'Transfer'), deletedAt (null|timestamp ms, owner-only update), deletedBy (<= 80, owner-only update)
+// - /heldBills/{billId}: id, ownerId (immutable), label (<= 120), customerName (optional null|string <= 120), items (list 0..200, allows optional item fields such as barcode/purchaseCost/isOutsideItem), paymentMethod, salesman, customTotal (optional null|number 0..1000000000), advancePaid (optional null|number 0..1000000000), heldAt (immutable)
 // - /stock_movements/{movementId}: id (immutable), itemId, itemName, location ('main'|'godown'|'branch2'), delta (-1000000..1000000), reason ('sale'|'opening'|'adjust'|'transfer-in'|'transfer-out'|'restore'), refId (optional <= 128), note (optional <= 500), actorName (<= 80), createdAt (immutable)
 // - /stock_transfers/{transferId}: id (immutable), itemId, itemName, from ('main'|'godown'|'branch2'), to ('main'|'godown'|'branch2', != from), qty (0<qty<=1000000), note (optional <= 500), actorName (<= 80), createdAt (immutable)
 // - /outside_udhaar/{entryId}: id (immutable), shopkeeper (<= 120), itemName (<= 200), salePrice (0..100000000), purchaseCost (null|0..100000000), qty (0<qty<=1000000), paymentMode ('Cash'|'Udhaar'), receiptId (optional <= 128), invoiceNumber (optional <= 64), broughtBy (optional <= 80), reason (optional <= 200), settled (bool), settledAt (optional null|timestamp ms), createdAt (immutable)
 // - /dada_abu_entries/{entryId}: id (immutable), direction ('in'|'out'), itemName (<= 200), qty (0<qty<=1000000), rate (null|0..100000000), note (optional <= 500), createdAt (immutable), weekId (optional null|<= 128)
 // - /dada_abu_settlements/{settlementId}: id (immutable), settledAt (immutable), totalIn (0..10000000000), totalOut (0..10000000000), netBalance (-10000000000..10000000000, == totalIn - totalOut), entryCount (int 0..1000, == entriesSnapshot.size()), entriesSnapshot (list <= 1000)
 // - /complaints/{complaintId}: id (immutable), number (<= 64), customerName (<= 120), phone (<= 40), itemName (<= 200), qty (0<qty<=100000), issue ('Breakage'|'Repair'), company (<= 120), isShopBreakage (bool), status ('pending_send'|'sent_company'|'ready'|'delivered'), statusHistory (optional list <= 50), sentDate (optional null|timestamp ms), sentNote (optional null|<= 500), createdAt (immutable), updatedAt (timestamp ms), deletedAt (optional null|timestamp ms)
+// - /daily_expenses/{expenseId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD, <= 16), category ('Chai'|'Food'|'Loader / Rickshaw'|'Utility / Bills'|'Misc'), amount (number > 0 && <= 100000000), note (optional <= 500), addedBy (1..80), createdAt (timestamp ms, immutable), deletedAt (optional null|timestamp ms)
+// - /galla_records/{dateKey}: id (== docId, immutable), dateKey (== docId, YYYY-MM-DD, <= 16, immutable), status ('open'|'closed'), openingCash (0..1000000000), openingCountedBy (1..80), openingAt (timestamp ms, immutable), openingNotes (optional map keys in 5000/1000/500/100/50/20/10), closingExpected (optional -1000000000..1000000000), cashWithdrawal (optional 0..1000000000), closingCash (optional -1000000000..1000000000), physicalCash (optional 0..1000000000), difference (optional -1000000000..1000000000), closingCountedBy (optional <= 80), closingAt (optional timestamp ms), closingNotes (optional map keys in 5000/1000/500/100/50/20/10), note (optional <= 500), updatedAt (timestamp ms)
+// - /customer_khata/{customerId}: id (== docId, 1..128, immutable), name (1..120), phone (<= 40), totalUdhaar (0..1000000000), paymentsReceived (0..1000000000), transactions (list <= 1000), createdAt (timestamp ms, immutable), updatedAt (timestamp ms)
 //
 // Access Matrix:
 // - /users/{userId}: get/list = isShopMember(); create = isShopMember() && isOwner (role=='staff' unless isAdmin); update = isAdmin() or (isShopMember() && isOwner with role immutable); delete = isAdmin() || (isShopMember() && isOwner)
@@ -27,7 +30,7 @@ rules_version = '2';
 // - /access_requests/{uid}: get = isAdmin() || (hasVerifiedEmail() && auth.uid == uid); list = isAdmin(); create = isAdmin() || (hasVerifiedEmail() && auth.uid == uid, email == verified lowercase token email, status == 'pending'); update = isAdmin() || (hasVerifiedEmail() && auth.uid == uid, current & new status == 'pending', uid/email immutable); delete = isAdmin() || (hasVerifiedEmail() && auth.uid == uid && status == 'pending')
 // - /items/{itemId}: get/list = isShopMember(); create = (isAdmin() || canManageProducts || canAddItems, no deletedAt/deletedBy for non-admin); update = (id/createdByUid immutable, createdAt immutable if present) && (isAdmin() || ((canManageProducts || canEditItems) with deletedAt/deletedBy unchanged) || ((canManageProducts || canDeleteItems) with affectedKeys only deletedAt/deletedBy/updatedAt) || ((canAccessTransfers || canEditItems || canManageProducts) with affectedKeys only stockByLocation/updatedAt) || (isShopMember with affectedKeys only stockByLocation/updatedAt, godown & branch2 unchanged, 0 <= main <= previous main)); delete = isAdmin()
 // - /item_photos/{itemId}: get = isShopMember(); list = false; create = isAdmin() || canManageProducts || canAddItems || canEditItems; update = isAdmin() || canManageProducts || canEditItems; delete = isAdmin() || canManageProducts || canDeleteItems
-// - /receipts/{receiptId}: get/list = isAdmin or (isShopMember & createdByUid == auth.uid); create = isAdmin (any valid status) OR isShopMember (createdByUid == auth.uid, no deletedAt/deletedBy, status in ['Pending Approval','Saved'], 'Shared' if canShareReceipts (default true), plus 'Sent to Print'/'Printed (LAN)' if canDirectPrint); update = isAdmin (immutable id/createdByUid/createdAt/invoiceNumber) OR (isShopMember & createdByUid == auth.uid, not soft-deleted, status-only: may set 'Pending Approval'/'Saved' from 'Saved', set 'Shared' (if canShareReceipts, default true) from 'Saved'/'Shared'/'Printed (LAN)'/'Sent to Print'/'Approved', mark 'Printed (LAN)'/'Sent to Print' ONLY when current status is 'Approved', or mark 'Printed (LAN)'/'Saved' from 'Sent to Print' if canDirectPrint); delete = isAdmin
+// - /receipts/{receiptId}: get/list = isAdmin or (isShopMember & createdByUid == auth.uid); create = isAdmin (any valid status) OR isShopMember (createdByUid == auth.uid, no deletedAt/deletedBy, status in ['Pending Approval','Saved'], 'Shared' if canShareReceipts (default true), plus 'Sent to Print'/'Printed (LAN)' if canDirectPrint); update = isAdmin (immutable id/createdByUid/createdAt/invoiceNumber) OR (isShopMember & createdByUid == auth.uid, not soft-deleted, status-only: may set 'Pending Approval'/'Saved' from 'Saved', set 'Shared' (if canShareReceipts, default true) from 'Saved'/'Shared'/'Printed (LAN)'/'Sent to Print'/'Approved', mark 'Printed (LAN)'/'Sent to Print' ONLY when current status is 'Approved', or mark 'Printed (LAN)' from 'Sent to Print' if canDirectPrint); delete = isAdmin
 // - /heldBills/{billId}: get/list/update/delete = isAdmin or (isShopMember & ownerId == auth.uid); create = isShopMember (ownerId == auth.uid)
 // - /stock_movements/{movementId}: get/list = isShopMember(); create = isAdmin() || (isShopMember: 'sale' any member, 'transfer-in'/'transfer-out' requires canAccessTransfers, 'opening'/'adjust'/'restore' requires canEditItems or canManageProducts); update/delete = isAdmin()
 // - /stock_transfers/{transferId}: get/list/create = isAdmin() || staffHasPermission('canAccessTransfers'); update/delete = isAdmin()
@@ -35,6 +38,9 @@ rules_version = '2';
 // - /dada_abu_entries/{entryId}: get/list/create/update/delete = isAdmin() || staffHasPermission('canAccessDadaAbu')
 // - /dada_abu_settlements/{settlementId}: get/list/create = isAdmin() || staffHasPermission('canAccessDadaAbu'); update/delete = isAdmin()
 // - /complaints/{complaintId}: get/list/create/update = isAdmin() || staffHasPermission('canAccessComplaints') (deletedAt immutable/null for non-admin); delete = isAdmin()
+// - /daily_expenses/{expenseId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
+// - /galla_records/{dateKey}: get/list/create/update/delete = isAdmin() (id/dateKey/openingAt immutable on update)
+// - /customer_khata/{customerId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -127,6 +133,24 @@ service cloud.firestore {
         && (!('main' in stock) || (stock.main is number && stock.main >= -1000000 && stock.main <= 1000000))
         && (!('godown' in stock) || (stock.godown is number && stock.godown >= -1000000 && stock.godown <= 1000000))
         && (!('branch2' in stock) || (stock.branch2 is number && stock.branch2 >= -1000000 && stock.branch2 <= 1000000));
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string
+        && dateKey.size() <= 16
+        && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidNoteBreakdown(notes) {
+      return notes is map
+        && notes.keys().hasOnly(['5000', '1000', '500', '100', '50', '20', '10'])
+        && (!('5000' in notes) || (notes['5000'] is number && notes['5000'] >= 0 && notes['5000'] <= 1000000))
+        && (!('1000' in notes) || (notes['1000'] is number && notes['1000'] >= 0 && notes['1000'] <= 1000000))
+        && (!('500' in notes) || (notes['500'] is number && notes['500'] >= 0 && notes['500'] <= 1000000))
+        && (!('100' in notes) || (notes['100'] is number && notes['100'] >= 0 && notes['100'] <= 1000000))
+        && (!('50' in notes) || (notes['50'] is number && notes['50'] >= 0 && notes['50'] <= 1000000))
+        && (!('20' in notes) || (notes['20'] is number && notes['20'] >= 0 && notes['20'] <= 1000000))
+        && (!('10' in notes) || (notes['10'] is number && notes['10'] >= 0 && notes['10'] <= 1000000));
     }
 
     function isValidUserProfile(data) {
@@ -290,6 +314,7 @@ service cloud.firestore {
           'id', 'invoiceNumber', 'createdAt', 'createdByUid',
           'customerName', 'salesman', 'paymentMethod', 'items',
           'subtotal', 'discount', 'total', 'profit', 'stockDeducted',
+          'advancePaid', 'remainingBalance', 'balanceSettledAt', 'balanceSettledMethod',
           'status', 'paperWidthMm', 'marginMm', 'note',
           'deletedAt', 'deletedBy'
         ])
@@ -307,6 +332,10 @@ service cloud.firestore {
         && data.total == data.subtotal - data.discount
         && (!('profit' in data) || (data.profit is number && data.profit >= -1000000000 && data.profit <= 1000000000))
         && (!('stockDeducted' in data) || data.stockDeducted is bool)
+        && (!('advancePaid' in data) || (data.advancePaid is number && data.advancePaid >= 0 && data.advancePaid <= data.total))
+        && (!('remainingBalance' in data) || (data.remainingBalance is number && data.remainingBalance >= 0 && data.remainingBalance <= data.total))
+        && isValidOptionalNullableTimestampMs(data, 'balanceSettledAt')
+        && (!('balanceSettledMethod' in data) || data.balanceSettledMethod in ['Cash', 'Card', 'Transfer'])
         && data.status in ['Pending Approval', 'Approved', 'Rejected', 'Printed (LAN)', 'Sent to Print', 'Shared', 'Saved']
         && data.paperWidthMm in [58, 72, 80]
         && data.marginMm is number && data.marginMm >= 0 && data.marginMm <= 20
@@ -317,7 +346,7 @@ service cloud.firestore {
 
     function isValidHeldBill(data) {
       return data.keys().hasAll(['id', 'ownerId', 'label', 'items', 'paymentMethod', 'salesman', 'heldAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'label', 'customerName', 'items', 'paymentMethod', 'salesman', 'customTotal', 'heldAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'label', 'customerName', 'items', 'paymentMethod', 'salesman', 'customTotal', 'advancePaid', 'heldAt'])
         && data.id is string && data.id.size() > 0 && data.id.size() <= 128
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
         && data.label is string && data.label.size() > 0 && data.label.size() <= 120
@@ -326,6 +355,7 @@ service cloud.firestore {
         && data.paymentMethod in ['Cash', 'Card', 'Transfer']
         && data.salesman is string && data.salesman.size() > 0 && data.salesman.size() <= 80
         && (!('customTotal' in data) || data.customTotal == null || (data.customTotal is number && data.customTotal >= 0 && data.customTotal <= 1000000000))
+        && (!('advancePaid' in data) || data.advancePaid == null || (data.advancePaid is number && data.advancePaid >= 0 && data.advancePaid <= 1000000000))
         && isValidTimestampMs(data.heldAt);
     }
 
@@ -430,6 +460,63 @@ service cloud.firestore {
         && isValidTimestampMs(data.createdAt)
         && isValidTimestampMs(data.updatedAt)
         && isValidOptionalNullableTimestampMs(data, 'deletedAt');
+    }
+
+    function isValidDailyExpense(data, expenseId) {
+      return data.keys().hasAll(['id', 'dateKey', 'category', 'amount', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'dateKey', 'category', 'amount', 'note', 'addedBy', 'createdAt', 'deletedAt'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == expenseId
+        && isValidDateKey(data.dateKey)
+        && data.category in ['Chai', 'Food', 'Loader / Rickshaw', 'Utility / Bills', 'Misc']
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && isValidOptionalString(data, 'note', 500)
+        && data.addedBy is string && data.addedBy.size() > 0 && data.addedBy.size() <= 80
+        && isValidTimestampMs(data.createdAt)
+        && isValidOptionalNullableTimestampMs(data, 'deletedAt');
+    }
+
+    function isValidGallaRecord(data, dateKeyDoc) {
+      return data.keys().hasAll(['id', 'dateKey', 'status', 'openingCash', 'openingCountedBy', 'openingAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'dateKey', 'status', 'openingCash', 'openingCountedBy', 'openingAt',
+          'openingNotes', 'closingExpected', 'cashWithdrawal', 'closingCash',
+          'physicalCash', 'difference', 'closingCountedBy', 'closingAt',
+          'closingNotes', 'note', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == dateKeyDoc
+        && isValidDateKey(data.dateKey)
+        && data.dateKey == dateKeyDoc
+        && data.status in ['open', 'closed']
+        && data.openingCash is number && data.openingCash >= 0 && data.openingCash <= 1000000000
+        && data.openingCountedBy is string && data.openingCountedBy.size() > 0 && data.openingCountedBy.size() <= 80
+        && isValidTimestampMs(data.openingAt)
+        && (!('openingNotes' in data) || isValidNoteBreakdown(data.openingNotes))
+        && (!('closingExpected' in data) || (data.closingExpected is number && data.closingExpected >= -1000000000 && data.closingExpected <= 1000000000))
+        && (!('cashWithdrawal' in data) || (data.cashWithdrawal is number && data.cashWithdrawal >= 0 && data.cashWithdrawal <= 1000000000))
+        && (!('closingCash' in data) || (data.closingCash is number && data.closingCash >= -1000000000 && data.closingCash <= 1000000000))
+        && (!('physicalCash' in data) || (data.physicalCash is number && data.physicalCash >= 0 && data.physicalCash <= 1000000000))
+        && (!('difference' in data) || (data.difference is number && data.difference >= -1000000000 && data.difference <= 1000000000))
+        && isValidOptionalString(data, 'closingCountedBy', 80)
+        && (!('closingAt' in data) || isValidTimestampMs(data.closingAt))
+        && (!('closingNotes' in data) || isValidNoteBreakdown(data.closingNotes))
+        && isValidOptionalString(data, 'note', 500)
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidCustomerKhata(data, customerId) {
+      return data.keys().hasAll(['id', 'name', 'phone', 'totalUdhaar', 'paymentsReceived', 'transactions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'phone', 'totalUdhaar', 'paymentsReceived', 'transactions', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == customerId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.phone is string && data.phone.size() <= 40
+        && data.totalUdhaar is number && data.totalUdhaar >= 0 && data.totalUdhaar <= 1000000000
+        && data.paymentsReceived is number && data.paymentsReceived >= 0 && data.paymentsReceived <= 1000000000
+        && data.transactions is list && data.transactions.size() <= 1000
+        && isValidTimestampMs(data.createdAt)
+        && isValidTimestampMs(data.updatedAt);
     }
 
     match /users/{userId} {
@@ -641,7 +728,7 @@ service cloud.firestore {
               || (
                 staffHasPermission('canDirectPrint')
                 && resource.data.status == 'Sent to Print'
-                && request.resource.data.status in ['Printed (LAN)', 'Saved']
+                && request.resource.data.status == 'Printed (LAN)'
               )
             )
           )
@@ -748,6 +835,33 @@ service cloud.firestore {
         && isValidComplaint(request.resource.data)
         && areImmutableFieldsUnchanged(['id', 'createdAt'])
         && (isAdmin() || areImmutableFieldsUnchanged(['deletedAt']));
+      allow delete: if isAdmin();
+    }
+
+    match /daily_expenses/{expenseId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidDailyExpense(request.resource.data, expenseId);
+      allow update: if isAdmin()
+        && isValidDailyExpense(request.resource.data, expenseId)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /galla_records/{dateKey} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidGallaRecord(request.resource.data, dateKey);
+      allow update: if isAdmin()
+        && isValidGallaRecord(request.resource.data, dateKey)
+        && areImmutableFieldsUnchanged(['id', 'dateKey', 'openingAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /customer_khata/{customerId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidCustomerKhata(request.resource.data, customerId);
+      allow update: if isAdmin()
+        && isValidCustomerKhata(request.resource.data, customerId)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
       allow delete: if isAdmin();
     }
 

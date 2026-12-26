@@ -38,6 +38,7 @@ import {
   saveCloudShopConfig,
   saveCloudShopLogo,
   saveStaffInvite,
+  settleCloudReceiptBalance,
   softDeleteCloudReceipt,
   subscribeAccessRequests,
   subscribeCloudShopLogo,
@@ -75,8 +76,11 @@ import {
   exportCsvExcel,
   loadAllModulesData,
   saveComplaints,
+  saveCustomerKhata,
   saveDadaAbuEntries,
   saveDadaAbuSettlements,
+  saveDailyExpenses,
+  saveGallaRecords,
   saveOutsideEntries,
   saveStockMovements,
   saveStockTransfers,
@@ -103,8 +107,11 @@ import {
 } from './lib/storage'
 import { collection, deleteDoc, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore'
 import { ComplaintsTab } from './tabs/ComplaintsTab'
+import { CustomerKhataTab } from './tabs/CustomerKhataTab'
 import { DadaAbuTab } from './tabs/DadaAbuTab'
 import { DashboardTab } from './tabs/DashboardTab'
+import { ExpensesTab } from './tabs/ExpensesTab'
+import { GallaTab } from './tabs/GallaTab'
 import { ItemsTab } from './tabs/ItemsTab'
 import { OutsideKhataTab } from './tabs/OutsideKhataTab'
 import { ReceiptsTab } from './tabs/ReceiptsTab'
@@ -119,8 +126,11 @@ import type {
   CloudRole,
   Complaint,
   ComplaintStatus,
+  CustomerKhataEntry,
   DadaAbuEntry,
   DadaAbuWeekSettlement,
+  DailyExpense,
+  GallaRecord,
   HeldBill,
   OutsideEntry,
   PaymentMethod,
@@ -165,6 +175,12 @@ export function App() {
   const [dadaAbuEntries, setDadaAbuEntries] = useState<DadaAbuEntry[]>([])
   const [dadaAbuSettlements, setDadaAbuSettlements] = useState<DadaAbuWeekSettlement[]>([])
   const [complaints, setComplaints] = useState<Complaint[]>([])
+  const [dailyExpenses, setDailyExpenses] = useState<DailyExpense[]>([])
+  const [gallaRecords, setGallaRecords] = useState<GallaRecord[]>([])
+  const [customerKhata, setCustomerKhata] = useState<CustomerKhataEntry[]>([])
+  const catalogRef = useRef<CatalogItem[]>([])
+  const complaintsRef = useRef<Complaint[]>([])
+  const customerKhataRef = useRef<CustomerKhataEntry[]>([])
 
   // Firebase Auth & Cloud Sync State
   const [user, setUser] = useState<User | null>(null)
@@ -184,6 +200,7 @@ export function App() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash')
   const [salesman, setSalesman] = useState<string>(DEFAULT_SETTINGS.defaultSalesman)
   const [customTotal, setCustomTotal] = useState<number | null>(null)
+  const [advancePaid, setAdvancePaid] = useState<number | null>(null)
 
   // Print Queue (centralized view + Cancel support)
   const [printJobs, setPrintJobs] = useState<PrintJob[]>([])
@@ -333,6 +350,9 @@ export function App() {
       setDadaAbuEntries(mod.dadaAbuEntries)
       setDadaAbuSettlements(mod.dadaAbuSettlements)
       setComplaints(mod.complaints)
+      setDailyExpenses(mod.dailyExpenses)
+      setGallaRecords(mod.gallaRecords)
+      setCustomerKhata(mod.customerKhata)
       if (data.draft) {
         setCart(data.draft.items || [])
         setCustomerName(data.draft.customerName || '')
@@ -648,10 +668,65 @@ export function App() {
       setDadaAbuEntries([])
       setDadaAbuSettlements([])
     }
+    if (isOwnerCloud) {
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'daily_expenses'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as DailyExpense)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            setDailyExpenses(list)
+          },
+          () => {},
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'galla_records'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as GallaRecord)
+              .sort((a, b) => b.dateKey.localeCompare(a.dateKey))
+            setGallaRecords(list)
+          },
+          () => {},
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'customer_khata'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as CustomerKhataEntry)
+              .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+            setCustomerKhata(list)
+          },
+          () => {},
+        ),
+      )
+    } else {
+      setDailyExpenses([])
+      setGallaRecords([])
+      setCustomerKhata([])
+    }
     return () => {
       for (const u of modUnsubs) u()
     }
-  }, [isCloudMember, canAccessTransfers, canAccessComplaints, canAccessDadaAbu])
+  }, [isCloudMember, isOwnerCloud, canAccessTransfers, canAccessComplaints, canAccessDadaAbu])
+
+  // Keep live refs synced so handlers never rely on React 19 deferred updater callbacks
+  useEffect(() => {
+    catalogRef.current = catalog
+  }, [catalog])
+
+  useEffect(() => {
+    complaintsRef.current = complaints
+  }, [complaints])
+
+  useEffect(() => {
+    customerKhataRef.current = customerKhata
+  }, [customerKhata])
 
   // Persist changes to IndexedDB + localStorage (offline cache)
   useEffect(() => {
@@ -679,7 +754,7 @@ export function App() {
     void saveDraft({ items: cart, customerName, paymentMethod, salesman, customTotal })
   }, [cart, customerName, paymentMethod, salesman, customTotal, hydrated])
 
-  // Persist v3.0.0 module data in IndexedDB (keeps localStorage lean & fast)
+  // Persist module data in IndexedDB (keeps localStorage lean & fast)
   useEffect(() => {
     if (!hydrated) return
     void saveStockMovements(stockMovements)
@@ -709,6 +784,21 @@ export function App() {
     if (!hydrated) return
     void saveComplaints(complaints)
   }, [complaints, hydrated])
+
+  useEffect(() => {
+    if (!hydrated) return
+    void saveDailyExpenses(dailyExpenses)
+  }, [dailyExpenses, hydrated])
+
+  useEffect(() => {
+    if (!hydrated) return
+    void saveGallaRecords(gallaRecords)
+  }, [gallaRecords, hydrated])
+
+  useEffect(() => {
+    if (!hydrated) return
+    void saveCustomerKhata(customerKhata)
+  }, [customerKhata, hydrated])
 
   // Keep valid salesman selected; lock strictly to assignedSalesman for staff
   useEffect(() => {
@@ -1273,6 +1363,7 @@ export function App() {
     setCart([])
     setCustomerName('')
     setCustomTotal(null)
+    setAdvancePaid(null)
     showToast('Bill cleared.', 'info')
   }, [showToast])
 
@@ -1289,6 +1380,7 @@ export function App() {
       paymentMethod,
       salesman,
       customTotal,
+      advancePaid,
       heldAt: Date.now(),
     }
     setHeldBills((prev) => [newHeld, ...prev])
@@ -1298,8 +1390,9 @@ export function App() {
     setCart([])
     setCustomerName('')
     setCustomTotal(null)
+    setAdvancePaid(null)
     showToast(`Bill parked in Held Bills (${newHeld.label})`, 'success')
-  }, [cart, heldBills.length, customerName, paymentMethod, salesman, customTotal, isCloudMember, showToast])
+  }, [cart, heldBills.length, customerName, paymentMethod, salesman, customTotal, advancePaid, isCloudMember, showToast])
 
   const handleResumeHeldBill = useCallback(
     (bill: HeldBill) => {
@@ -1315,6 +1408,7 @@ export function App() {
             paymentMethod,
             salesman,
             customTotal,
+            advancePaid,
             heldAt: Date.now(),
           }
           if (userRef.current && isCloudMember) {
@@ -1332,6 +1426,7 @@ export function App() {
       setPaymentMethod(bill.paymentMethod || 'Cash')
       setSalesman(bill.salesman || settings.defaultSalesman)
       setCustomTotal(bill.customTotal ?? null)
+      setAdvancePaid(bill.advancePaid ?? null)
       showToast(
         cart.length > 0
           ? `Resumed "${bill.customerName || bill.label}" (previous bill held)`
@@ -1339,7 +1434,7 @@ export function App() {
         'success',
       )
     },
-    [cart, customerName, paymentMethod, salesman, customTotal, settings.defaultSalesman, isCloudMember, showToast],
+    [cart, customerName, paymentMethod, salesman, customTotal, advancePaid, settings.defaultSalesman, isCloudMember, showToast],
   )
 
   const handleDeleteHeldBill = useCallback(
@@ -1359,6 +1454,12 @@ export function App() {
       const total = customTotal !== null ? Math.max(0, Math.round(customTotal)) : subtotal
       const discount = total < subtotal ? Math.max(0, subtotal - total) : 0
       const receiptSubtotal = total > subtotal ? total : subtotal
+
+      const adv =
+        advancePaid !== null && advancePaid > 0
+          ? Math.min(total, Math.max(0, Math.round(advancePaid)))
+          : 0
+      const rem = adv > 0 ? Math.max(0, total - adv) : 0
 
       // True profit calculation across catalog & outside items
       let grossProfit = 0
@@ -1387,6 +1488,8 @@ export function App() {
         subtotal: receiptSubtotal,
         discount,
         total,
+        advancePaid: adv > 0 ? adv : undefined,
+        remainingBalance: adv > 0 ? rem : undefined,
         profit,
         stockDeducted: true,
         status,
@@ -1394,7 +1497,7 @@ export function App() {
         marginMm: settings.paper.marginMm,
       }
     },
-    [cart, customTotal, nextInvoiceNumber, customerName, salesman, paymentMethod, settings],
+    [cart, customTotal, advancePaid, nextInvoiceNumber, customerName, salesman, paymentMethod, settings],
   )
 
   const commitReceipt = useCallback(
@@ -1413,38 +1516,38 @@ export function App() {
         qtyByItemId.set(it.itemId, (qtyByItemId.get(it.itemId) ?? 0) + it.qty)
       }
       if (qtyByItemId.size > 0) {
-        setCatalog((prev) =>
-          prev.map((catItem) => {
-            const soldQty = qtyByItemId.get(catItem.id)
-            if (!soldQty || !catItem.stockByLocation) return catItem
-            const updated: CatalogItem = {
-              ...catItem,
-              stockByLocation: {
-                ...catItem.stockByLocation,
-                main: Math.max(0, (catItem.stockByLocation.main || 0) - soldQty),
-              },
-              updatedAt: Date.now(),
-            }
-            newMovements.push({
-              id: generateId('mov'),
-              itemId: catItem.id,
-              itemName: catItem.name,
-              location: 'main',
-              delta: -soldQty,
-              reason: 'sale',
-              refId: receipt.invoiceNumber,
-              actorName: receipt.salesman,
-              createdAt: Date.now(),
-            })
-            if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
-              void updateDoc(doc(db, 'items', catItem.id), {
-                stockByLocation: updated.stockByLocation,
-                updatedAt: updated.updatedAt,
-              }).catch(() => {})
-            }
-            return updated
-          }),
-        )
+        const nextCatalog = catalogRef.current.map((catItem) => {
+          const soldQty = qtyByItemId.get(catItem.id)
+          if (!soldQty || !catItem.stockByLocation) return catItem
+          const updated: CatalogItem = {
+            ...catItem,
+            stockByLocation: {
+              ...catItem.stockByLocation,
+              main: Math.max(0, (catItem.stockByLocation.main || 0) - soldQty),
+            },
+            updatedAt: Date.now(),
+          }
+          newMovements.push({
+            id: generateId('mov'),
+            itemId: catItem.id,
+            itemName: catItem.name,
+            location: 'main',
+            delta: -soldQty,
+            reason: 'sale',
+            refId: receipt.invoiceNumber,
+            actorName: receipt.salesman,
+            createdAt: Date.now(),
+          })
+          if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+            void updateDoc(doc(db, 'items', catItem.id), {
+              stockByLocation: updated.stockByLocation,
+              updatedAt: updated.updatedAt,
+            }).catch(() => {})
+          }
+          return updated
+        })
+        catalogRef.current = nextCatalog
+        setCatalog(nextCatalog)
         if (newMovements.length > 0) {
           setStockMovements((prev) => [...newMovements, ...prev].slice(0, 500))
         }
@@ -1485,9 +1588,38 @@ export function App() {
         setCart([])
         setCustomerName('')
         setCustomTotal(null)
+        setAdvancePaid(null)
       }
     },
     [],
+  )
+
+  const handleSettleReceiptBalance = useCallback(
+    (receipt: Receipt, method: PaymentMethod) => {
+      const settledAt = Date.now()
+      setReceipts((prev) =>
+        prev.map((r) =>
+          r.id === receipt.id
+            ? {
+                ...r,
+                remainingBalance: 0,
+                balanceSettledAt: settledAt,
+                balanceSettledMethod: method,
+              }
+            : r,
+        ),
+      )
+      if (userRef.current && roleRef.current === 'owner') {
+        void settleCloudReceiptBalance(receipt.id, method).catch(() => {
+          showToast('Could not sync balance settlement to cloud.', 'error')
+        })
+      }
+      showToast(
+        `Balance settled for ${receipt.invoiceNumber} via ${method === 'Cash' ? 'Cash' : 'Account'}!`,
+        'success',
+      )
+    },
+    [showToast],
   )
 
   const handleSaveBill = useCallback(() => {
@@ -1765,20 +1897,21 @@ export function App() {
         return
       }
       const deletedBy = userRef.current?.displayName || 'Owner'
-      let target: CatalogItem | undefined
-      setCatalog((prev) =>
-        prev.map((i) => {
-          if (i.id !== id) return i
-          target = { ...i, deletedAt: Date.now(), deletedBy }
-          return target
-        }),
-      )
-      if (target && userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+      const now = Date.now()
+      const existing = catalogRef.current.find((i) => i.id === id)
+      if (!existing) return
+      const target: CatalogItem = { ...existing, deletedAt: now, deletedBy, updatedAt: now }
+      const nextCatalog = catalogRef.current.map((i) => (i.id === id ? target : i))
+      catalogRef.current = nextCatalog
+      setCatalog(nextCatalog)
+      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
         void updateDoc(doc(db, 'items', target.id), {
           deletedAt: target.deletedAt,
           deletedBy: target.deletedBy,
           updatedAt: target.updatedAt,
-        }).catch(() => {})
+        }).catch(() => {
+          showToast('Cloud delete sync failed.', 'error')
+        })
       }
       showToast('Product moved to Trash.', 'info')
     },
@@ -1787,42 +1920,43 @@ export function App() {
 
   const handleRestoreCatalogItem = useCallback(
     (id: string) => {
-      let target: CatalogItem | undefined
-      setCatalog((prev) =>
-        prev.map((i) => {
-          if (i.id !== id) return i
-          target = { ...i, deletedAt: null }
-          return target
-        }),
-      )
-      if (target && userRef.current && roleRef.current === 'owner') {
-        void upsertCloudItem(target, userRef.current.uid, true).catch(() => {})
+      const existing = catalogRef.current.find((i) => i.id === id)
+      if (!existing) return
+      const target: CatalogItem = { ...existing, deletedAt: null, updatedAt: Date.now() }
+      const nextCatalog = catalogRef.current.map((i) => (i.id === id ? target : i))
+      catalogRef.current = nextCatalog
+      setCatalog(nextCatalog)
+      if (userRef.current && roleRef.current === 'owner') {
+        void upsertCloudItem(target, userRef.current.uid, true).catch(() => {
+          showToast('Cloud restore sync failed.', 'error')
+        })
       }
       showToast('Product restored from Trash!', 'success')
     },
     [showToast],
   )
 
-  // --- v3.0.0 Module Handlers ---
+  // --- Module Handlers ---
   const handleExecuteTransfer = useCallback(
     (transfer: StockTransfer) => {
+      const existing = catalogRef.current.find((item) => item.id === transfer.itemId)
+      const now = Date.now()
       let updatedItem: CatalogItem | undefined
-      setCatalog((prev) =>
-        prev.map((item) => {
-          if (item.id !== transfer.itemId) return item
-          const st = item.stockByLocation || { main: 0, godown: 0, branch2: 0 }
-          updatedItem = {
-            ...item,
-            stockByLocation: {
-              ...st,
-              [transfer.from]: Math.max(0, (st[transfer.from] || 0) - transfer.qty),
-              [transfer.to]: (st[transfer.to] || 0) + transfer.qty,
-            },
-            updatedAt: Date.now(),
-          }
-          return updatedItem
-        }),
-      )
+      if (existing) {
+        const st = existing.stockByLocation || { main: 0, godown: 0, branch2: 0 }
+        updatedItem = {
+          ...existing,
+          stockByLocation: {
+            ...st,
+            [transfer.from]: Math.max(0, (st[transfer.from] || 0) - transfer.qty),
+            [transfer.to]: (st[transfer.to] || 0) + transfer.qty,
+          },
+          updatedAt: now,
+        }
+        const nextCatalog = catalogRef.current.map((i) => (i.id === existing.id ? updatedItem! : i))
+        catalogRef.current = nextCatalog
+        setCatalog(nextCatalog)
+      }
       setStockTransfers((prev) => [transfer, ...prev])
       const movOut: StockMovement = {
         id: generateId('mov'),
@@ -1959,49 +2093,156 @@ export function App() {
             ? c.statusHistory
             : [{ status: c.status, at: c.createdAt }],
       }
-      setComplaints((prev) => [withHistory, ...prev])
+      const nextList = [withHistory, ...complaintsRef.current]
+      complaintsRef.current = nextList
+      setComplaints(nextList)
       setSettings((prev) => ({ ...prev, nextComplaintSeq: (prev.nextComplaintSeq || 104) + 1 }))
       if (
         userRef.current &&
         (roleRef.current === 'owner' || permissionsRef.current.canAccessComplaints)
       ) {
-        void setDoc(doc(db, 'complaints', withHistory.id), withHistory).catch(() => {})
+        void setDoc(doc(db, 'complaints', withHistory.id), withHistory).catch(() => {
+          showToast('Could not save complaint to cloud.', 'error')
+        })
       }
       showToast(`Complaint ${withHistory.number} saved!`, 'success')
     },
     [showToast],
   )
 
+  // FIXED React 19 bug: compute updated Complaint synchronously via complaintsRef BEFORE setComplaints
   const handleAdvanceComplaintStatus = useCallback(
     (id: string, nextStatus: ComplaintStatus, sentNote?: string) => {
       const now = Date.now()
-      let updated: Complaint | undefined
-      setComplaints((prev) =>
-        prev.map((c) => {
-          if (c.id !== id) return c
-          const prevHist =
-            c.statusHistory && c.statusHistory.length > 0
-              ? c.statusHistory
-              : [{ status: c.status, at: c.createdAt }]
-          updated = {
-            ...c,
-            status: nextStatus,
-            updatedAt: now,
-            sentDate: nextStatus === 'sent_company' ? now : c.sentDate,
-            sentNote: sentNote ?? c.sentNote,
-            statusHistory: [...prevHist, { status: nextStatus, at: now, note: sentNote }],
-          }
-          return updated
-        }),
-      )
+      const existing = complaintsRef.current.find((c) => c.id === id)
+      if (!existing) return
+      const prevHist =
+        existing.statusHistory && existing.statusHistory.length > 0
+          ? existing.statusHistory
+          : [{ status: existing.status, at: existing.createdAt }]
+      const historyEvent =
+        sentNote && sentNote.trim()
+          ? { status: nextStatus, at: now, note: sentNote.trim() }
+          : { status: nextStatus, at: now }
+      const updated: Complaint = {
+        ...existing,
+        status: nextStatus,
+        updatedAt: now,
+        sentDate: nextStatus === 'sent_company' ? now : existing.sentDate,
+        sentNote: sentNote ?? existing.sentNote,
+        statusHistory: [...prevHist, historyEvent],
+      }
+      const nextList = complaintsRef.current.map((c) => (c.id === id ? updated : c))
+      complaintsRef.current = nextList
+      setComplaints(nextList)
       if (
-        updated &&
         userRef.current &&
         (roleRef.current === 'owner' || permissionsRef.current.canAccessComplaints)
       ) {
-        void setDoc(doc(db, 'complaints', id), updated).catch(() => {})
+        void setDoc(doc(db, 'complaints', id), updated).catch((err) => {
+          showToast(`Failed to sync complaint status: ${err instanceof Error ? err.message : 'error'}`, 'error')
+        })
       }
-      showToast('Complaint status updated.', 'success')
+      showToast(
+        nextStatus === 'delivered'
+          ? `Complaint ${updated.number} marked Delivered / Closed!`
+          : 'Complaint status updated.',
+        'success',
+      )
+    },
+    [showToast],
+  )
+
+  // --- v3.2.0 Owner Modules: Daily Expenses, Galla & Customer Khata ---
+  const handleAddExpense = useCallback(
+    (expense: DailyExpense) => {
+      const cleanExpense = Object.fromEntries(
+        Object.entries(expense).filter(([, v]) => v !== undefined),
+      ) as DailyExpense
+      setDailyExpenses((prev) => [cleanExpense, ...prev])
+      if (userRef.current && roleRef.current === 'owner') {
+        void setDoc(doc(db, 'daily_expenses', cleanExpense.id), cleanExpense).catch(() => {
+          showToast('Could not sync expense to cloud.', 'error')
+        })
+      }
+      showToast(`Expense added (${cleanExpense.category})`, 'success')
+    },
+    [showToast],
+  )
+
+  const handleDeleteExpense = useCallback(
+    (id: string) => {
+      const deletedAt = Date.now()
+      setDailyExpenses((prev) => prev.map((e) => (e.id === id ? { ...e, deletedAt } : e)))
+      if (userRef.current && roleRef.current === 'owner') {
+        void updateDoc(doc(db, 'daily_expenses', id), { deletedAt }).catch(() => {})
+      }
+      showToast('Expense removed.', 'info')
+    },
+    [showToast],
+  )
+
+  const handleSaveGallaRecord = useCallback((record: GallaRecord) => {
+    const cleanRecord = Object.fromEntries(
+      Object.entries(record).filter(([, v]) => v !== undefined),
+    ) as GallaRecord
+    setGallaRecords((prev) => {
+      const exists = prev.some((r) => r.dateKey === cleanRecord.dateKey)
+      return exists
+        ? prev.map((r) => (r.dateKey === cleanRecord.dateKey ? cleanRecord : r))
+        : [cleanRecord, ...prev]
+    })
+    if (userRef.current && roleRef.current === 'owner') {
+      void setDoc(doc(db, 'galla_records', cleanRecord.id), cleanRecord).catch(() => {
+        showToast('Could not sync Galla record to cloud.', 'error')
+      })
+    }
+  }, [showToast])
+
+  const handleSaveCustomerKhata = useCallback(
+    (entry: CustomerKhataEntry) => {
+      const nextList = [entry, ...customerKhataRef.current]
+      customerKhataRef.current = nextList
+      setCustomerKhata(nextList)
+      if (userRef.current && roleRef.current === 'owner') {
+        void setDoc(doc(db, 'customer_khata', entry.id), entry).catch(() => {
+          showToast('Could not sync customer to cloud.', 'error')
+        })
+      }
+      showToast(`Added ${entry.name} to Customer Khata!`, 'success')
+    },
+    [showToast],
+  )
+
+  const handleAddCustomerKhataTx = useCallback(
+    (customerId: string, type: 'udhaar' | 'payment', amount: number, note: string) => {
+      const existing = customerKhataRef.current.find((c) => c.id === customerId)
+      if (!existing) return
+      const now = Date.now()
+      const cleanNote = note.trim()
+      const tx = cleanNote
+        ? { id: generateId('ktx'), type, amount, note: cleanNote, at: now }
+        : { id: generateId('ktx'), type, amount, at: now }
+      const updated: CustomerKhataEntry = {
+        ...existing,
+        totalUdhaar: type === 'udhaar' ? existing.totalUdhaar + amount : existing.totalUdhaar,
+        paymentsReceived:
+          type === 'payment' ? existing.paymentsReceived + amount : existing.paymentsReceived,
+        transactions: [tx, ...existing.transactions],
+        updatedAt: now,
+      }
+      const nextList = customerKhataRef.current.map((c) => (c.id === customerId ? updated : c))
+      customerKhataRef.current = nextList
+      setCustomerKhata(nextList)
+      if (userRef.current && roleRef.current === 'owner') {
+        void setDoc(doc(db, 'customer_khata', customerId), updated).catch(() => {
+          showToast('Could not sync Khata update to cloud.', 'error')
+        })
+      }
+      showToast(
+        type === 'udhaar' ? `Added Udhaar to ${updated.name}` : `Payment recorded for ${updated.name}`,
+        'success',
+      )
     },
     [showToast],
   )
@@ -2019,6 +2260,9 @@ export function App() {
       dadaAbuEntries,
       dadaAbuSettlements,
       complaints,
+      dailyExpenses,
+      gallaRecords,
+      customerKhata,
       chaiSlips,
       settings: { ...settings, originalLogoUrl: '(excluded)', ditheredLogoUrl: '' },
     }),
@@ -2033,6 +2277,9 @@ export function App() {
       dadaAbuEntries,
       dadaAbuSettlements,
       complaints,
+      dailyExpenses,
+      gallaRecords,
+      customerKhata,
       chaiSlips,
     ],
   )
@@ -2140,6 +2387,9 @@ export function App() {
     dadaAbuEntries,
     dadaAbuSettlements,
     complaints,
+    dailyExpenses,
+    gallaRecords,
+    customerKhata,
     chaiSlips,
     settings,
     runSilentFolderSave,
@@ -2401,7 +2651,14 @@ export function App() {
         showToast('Dada Abu Khata access is disabled by Owner.', 'info')
         return
       }
-      if ((tab === 'outside_khata' || tab === 'trash') && !isOwnerCloud) {
+      if (
+        (tab === 'outside_khata' ||
+          tab === 'trash' ||
+          tab === 'expenses' ||
+          tab === 'galla' ||
+          tab === 'customer_khata') &&
+        !isOwnerCloud
+      ) {
         showToast('This section is Owner-only.', 'info')
         return
       }
@@ -2649,6 +2906,7 @@ export function App() {
             paymentMethod={paymentMethod}
             salesman={salesman}
             customTotal={customTotal}
+            advancePaid={advancePaid}
             invoiceNumber={nextInvoiceNumber}
             heldBills={heldBills}
             requiresApproval={staffNeedsApproval}
@@ -2669,6 +2927,7 @@ export function App() {
             onChangePaymentMethod={setPaymentMethod}
             onChangeSalesman={setSalesman}
             onChangeCustomTotal={setCustomTotal}
+            onChangeAdvancePaid={setAdvancePaid}
             onHoldBill={handleHoldBill}
             onResumeHeldBill={handleResumeHeldBill}
             onDeleteHeldBill={handleDeleteHeldBill}
@@ -2706,6 +2965,7 @@ export function App() {
             onApproveAndPrint={isOwnerCloud ? (r) => void handleApproveAndPrint(r) : undefined}
             onReshare={handleReshare}
             onDeleteReceipt={isOwnerCloud ? handleDeleteReceipt : undefined}
+            onSettleBalance={isOwnerCloud ? handleSettleReceiptBalance : undefined}
           />
         ) : activeTab === 'dashboard' && isOwnerCloud && pinUnlocked ? (
           <DashboardTab
@@ -2752,6 +3012,31 @@ export function App() {
             entries={outsideEntries}
             onToggleSettled={handleToggleOutsideSettled}
             onUpdateCost={handleUpdateOutsideCost}
+          />
+        ) : activeTab === 'expenses' && isOwnerCloud ? (
+          <ExpensesTab
+            expenses={dailyExpenses}
+            actorName={user.displayName || 'Owner'}
+            onAddExpense={handleAddExpense}
+            onDeleteExpense={handleDeleteExpense}
+          />
+        ) : activeTab === 'galla' && isOwnerCloud ? (
+          <GallaTab
+            records={gallaRecords}
+            receipts={receipts}
+            outsideEntries={outsideEntries}
+            expenses={dailyExpenses}
+            peopleOptions={settings.salesmen}
+            defaultPerson={user.displayName || 'Owner'}
+            onSaveRecord={handleSaveGallaRecord}
+            onToast={showToast}
+          />
+        ) : activeTab === 'customer_khata' && isOwnerCloud ? (
+          <CustomerKhataTab
+            entries={customerKhata}
+            shopShortName={settings.shortName}
+            onSaveCustomer={handleSaveCustomerKhata}
+            onAddTransaction={handleAddCustomerKhataTx}
           />
         ) : activeTab === 'trash' && isOwnerCloud ? (
           <TrashTab
@@ -2955,6 +3240,7 @@ export function App() {
         isOwner={isOwnerCloud}
         onClose={() => setApprovalPreviewReceipt(null)}
         onApproveAndPrint={isOwnerCloud ? (r) => void handleApproveAndPrint(r) : undefined}
+        onSettleBalance={isOwnerCloud ? handleSettleReceiptBalance : undefined}
         onReprint={(r) => {
           if (Capacitor.isNativePlatform()) {
             handleReprint(r)

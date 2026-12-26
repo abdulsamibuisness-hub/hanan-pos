@@ -305,6 +305,26 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
            </div>`
         : ''
     }
+    ${
+      typeof receipt.advancePaid === 'number' && receipt.advancePaid > 0
+        ? `<div style="margin-top:6px;border:1.5px dashed #000;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:800;">
+             <div style="display:flex;justify-content:space-between;">
+               <span style="font-size:9.5px;text-transform:uppercase;">Advance Paid (Biyana)</span>
+               <span>${formatReceiptRs(receipt.advancePaid)}</span>
+             </div>
+             ${
+               (receipt.remainingBalance ?? 0) > 0
+                 ? `<div style="display:flex;justify-content:space-between;border-top:1px dashed #333;margin-top:3px;padding-top:3px;font-size:12.5px;">
+                      <span style="font-size:9.5px;text-transform:uppercase;">Balance Due</span>
+                      <span>${formatReceiptRs(receipt.remainingBalance ?? 0)}</span>
+                    </div>`
+                 : receipt.balanceSettledAt
+                   ? `<div style="border-top:1px dashed #333;margin-top:3px;padding-top:3px;text-align:center;font-size:9.5px;text-transform:uppercase;letter-spacing:0.1em;">★ Balance Settled (${escHtml(receipt.balanceSettledMethod || 'Cash')}) ★</div>`
+                   : ''
+             }
+           </div>`
+        : ''
+    }
   </div>
 
   ${

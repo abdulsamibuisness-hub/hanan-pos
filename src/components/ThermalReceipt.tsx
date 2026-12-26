@@ -280,6 +280,31 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                     </span>
                   </div>
                 )}
+
+                {typeof receipt.advancePaid === 'number' && receipt.advancePaid > 0 && (
+                  <div className="mt-2 space-y-1 rounded-lg border-[1.5px] border-dashed border-black px-2.5 py-1.5 text-[11.5px] font-extrabold">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] uppercase tracking-[0.08em]">
+                        Advance Paid (Biyana)
+                      </span>
+                      <span className="tabular-nums">{formatReceiptRs(receipt.advancePaid)}</span>
+                    </div>
+                    {(receipt.remainingBalance ?? 0) > 0 ? (
+                      <div className="flex items-center justify-between border-t border-dashed border-black/60 pt-1 text-[13px]">
+                        <span className="text-[10px] uppercase tracking-[0.08em]">
+                          Balance Due
+                        </span>
+                        <span className="tabular-nums">
+                          {formatReceiptRs(receipt.remainingBalance ?? 0)}
+                        </span>
+                      </div>
+                    ) : receipt.balanceSettledAt ? (
+                      <div className="border-t border-dashed border-black/60 pt-1 text-center text-[10px] uppercase tracking-[0.12em]">
+                        ★ Balance Settled ({receipt.balanceSettledMethod || 'Cash'}) ★
+                      </div>
+                    ) : null}
+                  </div>
+                )}
               </div>
             </>
           )

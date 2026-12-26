@@ -12,8 +12,8 @@ import {
 import { useMemo, useState } from 'react'
 import { StatusBadge } from '../components/StatusBadge'
 import { ReceiptPreviewModal } from '../components/modals/ReceiptPreviewModal'
-import { formatDateTime, formatRs, isSameLocalDay } from '../lib/format'
-import type { Receipt, ShopSettings } from '../types'
+import { formatDateTime, formatRs, getPktDateKey, isSameLocalDay, startOfPktDay } from '../lib/format'
+import type { PaymentMethod, Receipt, ShopSettings } from '../types'
 
 interface StaffEarningsSummary {
   todayCommission: number
@@ -37,11 +37,13 @@ interface ReceiptsTabProps {
   onOpenApprovals?: () => void
   onReprint: (receipt: Receipt) => void
   onApproveAndPrint?: (receipt: Receipt) => void
+  onSettleBalance?: (receipt: Receipt, method: PaymentMethod) => void
   onReshare: (receipt: Receipt, node: HTMLElement | null) => void
   onDeleteReceipt?: (id: string) => void
 }
 
-type HistoryFilter = 'all' | 'today' | 'pending' | 'printed' | 'shared'
+type DateScope = 'today' | 'yesterday' | 'day_before' | 'custom' | 'all'
+type HistoryFilter = 'all' | 'pending' | 'balance_due' | 'printed' | 'shared'
 
 export function ReceiptsTab({
   receipts,
@@ -56,10 +58,13 @@ export function ReceiptsTab({
   onOpenApprovals,
   onReprint,
   onApproveAndPrint,
+  onSettleBalance,
   onReshare,
   onDeleteReceipt,
 }: ReceiptsTabProps) {
   const [search, setSearch] = useState('')
+  const [dateScope, setDateScope] = useState<DateScope>('today')
+  const [customDate, setCustomDate] = useState(() => getPktDateKey(Date.now()))
   const [filter, setFilter] = useState<HistoryFilter>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
@@ -84,19 +89,44 @@ export function ReceiptsTab({
     [activeReceipts, selectedId],
   )
 
-  const todayStats = useMemo(() => {
-    const now = Date.now()
-    const todayBills = activeReceipts.filter(
-      (r) =>
-        isSameLocalDay(r.createdAt, now) &&
-        (!isStaff || (r.status !== 'Rejected' && r.status !== 'Pending Approval')),
+  const dateKeys = useMemo(() => {
+    const todayStart = startOfPktDay(Date.now())
+    const dayMs = 86_400_000
+    return {
+      today: getPktDateKey(todayStart),
+      yesterday: getPktDateKey(todayStart - dayMs),
+      dayBefore: getPktDateKey(todayStart - 2 * dayMs),
+    }
+  }, [])
+
+  const scopedReceipts = useMemo(() => {
+    if (dateScope === 'all') return activeReceipts
+    const targetKey =
+      dateScope === 'today'
+        ? dateKeys.today
+        : dateScope === 'yesterday'
+          ? dateKeys.yesterday
+          : dateScope === 'day_before'
+            ? dateKeys.dayBefore
+            : customDate
+    return activeReceipts.filter((r) => getPktDateKey(r.createdAt) === targetKey)
+  }, [activeReceipts, dateScope, dateKeys, customDate])
+
+  const pendingBalanceCount = useMemo(
+    () => activeReceipts.filter((r) => (r.remainingBalance ?? 0) > 0).length,
+    [activeReceipts],
+  )
+
+  const scopeStats = useMemo(() => {
+    const bills = scopedReceipts.filter(
+      (r) => !isStaff || (r.status !== 'Rejected' && r.status !== 'Pending Approval'),
     )
-    const sales = todayBills.reduce((s, r) => s + r.total, 0)
-    const count = todayBills.length
+    const sales = bills.reduce((s, r) => s + r.total, 0)
+    const count = bills.length
     const avg = count > 0 ? Math.round(sales / count) : 0
     const byMap = new Map<string, { name: string; sales: number; count: number }>()
     if (!isStaff) {
-      for (const r of todayBills) {
+      for (const r of bills) {
         const key = r.salesman || 'Staff'
         const cur = byMap.get(key) || { name: key, sales: 0, count: 0 }
         cur.sales += r.total
@@ -106,7 +136,7 @@ export function ReceiptsTab({
     }
     const bySalesman = Array.from(byMap.values()).sort((a, b) => b.sales - a.sales)
     return { sales, count, avg, bySalesman }
-  }, [activeReceipts, isStaff])
+  }, [scopedReceipts, isStaff])
 
   const visiblePendingCount = useMemo(
     () => activeReceipts.filter((r) => r.status === 'Pending Approval').length,
@@ -115,12 +145,15 @@ export function ReceiptsTab({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    const now = Date.now()
-    return [...activeReceipts]
+    const baseList =
+      filter === 'balance_due'
+        ? activeReceipts.filter((r) => (r.remainingBalance ?? 0) > 0)
+        : filter === 'pending'
+          ? activeReceipts.filter((r) => r.status === 'Pending Approval')
+          : scopedReceipts
+    return [...baseList]
       .sort((a, b) => b.createdAt - a.createdAt)
       .filter((r) => {
-        if (filter === 'today' && !isSameLocalDay(r.createdAt, now)) return false
-        if (filter === 'pending' && r.status !== 'Pending Approval') return false
         if (filter === 'printed' && r.status !== 'Printed (LAN)' && r.status !== 'Sent to Print')
           return false
         if (filter === 'shared' && r.status !== 'Shared') return false
@@ -133,7 +166,20 @@ export function ReceiptsTab({
           r.items.some((i) => i.name.toLowerCase().includes(q))
         )
       })
-  }, [activeReceipts, search, filter])
+  }, [activeReceipts, scopedReceipts, search, filter])
+
+  const scopeLabel =
+    dateScope === 'today'
+      ? isStaff
+        ? 'My Today'
+        : 'Today'
+      : dateScope === 'yesterday'
+        ? 'Kal'
+        : dateScope === 'day_before'
+          ? 'Parson'
+          : dateScope === 'custom'
+            ? customDate
+            : 'All Time'
 
   return (
     <div className="mx-auto w-full max-w-4xl px-4 pt-3 pb-24 lg:px-6 lg:py-5">
@@ -143,11 +189,54 @@ export function ReceiptsTab({
         </h2>
         <p className="text-xs text-slate-500">
           {isStaff
-            ? `Showing ONLY ${staffSalesmanName || 'your'} receipts (Pakistan time reset)`
+            ? `Showing ONLY ${staffSalesmanName || 'your'} receipts (Today default • Pakistan time)`
             : isCloudSynced
-              ? 'Synced live with Firebase Firestore • Tap any receipt to reprint or re-share'
-              : 'Stored offline on this device • Tap any receipt to reprint or re-share'}
+              ? 'Default: Today only • Switch to Kal, Parson, Custom Date, or Pending Balance'
+              : 'Offline mode • Default: Today only'}
         </p>
+      </div>
+
+      {/* Quick Date Switcher: Today / Yesterday (Kal) / Day Before (Parson) / Custom Date / All */}
+      <div className="mt-3 space-y-2">
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+          {(
+            [
+              { id: 'today', label: 'Today' },
+              { id: 'yesterday', label: 'Yesterday (Kal)' },
+              { id: 'day_before', label: 'Day Before (Parson)' },
+              { id: 'custom', label: 'Custom Date' },
+              { id: 'all', label: 'All' },
+            ] as { id: DateScope; label: string }[]
+          ).map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              onClick={() => {
+                setDateScope(d.id)
+                if (filter === 'balance_due' || filter === 'pending') setFilter('all')
+              }}
+              className={`h-8 shrink-0 rounded-full px-3.5 text-xs font-bold transition ${
+                dateScope === d.id
+                  ? 'bg-[#146356] text-white shadow-2xs'
+                  : 'border border-slate-200 bg-white text-slate-700 hover:border-teal-300'
+              }`}
+            >
+              {d.label}
+            </button>
+          ))}
+        </div>
+
+        {dateScope === 'custom' && (
+          <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2">
+            <span className="text-xs font-bold text-slate-500">Select Date:</span>
+            <input
+              type="date"
+              value={customDate}
+              onChange={(e) => setCustomDate(e.target.value)}
+              className="h-9 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900"
+            />
+          </div>
+        )}
       </div>
 
       {isOwner && onOpenApprovals && pendingApprovalCount > 0 && (
@@ -175,10 +264,10 @@ export function ReceiptsTab({
         <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-3.5">
           <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500 sm:text-[10.5px]">
             <Wallet className="h-3 w-3 shrink-0 text-teal-700 sm:h-3.5 sm:w-3.5" />
-            <span className="whitespace-nowrap">{isStaff ? 'My Today' : 'Today'}</span>
+            <span className="truncate">{scopeLabel}</span>
           </div>
           <div className="tabular-nums mt-1.5 text-[13.5px] font-extrabold tracking-tight text-slate-900 sm:mt-2 sm:text-xl">
-            {formatRs(todayStats.sales)}
+            {formatRs(scopeStats.sales)}
           </div>
         </div>
 
@@ -188,7 +277,7 @@ export function ReceiptsTab({
             <span className="whitespace-nowrap">Receipts</span>
           </div>
           <div className="tabular-nums mt-1.5 text-[13.5px] font-extrabold tracking-tight text-slate-900 sm:mt-2 sm:text-xl">
-            {todayStats.count}
+            {scopeStats.count}
           </div>
         </div>
 
@@ -198,7 +287,7 @@ export function ReceiptsTab({
             <span className="whitespace-nowrap">Avg Bill</span>
           </div>
           <div className="tabular-nums mt-1.5 text-[13.5px] font-extrabold tracking-tight text-slate-900 sm:mt-2 sm:text-xl">
-            {formatRs(todayStats.avg)}
+            {formatRs(scopeStats.avg)}
           </div>
         </div>
       </div>
@@ -249,13 +338,13 @@ export function ReceiptsTab({
       )}
 
       {/* Live Salesman-wise Breakdown — OWNER ONLY */}
-      {!isStaff && todayStats.bySalesman.length > 0 && (
+      {!isStaff && scopeStats.bySalesman.length > 0 && (
         <div className="mt-3">
           <div className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-            Today by Salesman
+            {scopeLabel} by Salesman
           </div>
           <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-            {todayStats.bySalesman.map((s) => (
+            {scopeStats.bySalesman.map((s) => (
               <button
                 key={s.name}
                 type="button"
@@ -276,7 +365,7 @@ export function ReceiptsTab({
         </div>
       )}
 
-      {/* Search & Filter Pills */}
+      {/* Search & Status Filter Pills */}
       <div className="mt-4 space-y-2.5">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -303,8 +392,8 @@ export function ReceiptsTab({
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
           {(
             [
-              { id: 'all', label: `All (${activeReceipts.length})` },
-              { id: 'today', label: `Today (${todayStats.count})` },
+              { id: 'all', label: `All (${scopedReceipts.length})` },
+              { id: 'balance_due', label: `Biyana Due (${pendingBalanceCount})` },
               { id: 'pending', label: `Pending (${isStaff ? visiblePendingCount : pendingApprovalCount})` },
               { id: 'printed', label: 'Printed' },
               { id: 'shared', label: 'Shared' },
@@ -316,7 +405,9 @@ export function ReceiptsTab({
               onClick={() => setFilter(tab.id)}
               className={`h-8 shrink-0 rounded-full px-3.5 text-xs font-semibold transition ${
                 filter === tab.id
-                  ? 'bg-slate-900 text-white'
+                  ? tab.id === 'balance_due'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-slate-900 text-white'
                   : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300'
               }`}
             >
@@ -378,6 +469,11 @@ export function ReceiptsTab({
                     <div className="tabular-nums text-sm font-extrabold text-slate-900 sm:text-base">
                       {formatRs(receipt.total)}
                     </div>
+                    {(receipt.remainingBalance ?? 0) > 0 && (
+                      <div className="tabular-nums inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                        Due {formatRs(receipt.remainingBalance ?? 0)}
+                      </div>
+                    )}
                     {receipt.discount > 0 && (
                       <div className="tabular-nums text-[10.5px] font-semibold text-amber-700">
                         Disc -{formatRs(receipt.discount)}
@@ -399,6 +495,7 @@ export function ReceiptsTab({
         onClose={() => setSelectedId(null)}
         onReprint={onReprint}
         onApproveAndPrint={onApproveAndPrint}
+        onSettleBalance={onSettleBalance}
         onReshare={onReshare}
         onDelete={onDeleteReceipt}
       />

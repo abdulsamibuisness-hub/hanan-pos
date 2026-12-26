@@ -141,6 +141,7 @@ export function ComplaintsTab({
   const [filter, setFilter] = useState<'all' | ComplaintStatus>('all')
   const [formOpen, setFormOpen] = useState(false)
   const [detailComplaintId, setDetailComplaintId] = useState<string | null>(null)
+  const [previewComplaint, setPreviewComplaint] = useState<Complaint | null>(null)
   const [customerName, setCustomerName] = useState('')
   const [phone, setPhone] = useState('')
   const [itemName, setItemName] = useState('')
@@ -202,7 +203,7 @@ export function ComplaintsTab({
     setIssue('Repair')
     setCompany('')
     setIsShopBreakage(false)
-    void printComplaintSlipDirect(c, settings, onToast)
+    setPreviewComplaint(c)
   }
 
   const openWhatsAppReady = (c: Complaint) => {
@@ -349,9 +350,9 @@ export function ComplaintsTab({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation()
-                      void printComplaintSlipDirect(c, settings, onToast)
+                      setPreviewComplaint(c)
                     }}
-                    aria-label="Print complaint slip"
+                    aria-label="Preview and print complaint slip"
                     className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
                   >
                     <Printer className="h-4 w-4" />
@@ -523,11 +524,11 @@ export function ComplaintsTab({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => void printComplaintSlipDirect(detailComplaint, settings, onToast)}
+                  onClick={() => setPreviewComplaint(detailComplaint)}
                   className="flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 text-xs font-bold text-white"
                 >
                   <Printer className="h-4 w-4" />
-                  Print Slip (LAN)
+                  Preview &amp; Print
                 </button>
                 <button
                   type="button"
@@ -641,10 +642,112 @@ export function ComplaintsTab({
                 className="flex h-11 flex-[1.5] items-center justify-center gap-1.5 rounded-2xl bg-[#146356] text-xs font-extrabold text-white"
               >
                 <Printer className="h-4 w-4" />
-                Save &amp; Print Slip
+                Save &amp; Preview Slip
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Mobile-Friendly Thermal Complaint Slip Print Preview Modal */}
+      {previewComplaint && (
+        <div
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/65 backdrop-blur-[2px] sm:items-center sm:p-4"
+          onClick={() => setPreviewComplaint(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Complaint slip print preview"
+            className="animate-slide-up flex max-h-[92vh] w-full max-w-sm flex-col rounded-t-3xl bg-[#F4F5F7] shadow-2xl sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between rounded-t-3xl border-b border-slate-200 bg-white px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  Complaint Slip Preview
+                </h3>
+                <p className="text-[10.5px] text-slate-500">
+                  Check details before printing to thermal printer
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewComplaint(null)}
+                aria-label="Close print preview"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5">
+              <div className="mx-auto max-w-[300px] rounded-xl border border-slate-300 bg-white p-4 font-sans text-black shadow-md">
+                <div className="text-center">
+                  <div className="text-base font-extrabold">{settings.shortName}</div>
+                  <div className="text-[11px] font-bold">Ph: {settings.phone}</div>
+                </div>
+                <div className="my-2.5 rounded-md border-[1.5px] border-dashed border-black py-1.5 text-center text-xs font-extrabold uppercase tracking-wider">
+                  COMPLAINT SLIP: {previewComplaint.number}
+                </div>
+                <div className="space-y-1 text-[11px]">
+                  <div className="flex justify-between gap-2">
+                    <span className="font-semibold">Date:</span>
+                    <span className="font-bold">{formatDateTime(previewComplaint.createdAt).full}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="font-semibold">Customer:</span>
+                    <span className="text-right font-extrabold">{previewComplaint.customerName}</span>
+                  </div>
+                  {previewComplaint.phone && (
+                    <div className="flex justify-between gap-2">
+                      <span className="font-semibold">Phone:</span>
+                      <span className="font-mono font-bold">{previewComplaint.phone}</span>
+                    </div>
+                  )}
+                </div>
+                <div className="my-2.5 space-y-1 rounded-md border-[1.5px] border-black p-2.5 text-[11.5px]">
+                  <div className="text-sm font-extrabold">
+                    {previewComplaint.itemName} (×{previewComplaint.qty})
+                  </div>
+                  <div>
+                    Issue: <strong>{previewComplaint.issue}</strong>
+                    {previewComplaint.isShopBreakage && <strong> • SHOP BREAKAGE</strong>}
+                  </div>
+                  <div>
+                    Company: <strong>{previewComplaint.company || 'N/A'}</strong>
+                  </div>
+                  <div>
+                    Status: <strong>{STATUS_META[previewComplaint.status].label}</strong>
+                  </div>
+                  {previewComplaint.sentNote && (
+                    <div>Note: {previewComplaint.sentNote}</div>
+                  )}
+                </div>
+                <div className="mt-3 text-center text-[10px] font-semibold">
+                  Please bring this slip when collecting your item.
+                </div>
+              </div>
+            </div>
+
+            <div className="flex gap-2 rounded-b-3xl border-t border-slate-200 bg-white p-4 pb-safe">
+              <button
+                type="button"
+                onClick={() => setPreviewComplaint(null)}
+                className="h-11 flex-1 rounded-2xl border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => void printComplaintSlipDirect(previewComplaint, settings, onToast)}
+                className="flex h-11 flex-[1.5] items-center justify-center gap-1.5 rounded-2xl bg-[#146356] text-xs font-extrabold text-white"
+              >
+                <Printer className="h-4 w-4" />
+                Print Now (LAN / PC)
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

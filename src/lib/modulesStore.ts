@@ -1,7 +1,10 @@
 import type {
   Complaint,
+  CustomerKhataEntry,
   DadaAbuEntry,
   DadaAbuWeekSettlement,
+  DailyExpense,
+  GallaRecord,
   OutsideEntry,
   StockMovement,
   StockTransfer,
@@ -15,6 +18,9 @@ export interface ModulesState {
   dadaAbuEntries: DadaAbuEntry[]
   dadaAbuSettlements: DadaAbuWeekSettlement[]
   complaints: Complaint[]
+  dailyExpenses: DailyExpense[]
+  gallaRecords: GallaRecord[]
+  customerKhata: CustomerKhataEntry[]
 }
 
 const KEYS = {
@@ -24,6 +30,9 @@ const KEYS = {
   dadaAbuEntries: 'mod_dada_abu_entries',
   dadaAbuSettlements: 'mod_dada_abu_settlements',
   complaints: 'mod_complaints',
+  dailyExpenses: 'mod_daily_expenses',
+  gallaRecords: 'mod_galla_records',
+  customerKhata: 'mod_customer_khata',
 }
 
 export async function loadAllModulesData(): Promise<ModulesState> {
@@ -34,6 +43,9 @@ export async function loadAllModulesData(): Promise<ModulesState> {
     dadaAbuEntries,
     dadaAbuSettlements,
     complaints,
+    dailyExpenses,
+    gallaRecords,
+    customerKhata,
   ] = await Promise.all([
     idbGet<StockMovement[]>(KEYS.stockMovements),
     idbGet<StockTransfer[]>(KEYS.stockTransfers),
@@ -41,6 +53,9 @@ export async function loadAllModulesData(): Promise<ModulesState> {
     idbGet<DadaAbuEntry[]>(KEYS.dadaAbuEntries),
     idbGet<DadaAbuWeekSettlement[]>(KEYS.dadaAbuSettlements),
     idbGet<Complaint[]>(KEYS.complaints),
+    idbGet<DailyExpense[]>(KEYS.dailyExpenses),
+    idbGet<GallaRecord[]>(KEYS.gallaRecords),
+    idbGet<CustomerKhataEntry[]>(KEYS.customerKhata),
   ])
   return {
     stockMovements: Array.isArray(stockMovements) ? stockMovements : [],
@@ -49,6 +64,9 @@ export async function loadAllModulesData(): Promise<ModulesState> {
     dadaAbuEntries: Array.isArray(dadaAbuEntries) ? dadaAbuEntries : [],
     dadaAbuSettlements: Array.isArray(dadaAbuSettlements) ? dadaAbuSettlements : [],
     complaints: Array.isArray(complaints) ? complaints : [],
+    dailyExpenses: Array.isArray(dailyExpenses) ? dailyExpenses : [],
+    gallaRecords: Array.isArray(gallaRecords) ? gallaRecords : [],
+    customerKhata: Array.isArray(customerKhata) ? customerKhata : [],
   }
 }
 
@@ -59,6 +77,9 @@ export const saveDadaAbuEntries = (v: DadaAbuEntry[]) => idbSet(KEYS.dadaAbuEntr
 export const saveDadaAbuSettlements = (v: DadaAbuWeekSettlement[]) =>
   idbSet(KEYS.dadaAbuSettlements, v)
 export const saveComplaints = (v: Complaint[]) => idbSet(KEYS.complaints, v)
+export const saveDailyExpenses = (v: DailyExpense[]) => idbSet(KEYS.dailyExpenses, v)
+export const saveGallaRecords = (v: GallaRecord[]) => idbSet(KEYS.gallaRecords, v)
+export const saveCustomerKhata = (v: CustomerKhataEntry[]) => idbSet(KEYS.customerKhata, v)
 
 // Strict Staff Commission & 150k Target Formula
 export function calcProfitCommission(totalProfit: number): number {

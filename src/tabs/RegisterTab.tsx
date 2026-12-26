@@ -66,6 +66,7 @@ interface RegisterTabProps {
   paymentMethod: PaymentMethod
   salesman: string
   customTotal: number | null
+  advancePaid?: number | null
   invoiceNumber: string
   heldBills: HeldBill[]
   requiresApproval?: boolean
@@ -98,6 +99,7 @@ interface RegisterTabProps {
   onChangePaymentMethod: (method: PaymentMethod) => void
   onChangeSalesman: (name: string) => void
   onChangeCustomTotal: (total: number | null) => void
+  onChangeAdvancePaid?: (amount: number | null) => void
   onHoldBill: () => void
   onResumeHeldBill: (bill: HeldBill) => void
   onDeleteHeldBill: (id: string) => void
@@ -115,6 +117,7 @@ export function RegisterTab({
   paymentMethod,
   salesman,
   customTotal,
+  advancePaid = null,
   invoiceNumber,
   heldBills,
   requiresApproval = false,
@@ -135,6 +138,7 @@ export function RegisterTab({
   onChangePaymentMethod,
   onChangeSalesman,
   onChangeCustomTotal,
+  onChangeAdvancePaid,
   onHoldBill,
   onResumeHeldBill,
   onDeleteHeldBill,
@@ -209,6 +213,11 @@ export function RegisterTab({
   const discount =
     customTotal !== null && customTotal < subtotal ? Math.max(0, subtotal - customTotal) : 0
   const receiptSubtotal = effectiveTotal > subtotal ? effectiveTotal : subtotal
+  const clampedAdvance =
+    advancePaid !== null && advancePaid > 0
+      ? Math.min(effectiveTotal, Math.max(0, Math.round(advancePaid)))
+      : 0
+  const remainingBalance = clampedAdvance > 0 ? Math.max(0, effectiveTotal - clampedAdvance) : 0
 
   const liveReceipt: Receipt = useMemo(
     () => ({
@@ -222,6 +231,8 @@ export function RegisterTab({
       subtotal: receiptSubtotal,
       discount,
       total: effectiveTotal,
+      advancePaid: clampedAdvance > 0 ? clampedAdvance : undefined,
+      remainingBalance: clampedAdvance > 0 ? remainingBalance : undefined,
       status: 'Saved',
       paperWidthMm: settings.paper.widthMm,
       marginMm: settings.paper.marginMm,
@@ -235,6 +246,8 @@ export function RegisterTab({
       receiptSubtotal,
       discount,
       effectiveTotal,
+      clampedAdvance,
+      remainingBalance,
       settings,
     ],
   )
@@ -710,6 +723,49 @@ export function RegisterTab({
                   />
                 </div>
               </div>
+              {effectiveTotal > 0 && onChangeAdvancePaid && (
+                <div className="mt-2.5 border-t border-[#C5DDD4] pt-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-[#1C211E]">
+                        Advance / Biyana (optional)
+                      </div>
+                      <div className="text-[10px] text-[#50665E]">
+                        Leave empty if paid in full
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-[#ECCDA5] bg-[#FAF3E8] px-2.5 py-1 focus-within:border-[#C86D24]">
+                      <span className="text-[11px] font-bold text-[#8E5615]">Rs.</span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        max={effectiveTotal}
+                        aria-label="Advance Paid (Biyana)"
+                        value={advancePaid !== null && advancePaid > 0 ? advancePaid : ''}
+                        placeholder="0"
+                        onChange={(e) => {
+                          const raw = e.target.value.trim()
+                          if (!raw) {
+                            onChangeAdvancePaid(null)
+                            return
+                          }
+                          const val = Math.max(0, Math.round(sanitizeNumberInput(raw)))
+                          onChangeAdvancePaid(Math.min(effectiveTotal, val))
+                        }}
+                        className="tabular-nums w-20 bg-transparent text-right text-sm font-extrabold text-[#1C211E] placeholder:text-[#9A8A76] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  {clampedAdvance > 0 && remainingBalance > 0 && (
+                    <div className="mt-1.5 flex items-center justify-between rounded-lg bg-[#FBEAD6] px-2.5 py-1.5 text-xs font-extrabold text-[#8E5615]">
+                      <span>Remaining Balance Due</span>
+                      <span className="tabular-nums">{formatRs(remainingBalance)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {paidInput.trim() && Number(paidInput) > effectiveTotal && (
                 <div className="mt-2 flex items-center justify-between text-xs font-bold text-[#146356]">
                   <span>Change to Return</span>

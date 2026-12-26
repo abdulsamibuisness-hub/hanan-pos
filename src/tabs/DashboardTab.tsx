@@ -70,6 +70,7 @@ export function DashboardTab({
 }: DashboardTabProps) {
   const [subTab, setSubTab] = useState<'main' | 'stock'>('main')
   const [dateFilter, setDateFilter] = useState<DateFilter>('today')
+  const [selectedMonth, setSelectedMonth] = useState(() => getPktDateKey(Date.now()).slice(0, 7))
   const [customStart, setCustomStart] = useState(() => getPktDateKey(Date.now()))
   const [customEnd, setCustomEnd] = useState(() => getPktDateKey(Date.now()))
 
@@ -87,6 +88,29 @@ export function DashboardTab({
   )
   const activeCatalog = useMemo(() => catalog.filter((i) => !i.deletedAt), [catalog])
 
+  // Build Month Selector list (last 6 months + current + next month + any month in receipts)
+  const availableMonths = useMemo(() => {
+    const keys = new Set<string>()
+    const now = new Date()
+    for (let offset = -4; offset <= 1; offset++) {
+      const d = new Date(now.getFullYear(), now.getMonth() + offset, 15)
+      keys.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+    }
+    for (const r of activeReceipts) {
+      keys.add(getPktDateKey(r.createdAt).slice(0, 7))
+    }
+    return Array.from(keys)
+      .sort((a, b) => b.localeCompare(a))
+      .map((ym) => {
+        const [y, m] = ym.split('-').map(Number)
+        const label = new Date(y, m - 1, 15).toLocaleDateString('en-US', {
+          month: 'short',
+          year: 'numeric',
+        })
+        return { key: ym, label }
+      })
+  }, [activeReceipts])
+
   const rangeBounds = useMemo(() => {
     const todayStart = startOfPktDay(Date.now())
     const dayMs = 86_400_000
@@ -94,9 +118,13 @@ export function DashboardTab({
     if (dateFilter === 'yesterday') return { from: todayStart - dayMs, to: todayStart - 1 }
     if (dateFilter === 'week') return { from: todayStart - 6 * dayMs, to: todayStart + dayMs - 1 }
     if (dateFilter === 'month') {
-      const todayKey = getPktDateKey(Date.now())
-      const firstOfMonth = `${todayKey.slice(0, 7)}-01`
-      return { from: new Date(`${firstOfMonth}T00:00:00+05:00`).getTime(), to: todayStart + dayMs - 1 }
+      const [y, m] = selectedMonth.split('-').map(Number)
+      const firstOfMonth = `${selectedMonth}-01`
+      const nextMonth = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
+      return {
+        from: new Date(`${firstOfMonth}T00:00:00+05:00`).getTime(),
+        to: new Date(`${nextMonth}T00:00:00+05:00`).getTime() - 1,
+      }
     }
     const f = new Date(`${customStart}T00:00:00+05:00`).getTime()
     const t = new Date(`${customEnd}T23:59:59+05:00`).getTime()
@@ -104,7 +132,7 @@ export function DashboardTab({
       from: Number.isFinite(f) ? f : todayStart,
       to: Number.isFinite(t) ? t : todayStart + dayMs - 1,
     }
-  }, [dateFilter, customStart, customEnd])
+  }, [dateFilter, selectedMonth, customStart, customEnd])
 
   const filteredReceipts = useMemo(
     () =>
@@ -133,13 +161,25 @@ export function DashboardTab({
     const netProfit = filteredReceipts.reduce((s, r) => s + getReceiptProfit(r), 0)
     const totalBills = filteredReceipts.length
     const avgBill = totalBills > 0 ? Math.round(totalSale / totalBills) : 0
-    const cashSales = filteredReceipts
-      .filter((r) => r.paymentMethod === 'Cash')
-      .reduce((s, r) => s + r.total, 0)
-    // Combine Card + Transfer into "Account"
-    const accountSales = filteredReceipts
-      .filter((r) => r.paymentMethod !== 'Cash')
-      .reduce((s, r) => s + r.total, 0)
+    // Cash/Account accurately account for Biyana advance paid & later balance settlements
+    let cashSales = 0
+    let accountSales = 0
+    for (const r of filteredReceipts) {
+      const hasAdvance = typeof r.advancePaid === 'number' && r.advancePaid > 0 && r.advancePaid < r.total
+      const due = Math.max(0, r.remainingBalance ?? 0)
+      if (r.balanceSettledAt && hasAdvance) {
+        const adv = r.advancePaid!
+        const remPaid = Math.max(0, r.total - adv)
+        if (r.paymentMethod === 'Cash') cashSales += adv
+        else accountSales += adv
+        if (r.balanceSettledMethod === 'Cash') cashSales += remPaid
+        else accountSales += remPaid
+      } else {
+        const paidNow = Math.max(0, r.total - due)
+        if (r.paymentMethod === 'Cash') cashSales += paidNow
+        else accountSales += paidNow
+      }
+    }
     const cashInHand = Math.max(0, cashSales - outsideCashInRange)
     return { totalSale, netProfit, totalBills, avgBill, cashSales, accountSales, cashInHand }
   }, [filteredReceipts, outsideCashInRange])
@@ -366,14 +406,14 @@ export function DashboardTab({
 
       {subTab === 'main' ? (
         <>
-          {/* Date Filters + Custom Range Calendar */}
+          {/* Date Filters + Multi-Month Selector + Custom Range Calendar */}
           <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
             {(
               [
                 { id: 'today', label: 'Today' },
                 { id: 'yesterday', label: 'Yesterday' },
                 { id: 'week', label: 'This Week' },
-                { id: 'month', label: 'This Month' },
+                { id: 'month', label: 'Month' },
                 { id: 'custom', label: 'Custom Range' },
               ] as const
             ).map((f) => (
@@ -381,14 +421,40 @@ export function DashboardTab({
                 key={f.id}
                 type="button"
                 onClick={() => setDateFilter(f.id)}
-                className={`h-8 shrink-0 rounded-full px-3.5 text-xs font-bold ${
-                  dateFilter === f.id ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-600'
+                className={`h-8 shrink-0 rounded-full px-3.5 text-xs font-bold transition ${
+                  dateFilter === f.id
+                    ? 'bg-slate-900 text-white shadow-2xs'
+                    : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300'
                 }`}
               >
                 {f.label}
               </button>
             ))}
           </div>
+
+          {dateFilter === 'month' && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-3">
+              <div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Select Month (Past &amp; Current History)
+              </div>
+              <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+                {availableMonths.map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => setSelectedMonth(m.key)}
+                    className={`h-8 shrink-0 rounded-xl px-3 text-xs font-bold transition ${
+                      selectedMonth === m.key
+                        ? 'bg-[#146356] text-white shadow-2xs'
+                        : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {dateFilter === 'custom' && (
             <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-slate-200 bg-white p-3">
@@ -419,7 +485,7 @@ export function DashboardTab({
 
           {/* KPI Cards — Simplified Cash vs Account */}
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
+            <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-white to-[#F6F4EE] p-3.5 shadow-2xs">
               <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase text-slate-500">
                 <Wallet className="h-3.5 w-3.5 text-[#146356]" />
                 Total Sale
@@ -428,7 +494,7 @@ export function DashboardTab({
                 {formatRs(kpis.totalSale)}
               </div>
             </div>
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+            <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-teal-50/60 p-3.5 shadow-2xs">
               <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase text-emerald-800">
                 <TrendingUp className="h-3.5 w-3.5" />
                 Net Profit
@@ -437,7 +503,7 @@ export function DashboardTab({
                 {formatRs(kpis.netProfit)}
               </div>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
+            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
               <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase text-slate-500">
                 <ReceiptText className="h-3.5 w-3.5 text-sky-600" />
                 Total Bills
@@ -446,13 +512,13 @@ export function DashboardTab({
                 {kpis.totalBills}
               </div>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
+            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
               <div className="text-[10.5px] font-bold uppercase text-slate-500">Avg Bill</div>
               <div className="tabular-nums mt-1.5 text-lg font-extrabold text-slate-900">
                 {formatRs(kpis.avgBill)}
               </div>
             </div>
-            <div className="col-span-2 rounded-2xl border border-slate-200 bg-white p-3.5 sm:col-span-1">
+            <div className="col-span-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs sm:col-span-1">
               <div className="text-[10.5px] font-bold uppercase text-slate-500">Cash vs Account</div>
               <div className="tabular-nums mt-1 text-xs font-extrabold text-emerald-800">
                 Cash: {formatRs(kpis.cashInHand)}
@@ -468,21 +534,23 @@ export function DashboardTab({
             </div>
           </div>
 
-          {/* Flexible Sales & Profit Bar Chart with Y-Axis, X-Axis, Exact Rs. Labels & Tooltips */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-2xs">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          {/* Upgraded Modern Gradient Sales & Profit Bar Chart */}
+          <div className="rounded-3xl border border-slate-200 bg-gradient-to-b from-white via-white to-[#F8FAF9] p-4 shadow-sm sm:p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-extrabold text-slate-900">Sales &amp; Profit Graph</h3>
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  Sales &amp; Profit Analytics
+                </h3>
                 <p className="text-[10.5px] text-slate-500">
-                  Tap or hover any day bar to see exact Rs. Sales &amp; Profit
+                  Tap or hover any day for full exact Rs. breakdown
                 </p>
               </div>
-              <div className="flex items-center gap-3 text-[10.5px] font-bold">
-                <span className="inline-flex items-center gap-1 text-[#146356]">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#146356]" /> Sale
+              <div className="flex items-center gap-3 rounded-full bg-slate-100/80 px-3 py-1 text-[10.5px] font-bold">
+                <span className="inline-flex items-center gap-1.5 text-[#146356]">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-[#0D4F43] to-[#28A08B]" /> Sale
                 </span>
-                <span className="inline-flex items-center gap-1 text-amber-600">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" /> Profit
+                <span className="inline-flex items-center gap-1.5 text-amber-700">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-amber-600 to-amber-300" /> Profit
                 </span>
               </div>
             </div>
@@ -499,8 +567,8 @@ export function DashboardTab({
                   }}
                   className={`h-7 shrink-0 rounded-full px-3 text-[11px] font-bold transition ${
                     chartSpan === sp
-                      ? 'bg-[#146356] text-white'
-                      : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                      ? 'bg-[#146356] text-white shadow-xs'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >
                   {sp === 'custom' ? 'Custom' : `${sp}d`}
@@ -525,9 +593,9 @@ export function DashboardTab({
 
             {/* Interactive Active Tooltip Banner */}
             {activeBar && (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#C5DDD4] bg-[#E2EFEA] px-3.5 py-2 text-xs">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#B8D2C8] bg-[#E2EFEA] px-3.5 py-2.5 text-xs shadow-2xs">
                 <span className="font-extrabold text-[#1C211E]">{activeBar.fullDate}</span>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-4">
                   <span className="tabular-nums font-extrabold text-[#146356]">
                     Sale: {formatRs(activeBar.sale)}
                   </span>
@@ -538,10 +606,9 @@ export function DashboardTab({
               </div>
             )}
 
-            {/* Chart Area with Y-axis + Horizontal Scroll for large custom spans */}
+            {/* Chart Area with crisp Y-axis + gradient rounded bars + exact Rs. value pills */}
             <div className="flex gap-2">
-              {/* Y-Axis Rs. Numbering */}
-              <div className="flex h-44 w-12 shrink-0 flex-col justify-between pb-6 text-right font-mono text-[9.5px] font-bold text-slate-500">
+              <div className="flex h-52 w-12 shrink-0 flex-col justify-between pb-7 text-right font-mono text-[10px] font-bold text-slate-500">
                 {chartData.yTicks.map((tick, idx) => (
                   <span key={`${tick}-${idx}`} className="tabular-nums leading-none">
                     {formatCompactRs(tick)}
@@ -549,16 +616,16 @@ export function DashboardTab({
                 ))}
               </div>
 
-              {/* Bars Grid */}
               <div className="relative flex-1 overflow-x-auto pb-1">
                 <div
-                  className="relative flex h-44 items-end gap-2 border-b border-l border-slate-300 px-2 pb-6"
-                  style={{ minWidth: chartData.buckets.length > 7 ? `${chartData.buckets.length * 58}px` : '100%' }}
+                  className="relative flex h-52 items-end gap-2 border-b-[1.5px] border-l-[1.5px] border-slate-300 px-2 pb-7"
+                  style={{
+                    minWidth: chartData.buckets.length > 7 ? `${chartData.buckets.length * 64}px` : '100%',
+                  }}
                 >
-                  {/* Subtle Y Gridlines */}
-                  <div className="pointer-events-none absolute inset-x-0 top-0 bottom-6 flex flex-col justify-between">
+                  <div className="pointer-events-none absolute inset-x-0 top-0 bottom-7 flex flex-col justify-between">
                     {chartData.yTicks.slice(0, -1).map((_, idx) => (
-                      <div key={idx} className="w-full border-t border-dashed border-slate-200" />
+                      <div key={idx} className="w-full border-t border-dashed border-slate-200/90" />
                     ))}
                   </div>
 
@@ -572,33 +639,37 @@ export function DashboardTab({
                         type="button"
                         onClick={() => setActiveBarIdx(isActive ? null : idx)}
                         onMouseEnter={() => setActiveBarIdx(idx)}
-                        className={`group relative z-10 flex h-full flex-1 flex-col items-center justify-end rounded-lg px-0.5 transition ${
-                          isActive ? 'bg-[#E2EFEA]/60' : 'hover:bg-slate-50/80'
+                        className={`relative z-10 flex h-full flex-1 flex-col items-center justify-end rounded-xl px-1 transition ${
+                          isActive ? 'bg-[#E2EFEA]/65 ring-1 ring-[#B8D2C8]' : 'hover:bg-slate-100/60'
                         }`}
                       >
-                        <div className="flex h-full w-full items-end justify-center gap-1 pt-5">
-                          {/* Sale Bar + Printed Rs Value */}
+                        <div className="flex h-full w-full items-end justify-center gap-1.5 pt-6">
+                          {/* Sale Gradient Bar */}
                           <div className="flex h-full flex-col items-center justify-end">
-                            <span className="tabular-nums mb-0.5 whitespace-nowrap text-[8.5px] font-extrabold text-[#146356]">
-                              {b.sale > 0 ? formatCompactRs(b.sale) : ''}
-                            </span>
+                            {b.sale > 0 && (
+                              <span className="tabular-nums mb-1 whitespace-nowrap rounded bg-[#E2EFEA] px-1 py-px text-[8.5px] font-extrabold text-[#146356]">
+                                {formatCompactRs(b.sale)}
+                              </span>
+                            )}
                             <div
-                              style={{ height: `${b.sale > 0 ? Math.max(4, salePct) : 0}%` }}
-                              className="w-3.5 rounded-t-md bg-[#146356] transition-all sm:w-5"
+                              style={{ height: `${b.sale > 0 ? Math.max(5, salePct) : 0}%` }}
+                              className="w-4 rounded-t-lg bg-gradient-to-t from-[#0D4F43] via-[#146356] to-[#2FA891] shadow-xs transition-all duration-300 sm:w-6"
                             />
                           </div>
-                          {/* Profit Bar + Printed Rs Value */}
+                          {/* Profit Gradient Bar */}
                           <div className="flex h-full flex-col items-center justify-end">
-                            <span className="tabular-nums mb-0.5 whitespace-nowrap text-[8.5px] font-extrabold text-amber-700">
-                              {b.profit > 0 ? formatCompactRs(b.profit) : ''}
-                            </span>
+                            {b.profit > 0 && (
+                              <span className="tabular-nums mb-1 whitespace-nowrap rounded bg-amber-100 px-1 py-px text-[8.5px] font-extrabold text-amber-800">
+                                {formatCompactRs(b.profit)}
+                              </span>
+                            )}
                             <div
-                              style={{ height: `${b.profit > 0 ? Math.max(4, profitPct) : 0}%` }}
-                              className="w-3.5 rounded-t-md bg-amber-500 transition-all sm:w-5"
+                              style={{ height: `${b.profit > 0 ? Math.max(5, profitPct) : 0}%` }}
+                              className="w-4 rounded-t-lg bg-gradient-to-t from-amber-600 via-amber-500 to-amber-300 shadow-xs transition-all duration-300 sm:w-6"
                             />
                           </div>
                         </div>
-                        <span className="absolute -bottom-5 whitespace-nowrap text-[9.5px] font-bold text-slate-600">
+                        <span className="absolute -bottom-6 whitespace-nowrap text-[10px] font-bold text-slate-600">
                           {b.label}
                         </span>
                       </button>

@@ -482,6 +482,16 @@ export async function createCloudReceipt(receipt: Receipt, uid: string): Promise
         subtotal,
         discount,
         total,
+        advancePaid:
+          typeof receipt.advancePaid === 'number' && receipt.advancePaid > 0
+            ? Math.min(total, Math.round(receipt.advancePaid))
+            : undefined,
+        remainingBalance:
+          typeof receipt.remainingBalance === 'number' && receipt.remainingBalance >= 0
+            ? Math.min(total, Math.round(receipt.remainingBalance))
+            : undefined,
+        balanceSettledAt: receipt.balanceSettledAt ? Math.round(receipt.balanceSettledAt) : undefined,
+        balanceSettledMethod: receipt.balanceSettledMethod,
         profit:
           typeof receipt.profit === 'number' && Number.isFinite(receipt.profit)
             ? Math.round(receipt.profit)
@@ -497,6 +507,22 @@ export async function createCloudReceipt(receipt: Receipt, uid: string): Promise
     )
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path)
+  }
+}
+
+export async function settleCloudReceiptBalance(
+  receiptId: string,
+  method: 'Cash' | 'Card' | 'Transfer',
+): Promise<void> {
+  const path = `receipts/${receiptId}`
+  try {
+    await updateDoc(doc(db, 'receipts', receiptId), {
+      remainingBalance: 0,
+      balanceSettledAt: Date.now(),
+      balanceSettledMethod: method,
+    })
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path)
   }
 }
 
@@ -609,6 +635,10 @@ export async function upsertCloudHeldBill(bill: HeldBill, uid: string): Promise<
           bill.customTotal === null || bill.customTotal === undefined
             ? null
             : Math.max(0, Math.round(Number(bill.customTotal) || 0)),
+        advancePaid:
+          bill.advancePaid === null || bill.advancePaid === undefined
+            ? null
+            : Math.max(0, Math.round(Number(bill.advancePaid) || 0)),
         heldAt: Math.round(bill.heldAt || Date.now()),
       }),
     )

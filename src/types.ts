@@ -8,6 +8,9 @@ export type TabId =
   | 'dada_abu'
   | 'complaints'
   | 'outside_khata'
+  | 'expenses'
+  | 'galla'
+  | 'customer_khata'
   | 'trash'
 
 export type PaymentMethod = 'Cash' | 'Card' | 'Transfer'
@@ -88,6 +91,10 @@ export interface Receipt {
   subtotal: number
   discount: number
   total: number
+  advancePaid?: number
+  remainingBalance?: number
+  balanceSettledAt?: number | null
+  balanceSettledMethod?: PaymentMethod
   profit?: number
   stockDeducted?: boolean
   status: ReceiptStatus
@@ -107,6 +114,7 @@ export interface HeldBill {
   paymentMethod: PaymentMethod
   salesman: string
   customTotal?: number | null
+  advancePaid?: number | null
   heldAt: number
 }
 
@@ -316,4 +324,69 @@ export interface Complaint {
   createdAt: number
   updatedAt: number
   deletedAt?: number | null
+}
+
+// --- Daily Shop Expenses (Kharchay) ---
+export type ExpenseCategory = 'Chai' | 'Food' | 'Loader / Rickshaw' | 'Utility / Bills' | 'Misc'
+
+export interface DailyExpense {
+  id: string
+  dateKey: string // YYYY-MM-DD (PKT)
+  category: ExpenseCategory
+  amount: number
+  note?: string
+  addedBy: string
+  createdAt: number
+  deletedAt?: number | null
+}
+
+// --- Cash Opening & Closing (Galla) ---
+export interface NoteBreakdown {
+  '5000': number
+  '1000': number
+  '500': number
+  '100': number
+  '50': number
+  '20': number
+  '10': number
+}
+
+export interface GallaRecord {
+  id: string // same as dateKey YYYY-MM-DD
+  dateKey: string
+  status: 'open' | 'closed'
+  openingCash: number
+  openingCountedBy: string
+  openingAt: number
+  openingNotes?: NoteBreakdown
+  closingExpected?: number
+  cashWithdrawal?: number
+  closingCash?: number
+  physicalCash?: number
+  difference?: number
+  closingCountedBy?: string
+  closingAt?: number
+  closingNotes?: NoteBreakdown
+  note?: string
+  updatedAt: number
+}
+
+// --- Customer Udhaar (Credit) Khata ---
+export interface CustomerKhataTx {
+  id: string
+  type: 'udhaar' | 'payment'
+  amount: number
+  note?: string
+  at: number
+}
+
+export interface CustomerKhataEntry {
+  id: string
+  name: string
+  phone: string
+  totalUdhaar: number
+  paymentsReceived: number
+  transactions: CustomerKhataTx[]
+  createdAt: number
+  updatedAt: number
 }
