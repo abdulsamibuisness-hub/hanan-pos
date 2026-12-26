@@ -1,34 +1,47 @@
 import {
   AlertTriangle,
-  BarChart3,
+  Banknote,
   BookOpen,
+  CheckCircle2,
   ChevronRight,
+  Landmark,
   Lock,
   MessageCircle,
   Package,
+  Plus,
   ReceiptText,
-  Store,
+  Scale,
   Target,
   TrendingUp,
+  Truck,
+  Unlock,
+  Users,
   Wallet,
-  Wrench,
   X,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { formatCompactRs, formatRs, getPktDateKey, startOfPktDay } from '../lib/format'
+import { formatCompactRs, formatDateTime, formatRs, getPktDateKey, startOfPktDay } from '../lib/format'
+import { getSmartStockStatus } from '../lib/financeHelpers'
 import {
-  SALES_TARGET_AMOUNT,
   calcProfitCommission,
   calcTargetBonus,
-  getTotalItemStock,
 } from '../lib/modulesStore'
-import { getSmartStockStatus } from '../lib/financeHelpers'
 import type {
   CatalogItem,
+  CommitteeEntry,
   Complaint,
+  CustomerKhataEntry,
   DadaAbuEntry,
+  DailyExpense,
+  DarazEntry,
+  DayLockRecord,
+  MaalTrip,
   OutsideEntry,
   Receipt,
+  ScrapCategory,
+  ScrapDealerSale,
+  ScrapIntakeRecord,
+  StaffKhataEntry,
   TabId,
 } from '../types'
 
@@ -41,14 +54,27 @@ interface DashboardTabProps {
   defaultLowThreshold: number
   accountBalances?: { bank: number; jazzcash: number; easypaisa: number; total: number }
   darazBalance?: number
+  uparGallaLive?: number
+  dailyExpenses?: DailyExpense[]
+  committeeEntries?: CommitteeEntry[]
+  staffKhataEntries?: StaffKhataEntry[]
+  darazEntries?: DarazEntry[]
+  customerKhata?: CustomerKhataEntry[]
+  scrapCategories?: ScrapCategory[]
+  scrapIntakes?: ScrapIntakeRecord[]
+  scrapSales?: ScrapDealerSale[]
+  maalTrips?: MaalTrip[]
+  dayLocks?: DayLockRecord[]
   onNavigateTab: (tab: TabId) => void
   onOpenCloseDay?: () => void
+  onOpenApprovals?: () => void
+  onOpenChaiOrExpense?: () => void
   onSendNightlyWhatsApp?: () => void
+  onPreviewReceipt?: (receipt: Receipt) => void
   onLockDashboard: () => void
 }
 
-type DateFilter = 'today' | 'yesterday' | 'week' | 'month' | 'custom'
-type ChartSpan = 1 | 2 | 3 | 4 | 7 | 'custom'
+type DateFilter = 'today' | 'yesterday' | 'week' | 'custom'
 
 function getReceiptProfit(r: Receipt): number {
   if (typeof r.profit === 'number' && Number.isFinite(r.profit)) return r.profit
@@ -67,82 +93,77 @@ function getReceiptProfit(r: Receipt): number {
 export function DashboardTab({
   receipts,
   catalog,
-  outsideEntries,
-  dadaAbuEntries,
-  complaints,
   defaultLowThreshold,
   accountBalances,
   darazBalance = 0,
+  uparGallaLive = 0,
+  dailyExpenses = [],
+  committeeEntries = [],
+  staffKhataEntries = [],
+  customerKhata = [],
+  scrapCategories = [],
+  scrapIntakes = [],
+  scrapSales = [],
+  maalTrips = [],
+  dayLocks = [],
   onNavigateTab,
   onOpenCloseDay,
+  onOpenApprovals,
+  onOpenChaiOrExpense,
   onSendNightlyWhatsApp,
+  onPreviewReceipt,
   onLockDashboard,
 }: DashboardTabProps) {
-  const [subTab, setSubTab] = useState<'main' | 'stock'>('main')
+  const todayKey = getPktDateKey(Date.now())
   const [dateFilter, setDateFilter] = useState<DateFilter>('today')
-  const [selectedMonth, setSelectedMonth] = useState(() => getPktDateKey(Date.now()).slice(0, 7))
-  const [customStart, setCustomStart] = useState(() => getPktDateKey(Date.now()))
-  const [customEnd, setCustomEnd] = useState(() => getPktDateKey(Date.now()))
-
-  // Flexible chart controls + interactive tooltip state
-  const [chartSpan, setChartSpan] = useState<ChartSpan>(7)
-  const [chartCustomDays, setChartCustomDays] = useState(10)
+  const [customStart, setCustomStart] = useState(todayKey)
+  const [customEnd, setCustomEnd] = useState(todayKey)
   const [activeBarIdx, setActiveBarIdx] = useState<number | null>(null)
-
-  // Salesman item-wise profit drill-down modal
   const [selectedSalesman, setSelectedSalesman] = useState<string | null>(null)
+  const [showStockSheet, setShowStockSheet] = useState(false)
 
   const activeReceipts = useMemo(
-    () => receipts.filter((r) => !r.deletedAt && r.status !== 'Rejected'),
+    () =>
+      receipts.filter(
+        (r) => !r.deletedAt && r.status !== 'Rejected' && r.status !== 'Pending Approval',
+      ),
     [receipts],
   )
   const activeCatalog = useMemo(() => catalog.filter((i) => !i.deletedAt), [catalog])
 
-  // Build Month Selector list (last 6 months + current + next month + any month in receipts)
-  const availableMonths = useMemo(() => {
-    const keys = new Set<string>()
-    const now = new Date()
-    for (let offset = -4; offset <= 1; offset++) {
-      const d = new Date(now.getFullYear(), now.getMonth() + offset, 15)
-      keys.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
-    }
-    for (const r of activeReceipts) {
-      keys.add(getPktDateKey(r.createdAt).slice(0, 7))
-    }
-    return Array.from(keys)
-      .sort((a, b) => b.localeCompare(a))
-      .map((ym) => {
-        const [y, m] = ym.split('-').map(Number)
-        const label = new Date(y, m - 1, 15).toLocaleDateString('en-US', {
-          month: 'short',
-          year: 'numeric',
-        })
-        return { key: ym, label }
-      })
-  }, [activeReceipts])
+  const pendingBillsCount = useMemo(
+    () => receipts.filter((r) => !r.deletedAt && r.status === 'Pending Approval').length,
+    [receipts],
+  )
+  const openTripsCount = useMemo(
+    () => maalTrips.filter((t) => !t.deletedAt && t.status === 'open').length,
+    [maalTrips],
+  )
+  const isTodayLocked = useMemo(
+    () => Boolean(dayLocks.find((d) => d.dateKey === todayKey)?.locked),
+    [dayLocks, todayKey],
+  )
 
   const rangeBounds = useMemo(() => {
     const todayStart = startOfPktDay(Date.now())
     const dayMs = 86_400_000
-    if (dateFilter === 'today') return { from: todayStart, to: todayStart + dayMs - 1 }
-    if (dateFilter === 'yesterday') return { from: todayStart - dayMs, to: todayStart - 1 }
-    if (dateFilter === 'week') return { from: todayStart - 6 * dayMs, to: todayStart + dayMs - 1 }
-    if (dateFilter === 'month') {
-      const [y, m] = selectedMonth.split('-').map(Number)
-      const firstOfMonth = `${selectedMonth}-01`
-      const nextMonth = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
-      return {
-        from: new Date(`${firstOfMonth}T00:00:00+05:00`).getTime(),
-        to: new Date(`${nextMonth}T00:00:00+05:00`).getTime() - 1,
-      }
+    if (dateFilter === 'today') return { from: todayStart, to: todayStart + dayMs - 1, fromKey: todayKey, toKey: todayKey }
+    if (dateFilter === 'yesterday') {
+      const yKey = getPktDateKey(todayStart - dayMs)
+      return { from: todayStart - dayMs, to: todayStart - 1, fromKey: yKey, toKey: yKey }
+    }
+    if (dateFilter === 'week') {
+      return { from: todayStart - 6 * dayMs, to: todayStart + dayMs - 1, fromKey: getPktDateKey(todayStart - 6 * dayMs), toKey: todayKey }
     }
     const f = new Date(`${customStart}T00:00:00+05:00`).getTime()
     const t = new Date(`${customEnd}T23:59:59+05:00`).getTime()
     return {
       from: Number.isFinite(f) ? f : todayStart,
       to: Number.isFinite(t) ? t : todayStart + dayMs - 1,
+      fromKey: customStart,
+      toKey: customEnd,
     }
-  }, [dateFilter, selectedMonth, customStart, customEnd])
+  }, [dateFilter, customStart, customEnd, todayKey])
 
   const filteredReceipts = useMemo(
     () =>
@@ -152,93 +173,129 @@ export function DashboardTab({
     [activeReceipts, rangeBounds],
   )
 
-  const outsideCashInRange = useMemo(
-    () =>
-      outsideEntries
-        .filter(
-          (e) =>
-            e.paymentMode === 'Cash' &&
-            e.purchaseCost !== null &&
-            e.createdAt >= rangeBounds.from &&
-            e.createdAt <= rangeBounds.to,
-        )
-        .reduce((s, e) => s + (e.purchaseCost || 0) * e.qty, 0),
-    [outsideEntries, rangeBounds],
-  )
+  // Udhaar Vasool inside range
+  const udhaarVasool = useMemo(() => {
+    let sum = 0
+    for (const r of activeReceipts) {
+      if (
+        r.balanceSettledAt &&
+        r.balanceSettledAt >= rangeBounds.from &&
+        r.balanceSettledAt <= rangeBounds.to &&
+        typeof r.advancePaid === 'number' &&
+        r.advancePaid < r.total
+      ) {
+        sum += Math.max(0, r.total - r.advancePaid)
+      }
+    }
+    return sum
+  }, [activeReceipts, rangeBounds])
+
+  // Total Kharcha in range (Expenses + Committee + Staff Payouts)
+  const kharchaInRange = useMemo(() => {
+    const inKeyRange = (dk: string) => dk >= rangeBounds.fromKey && dk <= rangeBounds.toKey
+    const exp = dailyExpenses
+      .filter((e) => !e.deletedAt && inKeyRange(e.dateKey))
+      .reduce((s, e) => s + e.amount, 0)
+    const comm = committeeEntries
+      .filter((c) => inKeyRange(c.dateKey))
+      .reduce((s, c) => s + c.totalAmount, 0)
+    const staff = staffKhataEntries
+      .filter((t) => t.direction === 'debit' && inKeyRange(t.dateKey))
+      .reduce((s, t) => s + t.amount, 0)
+    return { exp, comm, staff, total: exp + comm + staff }
+  }, [dailyExpenses, committeeEntries, staffKhataEntries, rangeBounds])
 
   const kpis = useMemo(() => {
     const totalSale = filteredReceipts.reduce((s, r) => s + r.total, 0)
-    const netProfit = filteredReceipts.reduce((s, r) => s + getReceiptProfit(r), 0)
+    const munafa = filteredReceipts.reduce((s, r) => s + getReceiptProfit(r), 0)
+    const saafMunafa = munafa - kharchaInRange.exp
     const totalBills = filteredReceipts.length
-    const avgBill = totalBills > 0 ? Math.round(totalSale / totalBills) : 0
-    // Cash/Account accurately account for Biyana advance paid & later balance settlements
-    let cashSales = 0
-    let accountSales = 0
-    for (const r of filteredReceipts) {
-      const hasAdvance = typeof r.advancePaid === 'number' && r.advancePaid > 0 && r.advancePaid < r.total
-      const due = Math.max(0, r.remainingBalance ?? 0)
-      if (r.balanceSettledAt && hasAdvance) {
-        const adv = r.advancePaid!
-        const remPaid = Math.max(0, r.total - adv)
-        if (r.paymentMethod === 'Cash') cashSales += adv
-        else accountSales += adv
-        if (r.balanceSettledMethod === 'Cash') cashSales += remPaid
-        else accountSales += remPaid
-      } else {
-        const paidNow = Math.max(0, r.total - due)
-        if (r.paymentMethod === 'Cash') cashSales += paidNow
-        else accountSales += paidNow
+    const accTotal = accountBalances?.total ?? 0
+    const kulCashBank = uparGallaLive + darazBalance + accTotal
+    return { totalSale, munafa, saafMunafa, totalBills, kulCashBank }
+  }, [filteredReceipts, kharchaInRange.exp, accountBalances, uparGallaLive, darazBalance])
+
+  // Customer se Lene Hain (Udhaar summary — customer khata + pending bill balances)
+  const customerDueStats = useMemo(() => {
+    const khataDue = customerKhata.reduce(
+      (s, c) => s + Math.max(0, c.totalUdhaar - c.paymentsReceived),
+      0,
+    )
+    const khataCustomers = customerKhata.filter((c) => c.totalUdhaar - c.paymentsReceived > 0).length
+    const billDue = activeReceipts.reduce((s, r) => s + Math.max(0, r.remainingBalance ?? 0), 0)
+    const billDueCount = activeReceipts.filter((r) => (r.remainingBalance ?? 0) > 0).length
+    return { total: khataDue + billDue, count: khataCustomers + billDueCount }
+  }, [customerKhata, activeReceipts])
+
+  // Simple 1-liner Scrap Stock (NO Net P&L clutter on Dashboard!)
+  const scrapOneLiner = useMemo(() => {
+    const inByCat = new Map<string, number>()
+    for (const i of scrapIntakes) {
+      if (i.deletedAt) continue
+      for (const l of i.lines || []) {
+        inByCat.set(l.categoryId, (inByCat.get(l.categoryId) || 0) + (l.weightKg || 0))
       }
     }
-    const cashInHand = Math.max(0, cashSales - outsideCashInRange)
-    return { totalSale, netProfit, totalBills, avgBill, cashSales, accountSales, cashInHand }
-  }, [filteredReceipts, outsideCashInRange])
+    const outByCat = new Map<string, number>()
+    for (const s of scrapSales) {
+      if (s.deletedAt) continue
+      for (const l of s.lines || []) {
+        outByCat.set(l.categoryId, (outByCat.get(l.categoryId) || 0) + (l.grossDispatchedKg || 0))
+      }
+    }
+    let totalKg = 0
+    let totalValue = 0
+    for (const c of scrapCategories) {
+      const w = Math.max(0, (inByCat.get(c.id) || 0) - (outByCat.get(c.id) || 0))
+      totalKg += w
+      totalValue += Math.round(w * (c.currentRatePerKg || 0))
+    }
+    return { totalKg: Number(totalKg.toFixed(1)), totalValue }
+  }, [scrapCategories, scrapIntakes, scrapSales])
 
-  // Flexible Sales & Profit Bar Chart Data (PKT days)
-  const chartData = useMemo(() => {
+  // Maal Alert counts (Godown se mangwayein / True Low stock)
+  const stockAlerts = useMemo(() => {
+    let godownCount = 0
+    let trueLowCount = 0
+    const godownItems: { id: string; name: string; main: number; godown: number }[] = []
+    const lowItems: { id: string; name: string; left: number }[] = []
+    for (const item of activeCatalog) {
+      const st = getSmartStockStatus(item, defaultLowThreshold)
+      if (st.isGodownAlert) {
+        godownCount += 1
+        godownItems.push({ id: item.id, name: item.name, main: st.main, godown: st.godown })
+      }
+      if (st.isTrueLowStock) {
+        trueLowCount += 1
+        lowItems.push({ id: item.id, name: item.name, left: st.total })
+      }
+    }
+    return { godownCount, trueLowCount, godownItems, lowItems }
+  }, [activeCatalog, defaultLowThreshold])
+
+  // Pichle 7 Din ki Sale Chart
+  const chart7 = useMemo(() => {
     const dayMs = 86_400_000
-    const count =
-      chartSpan === 'custom'
-        ? Math.min(31, Math.max(1, Math.round(chartCustomDays) || 7))
-        : chartSpan
-    const endDayStart = startOfPktDay(Date.now())
-    const buckets: { key: string; label: string; fullDate: string; sale: number; profit: number }[] = []
-    for (let i = count - 1; i >= 0; i--) {
-      const start = endDayStart - i * dayMs
+    const todayStart = startOfPktDay(Date.now())
+    const buckets: { key: string; label: string; fullDate: string; sale: number; munafa: number }[] = []
+    for (let i = 6; i >= 0; i--) {
+      const start = todayStart - i * dayMs
       const end = start + dayMs - 1
       const dayBills = activeReceipts.filter((r) => r.createdAt >= start && r.createdAt <= end)
-      const dt = new Date(start + 12 * 3600_000) // Midday UTC avoids boundary shifts
+      const dt = new Date(start + 12 * 3600_000)
       buckets.push({
         key: getPktDateKey(start),
-        label:
-          count <= 7
-            ? dt.toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi', day: 'numeric', month: 'short' })
-            : dt.toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi', day: 'numeric', month: 'numeric' }),
-        fullDate: dt.toLocaleDateString('en-GB', {
-          timeZone: 'Asia/Karachi',
-          weekday: 'short',
-          day: '2-digit',
-          month: 'short',
-        }),
+        label: dt.toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi', day: 'numeric', month: 'short' }),
+        fullDate: dt.toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi', weekday: 'short', day: '2-digit', month: 'short' }),
         sale: dayBills.reduce((s, r) => s + r.total, 0),
-        profit: dayBills.reduce((s, r) => s + getReceiptProfit(r), 0),
+        munafa: dayBills.reduce((s, r) => s + getReceiptProfit(r), 0),
       })
     }
-    const rawMax = Math.max(0, ...buckets.map((b) => Math.max(b.sale, Math.max(0, b.profit))))
-    // Round Y-axis ceiling to a clean nice number
-    const ceilMax =
-      rawMax === 0
-        ? 1000
-        : rawMax <= 5000
-          ? Math.ceil(rawMax / 1000) * 1000
-          : rawMax <= 25000
-            ? Math.ceil(rawMax / 5000) * 5000
-            : Math.ceil(rawMax / 10000) * 10000
-    const yTicks = [ceilMax, Math.round(ceilMax * 0.75), Math.round(ceilMax * 0.5), Math.round(ceilMax * 0.25), 0]
-    return { buckets, ceilMax, yTicks }
-  }, [activeReceipts, chartSpan, chartCustomDays])
+    const maxSale = Math.max(1000, ...buckets.map((b) => b.sale))
+    return { buckets, maxSale }
+  }, [activeReceipts])
 
-  // Per-Salesman Commission & 150k Target Breakdown
+  // Salesman Performance Cards
   const salesmanStats = useMemo(() => {
     const map = new Map<string, { name: string; bills: number; sale: number; profit: number }>()
     for (const r of filteredReceipts) {
@@ -250,559 +307,332 @@ export function DashboardTab({
       map.set(name, cur)
     }
     return Array.from(map.values())
-      .map((s) => {
-        const profitCommission = calcProfitCommission(s.profit)
-        const target = calcTargetBonus(s.sale)
-        return {
-          ...s,
-          profitCommission,
-          target,
-          totalEarning: profitCommission + target.bonus,
-        }
-      })
+      .map((s) => ({
+        ...s,
+        commission: calcProfitCommission(s.profit),
+        target: calcTargetBonus(s.sale),
+      }))
       .sort((a, b) => b.sale - a.sale)
   }, [filteredReceipts])
 
-  // Item-wise breakdown for clicked salesman in selected date range
+  // Item-wise profit drill-down modal for clicked salesman
   const salesmanDrilldown = useMemo(() => {
     if (!selectedSalesman) return null
     const bills = filteredReceipts.filter((r) => (r.salesman || 'Staff') === selectedSalesman)
-    const itemMap = new Map<
-      string,
-      {
-        name: string
-        qty: number
-        saleTotal: number
-        costTotal: number
-        hasCost: boolean
-        profit: number
-      }
-    >()
-    let totalDiscounts = 0
+    const itemMap = new Map<string, { name: string; qty: number; sale: number; profit: number; hasCost: boolean }>()
     for (const r of bills) {
-      totalDiscounts += r.discount || 0
       for (const it of r.items || []) {
-        const key = `${it.itemId || it.name}__${it.price}__${it.purchaseCost ?? 'na'}`
-        const cur = itemMap.get(key) || {
-          name: it.name,
-          qty: 0,
-          saleTotal: 0,
-          costTotal: 0,
-          hasCost: false,
-          profit: 0,
-        }
+        const key = `${it.itemId || it.name}__${it.price}`
+        const cur = itemMap.get(key) || { name: it.name, qty: 0, sale: 0, profit: 0, hasCost: false }
         cur.qty += it.qty
-        cur.saleTotal += it.price * it.qty
-        if (typeof it.purchaseCost === 'number' && Number.isFinite(it.purchaseCost)) {
+        cur.sale += it.price * it.qty
+        if (typeof it.purchaseCost === 'number') {
           cur.hasCost = true
-          cur.costTotal += it.purchaseCost * it.qty
           cur.profit += (it.price - it.purchaseCost) * it.qty
         }
         itemMap.set(key, cur)
       }
     }
-    const rows = Array.from(itemMap.values()).sort((a, b) => b.profit - a.profit || b.saleTotal - a.saleTotal)
-    const summary = salesmanStats.find((s) => s.name === selectedSalesman)
-    return { name: selectedSalesman, rows, billCount: bills.length, totalDiscounts, summary }
-  }, [selectedSalesman, filteredReceipts, salesmanStats])
+    return { name: selectedSalesman, bills, rows: Array.from(itemMap.values()).sort((a, b) => b.sale - a.sale) }
+  }, [selectedSalesman, filteredReceipts])
 
-  // Pending Quick Alerts
-  const pendingAlerts = useMemo(() => {
-    const openComplaints = complaints.filter((c) => !c.deletedAt && c.status !== 'delivered').length
-    const dadaNet = dadaAbuEntries.reduce((sum, e) => {
-      if (e.rate === null || e.rate === undefined) return sum
-      return sum + (e.direction === 'in' ? e.rate * e.qty : -e.rate * e.qty)
-    }, 0)
-    const outsideUdhaar = outsideEntries
-      .filter((e) => e.paymentMode === 'Udhaar' && !e.settled && e.purchaseCost !== null)
-      .reduce((s, e) => s + (e.purchaseCost || 0) * e.qty, 0)
-    return { openComplaints, dadaNet, outsideUdhaar }
-  }, [complaints, dadaAbuEntries, outsideEntries])
+  // Aakhri 5 Bills (latest across non-deleted receipts)
+  const last5Bills = useMemo(
+    () =>
+      [...receipts]
+        .filter((r) => !r.deletedAt)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, 5),
+    [receipts],
+  )
 
-  // Stock Dashboard Metrics — FIXED Dead Stock logic (must be >= 30 days old since createdAt!)
-  const stockStats = useMemo(() => {
-    const lowStock = activeCatalog.filter((item) => {
-      if (!item.stockByLocation) return false
-      const total = getTotalItemStock(item.stockByLocation)
-      const threshold = item.lowStockThreshold ?? defaultLowThreshold
-      return total <= threshold
-    })
+  const rangeTitle =
+    dateFilter === 'today'
+      ? 'Aaj'
+      : dateFilter === 'yesterday'
+        ? 'Kal'
+        : dateFilter === 'week'
+          ? '7 Din'
+          : 'Selected'
 
-    const totalStockValue = activeCatalog.reduce((sum, item) => {
-      const qty = getTotalItemStock(item.stockByLocation)
-      const unitVal = item.purchaseCost && item.purchaseCost > 0 ? item.purchaseCost : item.price
-      return sum + qty * unitVal
-    }, 0)
-
-    const now = Date.now()
-    const thirtyDaysMs = 30 * 86_400_000
-    const soldCounts = new Map<string, { name: string; qty: number; revenue: number; lastSold: number; soldLast30: number }>()
-    for (const r of activeReceipts) {
-      const within30 = now - r.createdAt < thirtyDaysMs
-      for (const it of r.items || []) {
-        const key = it.itemId || it.name
-        const cur = soldCounts.get(key) || { name: it.name, qty: 0, revenue: 0, lastSold: 0, soldLast30: 0 }
-        cur.qty += it.qty
-        cur.revenue += it.price * it.qty
-        cur.lastSold = Math.max(cur.lastSold, r.createdAt)
-        if (within30) cur.soldLast30 += it.qty
-        soldCounts.set(key, cur)
-      }
-    }
-
-    const topSelling = Array.from(soldCounts.values())
-      .sort((a, b) => b.qty - a.qty)
-      .slice(0, 10)
-
-    const deadStock = activeCatalog.filter((item) => {
-      const createdAt = item.createdAt || item.updatedAt || 0
-      // Newly added products (< 30 days old) must NEVER appear as Dead Stock
-      if (!createdAt || now - createdAt < thirtyDaysMs) return false
-      if (getTotalItemStock(item.stockByLocation) <= 0) return false
-      const soldById = soldCounts.get(item.id)?.soldLast30 || 0
-      const soldByName = soldCounts.get(item.name)?.soldLast30 || 0
-      return soldById === 0 && soldByName === 0
-    })
-
-    return { lowStock, totalStockValue, topSelling, deadStock }
-  }, [activeCatalog, activeReceipts, defaultLowThreshold])
-
-  const activeBar = activeBarIdx !== null ? chartData.buckets[activeBarIdx] ?? null : null
+  const activeBar = activeBarIdx !== null ? chart7.buckets[activeBarIdx] ?? null : null
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-4 px-4 pt-3 pb-24 lg:px-6 lg:py-5">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
-            Owner Dashboard &amp; Analytics
-          </h2>
-          <p className="text-xs text-slate-500">
-            PIN-protected • Strict 500-slab profit commission &amp; 150k bonus tracking
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onLockDashboard}
-          className="flex h-9 items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-bold text-amber-800"
-        >
-          <Lock className="h-3.5 w-3.5" />
-          Lock PIN
-        </button>
-      </div>
+    <div className="mx-auto w-full max-w-7xl space-y-5 px-4 pt-3 pb-24 lg:px-6 lg:py-5">
+      {/* ===== 1. TOP ACTION BAR (CLEAN & CALM) ===== */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-extrabold tracking-tight text-slate-900">
+              Owner Dashboard
+            </h2>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                isTodayLocked
+                  ? 'bg-slate-200 text-slate-800'
+                  : 'bg-emerald-100 text-emerald-800'
+              }`}
+            >
+              {isTodayLocked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+              {isTodayLocked ? 'Day Locked' : 'Day Open'}
+            </span>
+            {pendingBillsCount > 0 && (
+              <button
+                type="button"
+                onClick={onOpenApprovals}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-900 hover:bg-amber-200"
+              >
+                Pending Bills ({pendingBillsCount})
+              </button>
+            )}
+            {openTripsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('maal_trips')}
+                className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-extrabold text-sky-900 hover:bg-sky-200"
+              >
+                <Truck className="h-3 w-3" /> Open Maal Trip ({openTripsCount})
+              </button>
+            )}
+          </div>
 
-      {/* Main / Stock Sub-tabs */}
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() => setSubTab('main')}
-          className={`flex h-10 items-center justify-center gap-1.5 rounded-2xl text-xs font-bold ${
-            subTab === 'main' ? 'bg-[#146356] text-white' : 'border border-slate-200 bg-white text-slate-600'
-          }`}
-        >
-          <BarChart3 className="h-4 w-4" />
-          Sales &amp; Profit
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('stock')}
-          className={`flex h-10 items-center justify-center gap-1.5 rounded-2xl text-xs font-bold ${
-            subTab === 'stock' ? 'bg-[#146356] text-white' : 'border border-slate-200 bg-white text-slate-600'
-          }`}
-        >
-          <Package className="h-4 w-4" />
-          Stock Dashboard ({stockStats.lowStock.length} Low)
-        </button>
-      </div>
-
-      {subTab === 'main' ? (
-        <>
-          {/* Date Filters + Multi-Month Selector + Custom Range Calendar */}
-          <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
                 { id: 'today', label: 'Today' },
                 { id: 'yesterday', label: 'Yesterday' },
-                { id: 'week', label: 'This Week' },
-                { id: 'month', label: 'Month' },
-                { id: 'custom', label: 'Custom Range' },
+                { id: 'week', label: '7 Days' },
+                { id: 'custom', label: 'Custom' },
               ] as const
-            ).map((f) => (
+            ).map((p) => (
               <button
-                key={f.id}
+                key={p.id}
                 type="button"
-                onClick={() => setDateFilter(f.id)}
-                className={`h-8 shrink-0 rounded-full px-3.5 text-xs font-bold transition ${
-                  dateFilter === f.id
-                    ? 'bg-slate-900 text-white shadow-2xs'
-                    : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                onClick={() => setDateFilter(p.id)}
+                className={`h-8 rounded-full px-3.5 text-xs font-bold transition ${
+                  dateFilter === p.id
+                    ? 'bg-slate-900 text-white'
+                    : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                {f.label}
+                {p.label}
               </button>
             ))}
-          </div>
-
-          {dateFilter === 'month' && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-3">
-              <div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Select Month (Past &amp; Current History)
-              </div>
-              <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
-                {availableMonths.map((m) => (
-                  <button
-                    key={m.key}
-                    type="button"
-                    onClick={() => setSelectedMonth(m.key)}
-                    className={`h-8 shrink-0 rounded-xl px-3 text-xs font-bold transition ${
-                      selectedMonth === m.key
-                        ? 'bg-[#146356] text-white shadow-2xs'
-                        : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {dateFilter === 'custom' && (
-            <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-slate-200 bg-white p-3">
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">
-                  From Date
-                </label>
+            {dateFilter === 'custom' && (
+              <div className="flex items-center gap-1.5">
                 <input
                   type="date"
                   value={customStart}
                   onChange={(e) => setCustomStart(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold"
+                  className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">
-                  To Date
-                </label>
+                <span className="text-xs text-slate-400">–</span>
                 <input
                   type="date"
                   value={customEnd}
                   onChange={(e) => setCustomEnd(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold"
+                  className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold"
                 />
               </div>
-            </div>
-          )}
-
-          {/* KPI Cards — Simplified Cash vs Account */}
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-            <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-white to-[#F6F4EE] p-3.5 shadow-2xs">
-              <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase text-slate-500">
-                <Wallet className="h-3.5 w-3.5 text-[#146356]" />
-                Total Sale
-              </div>
-              <div className="tabular-nums mt-1.5 text-lg font-extrabold text-slate-900">
-                {formatRs(kpis.totalSale)}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-teal-50/60 p-3.5 shadow-2xs">
-              <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase text-emerald-800">
-                <TrendingUp className="h-3.5 w-3.5" />
-                Net Profit
-              </div>
-              <div className="tabular-nums mt-1.5 text-lg font-extrabold text-emerald-950">
-                {formatRs(kpis.netProfit)}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-              <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase text-slate-500">
-                <ReceiptText className="h-3.5 w-3.5 text-sky-600" />
-                Total Bills
-              </div>
-              <div className="tabular-nums mt-1.5 text-lg font-extrabold text-slate-900">
-                {kpis.totalBills}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-              <div className="text-[10.5px] font-bold uppercase text-slate-500">Avg Bill</div>
-              <div className="tabular-nums mt-1.5 text-lg font-extrabold text-slate-900">
-                {formatRs(kpis.avgBill)}
-              </div>
-            </div>
-            <div className="col-span-2 grid grid-cols-2 gap-2.5 sm:col-span-3 lg:col-span-5">
-              <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-3.5 shadow-2xs">
-                <div className="text-[10px] font-bold uppercase text-emerald-800">Shop Cash (Galla)</div>
-                <div className="tabular-nums mt-1 text-base font-extrabold text-emerald-950 sm:text-lg">
-                  {formatRs(kpis.cashInHand)}
-                </div>
-                <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-bold">
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800">
-                    Range: {formatRs(kpis.cashSales)}
-                  </span>
-                  {darazBalance > 0 && (
-                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-indigo-800">
-                      Daraz: {formatRs(darazBalance)}
-                    </span>
-                  )}
-                </div>
-              </div>
-              <div className="rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white p-3.5 shadow-2xs">
-                <div className="text-[10px] font-bold uppercase text-sky-800">Account / Digital</div>
-                <div className="tabular-nums mt-1 text-base font-extrabold text-sky-950 sm:text-lg">
-                  {formatRs(accountBalances ? accountBalances.total : kpis.accountSales)}
-                </div>
-                <div className="mt-1 flex flex-wrap gap-1 text-[9.5px] font-bold">
-                  <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-sky-900">
-                    Bank: {formatCompactRs(accountBalances?.bank ?? kpis.accountSales)}
-                  </span>
-                  <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-rose-800">
-                    JC: {formatCompactRs(accountBalances?.jazzcash ?? 0)}
-                  </span>
-                  <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-emerald-800">
-                    EP: {formatCompactRs(accountBalances?.easypaisa ?? 0)}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Close Day & Standalone Nightly WhatsApp Summary Actions */}
-          {(onOpenCloseDay || onSendNightlyWhatsApp) && (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {onOpenCloseDay && (
-                <button
-                  type="button"
-                  onClick={onOpenCloseDay}
-                  className="flex h-11 items-center justify-center gap-2 rounded-2xl bg-slate-900 text-xs font-extrabold text-white shadow-sm hover:bg-slate-800"
-                >
-                  <Lock className="h-4 w-4" />
-                  Close Day (4-Step Wizard)
-                </button>
-              )}
-              {onSendNightlyWhatsApp && (
-                <button
-                  type="button"
-                  onClick={onSendNightlyWhatsApp}
-                  className="flex h-11 items-center justify-center gap-2 rounded-2xl bg-emerald-600 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700"
-                >
-                  <MessageCircle className="h-4 w-4" />
-                  Send Nightly Summary (WhatsApp)
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Upgraded Modern Gradient Sales & Profit Bar Chart */}
-          <div className="rounded-3xl border border-slate-200 bg-gradient-to-b from-white via-white to-[#F8FAF9] p-4 shadow-sm sm:p-5">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900">
-                  Sales &amp; Profit Analytics
-                </h3>
-                <p className="text-[10.5px] text-slate-500">
-                  Tap or hover any day for full exact Rs. breakdown
-                </p>
-              </div>
-              <div className="flex items-center gap-3 rounded-full bg-slate-100/80 px-3 py-1 text-[10.5px] font-bold">
-                <span className="inline-flex items-center gap-1.5 text-[#146356]">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-[#0D4F43] to-[#28A08B]" /> Sale
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-amber-700">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-amber-600 to-amber-300" /> Profit
-                </span>
-              </div>
-            </div>
-
-            {/* Day Span Selector */}
-            <div className="no-scrollbar mb-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-              {([1, 2, 3, 4, 7, 'custom'] as ChartSpan[]).map((sp) => (
-                <button
-                  key={String(sp)}
-                  type="button"
-                  onClick={() => {
-                    setChartSpan(sp)
-                    setActiveBarIdx(null)
-                  }}
-                  className={`h-7 shrink-0 rounded-full px-3 text-[11px] font-bold transition ${
-                    chartSpan === sp
-                      ? 'bg-[#146356] text-white shadow-xs'
-                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {sp === 'custom' ? 'Custom' : `${sp}d`}
-                </button>
-              ))}
-              {chartSpan === 'custom' && (
-                <div className="ml-1 flex shrink-0 items-center gap-1 text-[11px] font-bold text-slate-600">
-                  <input
-                    type="number"
-                    min={1}
-                    max={31}
-                    value={chartCustomDays}
-                    onChange={(e) =>
-                      setChartCustomDays(Math.min(31, Math.max(1, parseInt(e.target.value, 10) || 1)))
-                    }
-                    className="tabular-nums h-7 w-14 rounded-lg border border-slate-300 bg-white px-2 text-center text-xs font-bold"
-                  />
-                  <span>days</span>
-                </div>
-              )}
-            </div>
-
-            {/* Interactive Active Tooltip Banner */}
-            {activeBar && (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#B8D2C8] bg-[#E2EFEA] px-3.5 py-2.5 text-xs shadow-2xs">
-                <span className="font-extrabold text-[#1C211E]">{activeBar.fullDate}</span>
-                <div className="flex items-center gap-4">
-                  <span className="tabular-nums font-extrabold text-[#146356]">
-                    Sale: {formatRs(activeBar.sale)}
-                  </span>
-                  <span className="tabular-nums font-extrabold text-amber-800">
-                    Profit: {formatRs(activeBar.profit)}
-                  </span>
-                </div>
-              </div>
             )}
+          </div>
+        </div>
 
-            {/* Chart Area with crisp Y-axis + gradient rounded bars + exact Rs. value pills */}
-            <div className="flex gap-2">
-              <div className="flex h-52 w-12 shrink-0 flex-col justify-between pb-7 text-right font-mono text-[10px] font-bold text-slate-500">
-                {chartData.yTicks.map((tick, idx) => (
-                  <span key={`${tick}-${idx}`} className="tabular-nums leading-none">
-                    {formatCompactRs(tick)}
-                  </span>
-                ))}
-              </div>
+        {/* 4 Clean Quick Action Buttons */}
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+          {onOpenCloseDay && (
+            <button
+              type="button"
+              onClick={onOpenCloseDay}
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#146356] px-4 text-xs font-extrabold text-white shadow-sm hover:bg-[#0F4E44]"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              Close Day
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenChaiOrExpense || (() => onNavigateTab('expenses'))}
+            className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Kharcha / Chai
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('maal_trips')}
+            className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-50"
+          >
+            <Truck className="h-3.5 w-3.5" />
+            Maal Trip
+          </button>
+          {onSendNightlyWhatsApp && (
+            <button
+              type="button"
+              onClick={onSendNightlyWhatsApp}
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              WhatsApp Report
+            </button>
+          )}
+        </div>
+      </div>
 
-              <div className="relative flex-1 overflow-x-auto pb-1">
-                <div
-                  className="relative flex h-52 items-end gap-2 border-b-[1.5px] border-l-[1.5px] border-slate-300 px-2 pb-7"
-                  style={{
-                    minWidth: chartData.buckets.length > 7 ? `${chartData.buckets.length * 64}px` : '100%',
-                  }}
-                >
-                  <div className="pointer-events-none absolute inset-x-0 top-0 bottom-7 flex flex-col justify-between">
-                    {chartData.yTicks.slice(0, -1).map((_, idx) => (
-                      <div key={idx} className="w-full border-t border-dashed border-slate-200/90" />
-                    ))}
+      {/* ===== 2. ROW 1 — 4 BIG HERO KPI CARDS (ONLY 3 ELEMENTS EACH!) ===== */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500">
+            <ReceiptText className="h-4 w-4 text-[#146356]" />
+            {rangeTitle} ki Sale
+          </div>
+          <div className="tabular-nums mt-1.5 text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+            {formatRs(kpis.totalSale)}
+          </div>
+          <div className="mt-1 truncate text-[11px] font-medium text-slate-500">
+            {kpis.totalBills} Bills • Udhaar Vasool: {formatRs(udhaarVasool)}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/90 to-white p-4 shadow-2xs">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
+            <TrendingUp className="h-4 w-4" />
+            {rangeTitle} ka Munafa
+          </div>
+          <div
+            className={`tabular-nums mt-1.5 text-xl font-extrabold tracking-tight sm:text-2xl ${
+              kpis.munafa >= 0 ? 'text-emerald-950' : 'text-rose-700'
+            }`}
+          >
+            {formatRs(kpis.munafa)}
+          </div>
+          <div className="mt-1 truncate text-[11px] font-medium text-emerald-900/75">
+            Kharcha nikal kar saaf: {formatRs(kpis.saafMunafa)}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-rose-200/80 bg-white p-4 shadow-2xs">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-rose-700">
+            <Wallet className="h-4 w-4" />
+            {rangeTitle} ka Kharcha
+          </div>
+          <div className="tabular-nums mt-1.5 text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+            {formatRs(kharchaInRange.total)}
+          </div>
+          <div className="mt-1 truncate text-[11px] font-medium text-slate-500">
+            Dukaan + Chai + Committee + Staff
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-[#146356]/30 bg-[#146356] p-4 text-white shadow-sm">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-100">
+            <Landmark className="h-4 w-4" />
+            Kul Cash + Bank
+          </div>
+          <div className="tabular-nums mt-1.5 text-xl font-extrabold tracking-tight sm:text-2xl">
+            {formatRs(kpis.kulCashBank)}
+          </div>
+          <div className="mt-1 truncate text-[11px] font-medium text-emerald-100/90">
+            Upar + Neeche + Online sab mila kar
+          </div>
+        </div>
+      </div>
+
+      {/* ===== 3. ROW 2 — CLEAN 2-COLUMN MAIN COMMAND AREA ===== */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* LEFT COLUMN (7 cols) */}
+        <div className="space-y-5 lg:col-span-7">
+          {/* Paise Kahan Pare Hain? */}
+          <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-900">Paise Kahan Pare Hain?</h3>
+              <button
+                type="button"
+                onClick={onLockDashboard}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[10.5px] font-bold text-slate-600 hover:bg-slate-200"
+              >
+                <Lock className="h-3 w-3" /> Lock PIN
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {/* Box 1: Cash (Dukaan mein) */}
+              <div className="flex flex-col justify-between space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-900">
+                      <Banknote className="h-4 w-4" /> Cash (Dukaan mein)
+                    </span>
                   </div>
-
-                  {chartData.buckets.map((b, idx) => {
-                    const salePct = Math.round((b.sale / chartData.ceilMax) * 100)
-                    const profitPct = Math.round((Math.max(0, b.profit) / chartData.ceilMax) * 100)
-                    const isActive = activeBarIdx === idx
-                    return (
-                      <button
-                        key={b.key}
-                        type="button"
-                        onClick={() => setActiveBarIdx(isActive ? null : idx)}
-                        onMouseEnter={() => setActiveBarIdx(idx)}
-                        className={`relative z-10 flex h-full flex-1 flex-col items-center justify-end rounded-xl px-1 transition ${
-                          isActive ? 'bg-[#E2EFEA]/65 ring-1 ring-[#B8D2C8]' : 'hover:bg-slate-100/60'
-                        }`}
-                      >
-                        <div className="flex h-full w-full items-end justify-center gap-1.5 pt-6">
-                          {/* Sale Gradient Bar */}
-                          <div className="flex h-full flex-col items-center justify-end">
-                            {b.sale > 0 && (
-                              <span className="tabular-nums mb-1 whitespace-nowrap rounded bg-[#E2EFEA] px-1 py-px text-[8.5px] font-extrabold text-[#146356]">
-                                {formatCompactRs(b.sale)}
-                              </span>
-                            )}
-                            <div
-                              style={{ height: `${b.sale > 0 ? Math.max(5, salePct) : 0}%` }}
-                              className="w-4 rounded-t-lg bg-gradient-to-t from-[#0D4F43] via-[#146356] to-[#2FA891] shadow-xs transition-all duration-300 sm:w-6"
-                            />
-                          </div>
-                          {/* Profit Gradient Bar */}
-                          <div className="flex h-full flex-col items-center justify-end">
-                            {b.profit > 0 && (
-                              <span className="tabular-nums mb-1 whitespace-nowrap rounded bg-amber-100 px-1 py-px text-[8.5px] font-extrabold text-amber-800">
-                                {formatCompactRs(b.profit)}
-                              </span>
-                            )}
-                            <div
-                              style={{ height: `${b.profit > 0 ? Math.max(5, profitPct) : 0}%` }}
-                              className="w-4 rounded-t-lg bg-gradient-to-t from-amber-600 via-amber-500 to-amber-300 shadow-xs transition-all duration-300 sm:w-6"
-                            />
-                          </div>
-                        </div>
-                        <span className="absolute -bottom-6 whitespace-nowrap text-[10px] font-bold text-slate-600">
-                          {b.label}
-                        </span>
-                      </button>
-                    )
-                  })}
+                  <div className="tabular-nums mt-1 text-xl font-extrabold text-emerald-950">
+                    {formatRs(uparGallaLive + darazBalance)}
+                  </div>
+                  <div className="mt-2.5 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600">Upar Galla (Counter)</span>
+                      <span className="tabular-nums font-extrabold text-slate-900">{formatRs(uparGallaLive)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600">Neeche Daraz (Safe)</span>
+                      <span className="tabular-nums font-extrabold text-slate-900">{formatRs(darazBalance)}</span>
+                    </div>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('galla')}
+                  className="h-9 w-full rounded-xl bg-white text-xs font-extrabold text-[#146356] ring-1 ring-emerald-200 hover:bg-emerald-50"
+                >
+                  Shift Cash
+                </button>
+              </div>
+
+              {/* Box 2: Online / Account */}
+              <div className="flex flex-col justify-between space-y-3 rounded-2xl border border-sky-200 bg-sky-50/50 p-4">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 text-xs font-extrabold text-sky-900">
+                      <Landmark className="h-4 w-4" /> Online / Account
+                    </span>
+                  </div>
+                  <div className="tabular-nums mt-1 text-xl font-extrabold text-sky-950">
+                    {formatRs(accountBalances?.total ?? 0)}
+                  </div>
+                  <div className="mt-2.5 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600">Bank Account</span>
+                      <span className="tabular-nums font-extrabold text-slate-900">{formatRs(accountBalances?.bank ?? 0)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600">JazzCash</span>
+                      <span className="tabular-nums font-extrabold text-slate-900">{formatRs(accountBalances?.jazzcash ?? 0)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600">EasyPaisa</span>
+                      <span className="tabular-nums font-extrabold text-slate-900">{formatRs(accountBalances?.easypaisa ?? 0)}</span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('accounts')}
+                  className="h-9 w-full rounded-xl bg-white text-xs font-extrabold text-sky-800 ring-1 ring-sky-200 hover:bg-sky-50"
+                >
+                  + Entry
+                </button>
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* Quick Pending Alerts */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            <button
-              type="button"
-              onClick={() => onNavigateTab('complaints')}
-              className="flex items-center justify-between rounded-2xl border border-rose-200 bg-rose-50/70 p-3.5 text-left"
-            >
-              <div>
-                <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase text-rose-800">
-                  <Wrench className="h-3.5 w-3.5" /> Breakage / Complaints
-                </div>
-                <div className="tabular-nums mt-1 text-base font-extrabold text-rose-950">
-                  {pendingAlerts.openComplaints} Open
-                </div>
-              </div>
-              <span className="text-[11px] font-bold text-rose-700">Open →</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('dada_abu')}
-              className="flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 text-left"
-            >
-              <div>
-                <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase text-amber-900">
-                  <BookOpen className="h-3.5 w-3.5" /> Dada Abu Khata
-                </div>
-                <div className="tabular-nums mt-1 text-base font-extrabold text-amber-950">
-                  {pendingAlerts.dadaNet === 0
-                    ? 'Rs. 0'
-                    : `${formatRs(Math.abs(pendingAlerts.dadaNet))} ${pendingAlerts.dadaNet > 0 ? 'Pay' : 'Rec'}`}
-                </div>
-              </div>
-              <span className="text-[11px] font-bold text-amber-800">Open →</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('outside_khata')}
-              className="flex items-center justify-between rounded-2xl border border-sky-200 bg-sky-50/70 p-3.5 text-left"
-            >
-              <div>
-                <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase text-sky-900">
-                  <Store className="h-3.5 w-3.5" /> Outside Udhaar
-                </div>
-                <div className="tabular-nums mt-1 text-base font-extrabold text-sky-950">
-                  {formatRs(pendingAlerts.outsideUdhaar)}
-                </div>
-              </div>
-              <span className="text-[11px] font-bold text-sky-800">Open →</span>
-            </button>
-          </div>
-
-          {/* Clickable Per-Salesman Table with Item-Wise Profit Drill-Down */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-2xs">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900">
-                  Salesman Performance, Commission &amp; 150k Target
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  Tap any salesman to inspect item-wise Qty, Sale, Cost &amp; exact Profit
-                </p>
-              </div>
+          {/* Salesman Performance */}
+          <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">Salesman Performance</h3>
+              <p className="text-[11px] text-slate-500">
+                Kisi bhi card par tap karein aur us salesman ke bills/items dekhein
+              </p>
             </div>
-
             {salesmanStats.length === 0 ? (
-              <p className="py-6 text-center text-xs text-slate-500">No sales in selected date range.</p>
+              <p className="py-5 text-center text-xs text-slate-500">Is tareekh mein koi sale nahi hui.</p>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {salesmanStats.map((s) => (
@@ -810,290 +640,353 @@ export function DashboardTab({
                     key={s.name}
                     type="button"
                     onClick={() => setSelectedSalesman(s.name)}
-                    className="block w-full rounded-2xl border border-slate-200 bg-[#F6F4EE]/60 p-3.5 text-left transition hover:border-[#146356] hover:bg-[#E2EFEA]/40 active:scale-[0.99]"
+                    className="block w-full rounded-2xl border border-slate-200 bg-[#F8F6F1] p-3.5 text-left transition hover:border-[#146356] hover:bg-emerald-50/40"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
-                          <span>{s.name}</span>
-                          <ChevronRight className="h-4 w-4 text-[#146356]" />
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1 truncate text-sm font-extrabold text-slate-900">
+                          {s.name}
+                          <ChevronRight className="h-3.5 w-3.5 text-[#146356]" />
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          {s.bills} bills • Sale <strong>{formatRs(s.sale)}</strong> • Profit{' '}
-                          <strong className="text-emerald-700">{formatRs(s.profit)}</strong>
+                        <div className="mt-0.5 text-[11px] font-medium text-slate-500">
+                          {s.bills} Bills • Sale: <strong className="text-slate-800">{formatRs(s.sale)}</strong>
                         </div>
                       </div>
                       <div className="text-right">
-                        <div className="text-[10px] font-bold uppercase text-slate-500">Total Earning</div>
-                        <div className="tabular-nums text-base font-extrabold text-[#146356]">
-                          {formatRs(s.totalEarning)}
-                        </div>
-                        <div className="text-[10px] font-semibold text-slate-500">
-                          Comm {formatRs(s.profitCommission)}
-                          {s.target.achieved ? ` + Bonus ${formatRs(s.target.bonus)}` : ''}
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Commission</div>
+                        <div className="tabular-nums text-sm font-extrabold text-[#146356]">
+                          {formatRs(s.commission)}
                         </div>
                       </div>
                     </div>
-
-                    {/* 150k Target Progress Bar */}
-                    <div className="mt-2.5">
-                      <div className="mb-1 flex items-center justify-between text-[10.5px] font-bold">
-                        <span className="inline-flex items-center gap-1 text-slate-600">
-                          <Target className="h-3 w-3 text-[#146356]" />
-                          150k Target ({s.target.progressPct}%)
-                        </span>
-                        <span className={s.target.achieved ? 'text-emerald-700' : 'text-slate-500'}>
-                          {s.target.achieved
-                            ? `Achieved! +${formatRs(s.target.bonus)} (+Rs. 10/1k)`
-                            : `${formatRs(s.target.remaining)} left of ${formatRs(SALES_TARGET_AMOUNT)}`}
-                        </span>
-                      </div>
-                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
-                        <div
-                          style={{ width: `${s.target.progressPct}%` }}
-                          className={`h-full rounded-full transition-all ${
-                            s.target.achieved ? 'bg-emerald-600' : 'bg-[#146356]'
-                          }`}
-                        />
-                      </div>
+                    <div className="mt-2 flex items-center justify-between text-[11px] font-bold">
+                      <span className={s.profit >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
+                        Munafa: {formatRs(s.profit)}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-slate-500">
+                        <Target className="h-3 w-3 text-[#146356]" />
+                        Target {s.target.progressPct}%
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        style={{ width: `${s.target.progressPct}%` }}
+                        className={`h-full rounded-full ${s.target.achieved ? 'bg-emerald-600' : 'bg-[#146356]'}`}
+                      />
                     </div>
                   </button>
                 ))}
               </div>
             )}
-          </div>
-        </>
-      ) : (
-        /* Stock Dashboard Sub-Tab */
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3.5">
-              <div className="text-[10.5px] font-bold uppercase text-rose-800">Low Stock Alerts</div>
-              <div className="tabular-nums mt-1 text-xl font-extrabold text-rose-950">
-                {stockStats.lowStock.length}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5">
-              <div className="text-[10.5px] font-bold uppercase text-emerald-800">Total Stock Value</div>
-              <div className="tabular-nums mt-1 text-lg font-extrabold text-emerald-950">
-                {formatRs(stockStats.totalStockValue)}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
-              <div className="text-[10.5px] font-bold uppercase text-slate-500">Active Products</div>
-              <div className="tabular-nums mt-1 text-xl font-extrabold text-slate-900">
-                {activeCatalog.length}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5">
-              <div className="text-[10.5px] font-bold uppercase text-amber-800">Dead Stock (30d+)</div>
-              <div className="tabular-nums mt-1 text-xl font-extrabold text-amber-950">
-                {stockStats.deadStock.length}
-              </div>
-            </div>
-          </div>
+          </section>
 
-          {/* Smart "Godown se Mangwa Lein" Alert */}
-          <div className="rounded-3xl border border-amber-200 bg-amber-50/60 p-4">
-            <h3 className="mb-2 flex items-center gap-1.5 text-sm font-extrabold text-amber-900">
-              <AlertTriangle className="h-4 w-4" /> Godown se Mangwa Lein
-            </h3>
-            {catalog.filter((i) => !i.deletedAt && getSmartStockStatus(i, defaultLowThreshold).isGodownAlert).length === 0 ? (
-              <p className="text-xs text-amber-800/80">All Main Shop items are well stocked vs Godown.</p>
-            ) : (
-              <div className="space-y-1.5">
-                {catalog
-                  .filter((i) => !i.deletedAt && getSmartStockStatus(i, defaultLowThreshold).isGodownAlert)
-                  .map((i) => {
-                    const st = getSmartStockStatus(i, defaultLowThreshold)
-                    return (
-                      <div key={i.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-xs">
-                        <span className="font-bold text-slate-900">{i.name}</span>
-                        <span className="font-extrabold text-amber-800">
-                          Main: {st.main} • Godown: {st.godown} — mangwa lein!
-                        </span>
-                      </div>
-                    )
-                  })}
-              </div>
-            )}
-          </div>
-
-          {/* Low Stock Alerts */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-4">
-            <h3 className="mb-2 flex items-center gap-1.5 text-sm font-extrabold text-rose-700">
-              <AlertTriangle className="h-4 w-4" /> True Low Stock / Reorder (M+G)
-            </h3>
-            {stockStats.lowStock.length === 0 ? (
-              <p className="text-xs text-slate-500">All tracked items have healthy stock.</p>
-            ) : (
-              <div className="space-y-1.5">
-                {stockStats.lowStock.map((i) => (
-                  <div
-                    key={i.id}
-                    className="flex items-center justify-between rounded-xl bg-rose-50 px-3 py-2 text-xs"
+          {/* Pichle 7 Din ki Sale — Simple Clean Bar Chart */}
+          <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-slate-900">Pichle 7 Din ki Sale</h3>
+              {activeBar ? (
+                <span className="rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-extrabold text-[#146356]">
+                  {activeBar.fullDate}: Sale {formatRs(activeBar.sale)} • Munafa {formatRs(activeBar.munafa)}
+                </span>
+              ) : (
+                <span className="text-[11px] font-medium text-slate-400">
+                  Bar par tap/hover karein
+                </span>
+              )}
+            </div>
+            <div className="grid h-44 grid-cols-7 items-end gap-2 pt-5">
+              {chart7.buckets.map((b, idx) => {
+                const pct = Math.max(b.sale > 0 ? 8 : 2, Math.round((b.sale / chart7.maxSale) * 100))
+                const selected = activeBarIdx === idx
+                return (
+                  <button
+                    key={b.key}
+                    type="button"
+                    onClick={() => setActiveBarIdx(selected ? null : idx)}
+                    onMouseEnter={() => setActiveBarIdx(idx)}
+                    className="group flex h-full flex-col items-center justify-end gap-1"
                   >
-                    <span className="font-bold text-slate-900">{i.name}</span>
-                    <span className="tabular-nums font-extrabold text-rose-700">
-                      {getTotalItemStock(i.stockByLocation)} left
+                    <span className="tabular-nums text-[9.5px] font-bold text-slate-600">
+                      {b.sale > 0 ? formatCompactRs(b.sale) : '0'}
                     </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+                    <div
+                      style={{ height: `${pct}%` }}
+                      className={`w-full max-w-[36px] rounded-t-xl transition ${
+                        selected
+                          ? 'bg-gradient-to-t from-[#0D4F43] to-[#27A691]'
+                          : 'bg-gradient-to-t from-[#146356]/80 to-[#4AB6A2]/75 group-hover:from-[#0D4F43] group-hover:to-[#27A691]'
+                      }`}
+                    />
+                    <span className="truncate text-[10px] font-semibold text-slate-500">
+                      {b.label}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+        </div>
 
-          {/* Top Selling Products */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-4">
-            <h3 className="mb-2 text-sm font-extrabold text-slate-900">Top Selling Products</h3>
-            {stockStats.topSelling.length === 0 ? (
-              <p className="text-xs text-slate-500">No sales recorded yet.</p>
+        {/* RIGHT COLUMN (5 cols) */}
+        <div className="space-y-5 lg:col-span-5">
+          {/* Abhi Dekhne Wali Cheezein — Plain Action Checklist */}
+          <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
+            <h3 className="text-sm font-extrabold text-slate-900">Abhi Dekhne Wali Cheezein</h3>
+            <div className="divide-y divide-slate-100">
+              {/* 1. Approve Pending Bills */}
+              <div className="flex items-center justify-between gap-2 py-3 first:pt-0">
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-slate-900">Approve Pending Bills</div>
+                  <div className="text-[11px] text-slate-500">
+                    {pendingBillsCount > 0 ? `${pendingBillsCount} bill approval ke liye hain` : 'Koi pending bill nahi'}
+                  </div>
+                </div>
+                {pendingBillsCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={onOpenApprovals}
+                    className="shrink-0 rounded-xl bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-white"
+                  >
+                    Check ({pendingBillsCount})
+                  </button>
+                ) : (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Sab Clear
+                  </span>
+                )}
+              </div>
+
+              {/* 2. Customer se Lene Hain (Udhaar) */}
+              <div className="flex items-center justify-between gap-2 py-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-xs font-extrabold text-slate-900">
+                    <Users className="h-3.5 w-3.5 text-amber-700" />
+                    Customer se Lene Hain (Udhaar)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {formatRs(customerDueStats.total)} • {customerDueStats.count} accounts/bills
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('customer_khata')}
+                  className="shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                >
+                  Dekhein
+                </button>
+              </div>
+
+              {/* 3. Scrap ka Stock (Simple 1-Liner — NO Net P&L clutter!) */}
+              <div className="flex items-center justify-between gap-2 py-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-xs font-extrabold text-slate-900">
+                    <Scale className="h-3.5 w-3.5 text-[#146356]" />
+                    Scrap ka Stock
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {scrapOneLiner.totalKg} kg para hai • Aaj ki Keemat: {formatRs(scrapOneLiner.totalValue)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('scrap')}
+                  className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-[#146356] hover:bg-emerald-100"
+                >
+                  Kholen
+                </button>
+              </div>
+
+              {/* 4. Maal Alert */}
+              <div className="flex items-center justify-between gap-2 py-3 last:pb-0">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-xs font-extrabold text-slate-900">
+                    <Package className="h-3.5 w-3.5 text-rose-600" />
+                    Maal Alert
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Godown se mangwayein: {stockAlerts.godownCount} • Low stock: {stockAlerts.trueLowCount}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowStockSheet(true)}
+                  className="shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                >
+                  Dekhein
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Aakhri 5 Bills */}
+          <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-900">Aakhri 5 Bills</h3>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('receipts')}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#146356]"
+              >
+                <BookOpen className="h-3.5 w-3.5" /> Sab Dekhein
+              </button>
+            </div>
+            {last5Bills.length === 0 ? (
+              <p className="py-5 text-center text-xs text-slate-500">Abhi koi bill nahi bana.</p>
             ) : (
               <div className="divide-y divide-slate-100">
-                {stockStats.topSelling.map((p) => (
-                  <div key={p.name} className="flex items-center justify-between py-2 text-xs">
-                    <span className="font-bold text-slate-800">{p.name}</span>
-                    <span className="tabular-nums font-semibold text-[#146356]">
-                      {p.qty} pcs • {formatRs(p.revenue)}
-                    </span>
-                  </div>
-                ))}
+                {last5Bills.map((r) => {
+                  const dt = formatDateTime(r.createdAt)
+                  const isDue = (r.remainingBalance ?? 0) > 0
+                  const statusText =
+                    r.status === 'Pending Approval'
+                      ? 'Pending'
+                      : isDue
+                        ? 'Udhaar'
+                        : 'Approved'
+                  const statusCls =
+                    statusText === 'Pending'
+                      ? 'bg-amber-100 text-amber-900'
+                      : statusText === 'Udhaar'
+                        ? 'bg-rose-100 text-rose-800'
+                        : 'bg-emerald-100 text-emerald-800'
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => (onPreviewReceipt ? onPreviewReceipt(r) : onNavigateTab('receipts'))}
+                      className="flex w-full items-center justify-between gap-2 py-2.5 text-left hover:bg-slate-50"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-xs font-extrabold text-slate-900">
+                            {r.invoiceNumber}
+                          </span>
+                          <span className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold ${statusCls}`}>
+                            {statusText}
+                          </span>
+                        </div>
+                        <div className="truncate text-[10.5px] text-slate-500">
+                          {dt.time} • {r.salesman}
+                        </div>
+                      </div>
+                      <span className="tabular-nums shrink-0 text-sm font-extrabold text-slate-900">
+                        {formatRs(r.total)}
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
             )}
-          </div>
+          </section>
+        </div>
+      </div>
 
-          {/* Slow / Dead Stock (STRICTLY >= 30 days old since createdAt AND 0 sales in last 30d) */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-4">
-            <h3 className="mb-1 text-sm font-extrabold text-amber-800">
-              Slow / Dead Stock (30+ Days Old, 0 Sales in Last 30 Days)
-            </h3>
-            <p className="mb-2 text-[10.5px] text-slate-500">
-              Newly added items (&lt; 30 days old) are excluded automatically.
-            </p>
-            {stockStats.deadStock.length === 0 ? (
-              <p className="text-xs text-slate-500">No dead stock detected.</p>
-            ) : (
-              <div className="space-y-1.5">
-                {stockStats.deadStock.slice(0, 30).map((i) => (
-                  <div
-                    key={i.id}
-                    className="flex items-center justify-between rounded-xl bg-amber-50 px-3 py-2 text-xs"
-                  >
-                    <span className="font-bold text-slate-900">{i.name}</span>
-                    <span className="tabular-nums font-bold text-amber-900">
-                      {getTotalItemStock(i.stockByLocation)} in stock
-                    </span>
+      {/* Stock Alert Modal */}
+      {showStockSheet && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4"
+          onClick={() => setShowStockSheet(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85vh] w-full max-w-md flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+              <h3 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+                <AlertTriangle className="h-4 w-4 text-amber-600" />
+                Maal Alerts (Main + Godown)
+              </h3>
+              <button type="button" onClick={() => setShowStockSheet(false)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
+              <div>
+                <div className="mb-1.5 font-extrabold text-amber-900">
+                  Godown se Mangwa Lein ({stockAlerts.godownItems.length})
+                </div>
+                {stockAlerts.godownItems.length === 0 ? (
+                  <p className="text-slate-400">Sab items Main Shop mein mojood hain.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {stockAlerts.godownItems.map((i) => (
+                      <div key={i.id} className="flex justify-between rounded-xl bg-amber-50 px-3 py-2 font-bold">
+                        <span>{i.name}</span>
+                        <span className="text-amber-900">Main: {i.main} • Godown: {i.godown}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
-            )}
+              <div>
+                <div className="mb-1.5 font-extrabold text-rose-800">
+                  Low Stock / Reorder ({stockAlerts.lowItems.length})
+                </div>
+                {stockAlerts.lowItems.length === 0 ? (
+                  <p className="text-slate-400">Koi low stock alert nahi.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {stockAlerts.lowItems.map((i) => (
+                      <div key={i.id} className="flex justify-between rounded-xl bg-rose-50 px-3 py-2 font-bold">
+                        <span>{i.name}</span>
+                        <span className="text-rose-800">{i.left} left (M+G)</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="border-t border-slate-100 p-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStockSheet(false)
+                  onNavigateTab('transfers')
+                }}
+                className="h-10 w-full rounded-xl bg-[#146356] text-xs font-extrabold text-white"
+              >
+                Stock Transfer Kholen
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Salesman Item-Wise Profit Drill-Down Modal */}
+      {/* Salesman Item-Wise Detail Modal */}
       {salesmanDrilldown && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 backdrop-blur-[2px] sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4"
           onClick={() => setSelectedSalesman(null)}
         >
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`${salesmanDrilldown.name} item-wise profit breakdown`}
-            className="animate-slide-up flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
             onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
           >
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  {salesmanDrilldown.name} — Item-Wise Profit
+                  {salesmanDrilldown.name} — Items &amp; Munafa
                 </h3>
-                <p className="text-xs text-slate-500">
-                  {salesmanDrilldown.billCount} bill(s) in selected date range
-                  {salesmanDrilldown.totalDiscounts > 0
-                    ? ` • Total Discounts: ${formatRs(salesmanDrilldown.totalDiscounts)}`
-                    : ''}
+                <p className="text-[11px] text-slate-500">
+                  {salesmanDrilldown.bills.length} Bills ({rangeTitle})
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedSalesman(null)}
-                aria-label="Close drill-down"
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
+              <button type="button" onClick={() => setSelectedSalesman(null)}>
+                <X className="h-5 w-5 text-slate-400" />
               </button>
             </div>
-
-            {salesmanDrilldown.summary && (
-              <div className="grid grid-cols-3 gap-2 border-b border-slate-100 bg-[#F6F4EE] px-5 py-3 text-xs">
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Sale</div>
-                  <div className="tabular-nums font-extrabold text-slate-900">
-                    {formatRs(salesmanDrilldown.summary.sale)}
+            <div className="flex-1 divide-y divide-slate-100 overflow-y-auto px-5 py-2 text-xs">
+              {salesmanDrilldown.rows.map((row) => (
+                <div key={row.name} className="flex items-center justify-between py-2.5">
+                  <div>
+                    <div className="font-bold text-slate-900">{row.name}</div>
+                    <div className="text-[10.5px] text-slate-500">{row.qty} pcs • Sale {formatRs(row.sale)}</div>
+                  </div>
+                  <div className={`tabular-nums font-extrabold ${row.hasCost ? (row.profit >= 0 ? 'text-emerald-700' : 'text-rose-700') : 'text-slate-400'}`}>
+                    {row.hasCost ? `Munafa: ${formatRs(row.profit)}` : 'Rate set nahi'}
                   </div>
                 </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-emerald-700">Net Profit</div>
-                  <div className="tabular-nums font-extrabold text-emerald-800">
-                    {formatRs(salesmanDrilldown.summary.profit)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase text-[#146356]">Commission</div>
-                  <div className="tabular-nums font-extrabold text-[#146356]">
-                    {formatRs(salesmanDrilldown.summary.profitCommission)}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="flex-1 overflow-y-auto p-4">
-              {salesmanDrilldown.rows.length === 0 ? (
-                <p className="py-8 text-center text-xs text-slate-500">No items sold in this period.</p>
-              ) : (
-                <div className="overflow-x-auto rounded-2xl border border-slate-200">
-                  <table className="w-full min-w-[460px] text-left text-xs">
-                    <thead className="bg-slate-50 text-[10.5px] font-bold uppercase text-slate-500">
-                      <tr>
-                        <th className="px-3 py-2.5">Item</th>
-                        <th className="px-2 py-2.5 text-center">Qty</th>
-                        <th className="px-2 py-2.5 text-right">Sale</th>
-                        <th className="px-2 py-2.5 text-right">Cost</th>
-                        <th className="px-3 py-2.5 text-right">Profit</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {salesmanDrilldown.rows.map((row, i) => (
-                        <tr key={`${row.name}-${i}`} className="hover:bg-slate-50/70">
-                          <td className="px-3 py-2.5 font-bold text-slate-900">{row.name}</td>
-                          <td className="tabular-nums px-2 py-2.5 text-center font-bold text-slate-700">
-                            {row.qty}
-                          </td>
-                          <td className="tabular-nums px-2 py-2.5 text-right font-semibold text-slate-800">
-                            {formatRs(row.saleTotal)}
-                          </td>
-                          <td className="tabular-nums px-2 py-2.5 text-right text-slate-500">
-                            {row.hasCost ? formatRs(row.costTotal) : '—'}
-                          </td>
-                          <td
-                            className={`tabular-nums px-3 py-2.5 text-right font-extrabold ${
-                              !row.hasCost
-                                ? 'text-slate-400'
-                                : row.profit >= 0
-                                  ? 'text-emerald-700'
-                                  : 'text-rose-700'
-                            }`}
-                          >
-                            {row.hasCost ? formatRs(row.profit) : 'No cost'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              ))}
             </div>
           </div>
         </div>

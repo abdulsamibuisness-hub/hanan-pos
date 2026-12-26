@@ -114,7 +114,7 @@ export function DadaAbuTab({
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-3">
           <div className="text-[10px] font-bold uppercase text-slate-500">
-            {totals.net > 0 ? 'Payable' : totals.net < 0 ? 'Receivable' : 'Settled'}
+            {totals.net > 0 ? 'Dena Hai' : totals.net < 0 ? 'Lena Hai' : 'Saaf'}
           </div>
           <div
             className={`tabular-nums mt-1 text-sm font-extrabold sm:text-base ${
@@ -307,7 +307,7 @@ export function DadaAbuTab({
           <div>
             <h3 className="text-sm font-extrabold text-slate-900">Thursday Weekly Settlement</h3>
             <p className="text-xs text-slate-500">
-              Pending rates yahan fill karein — Net Balance khud calculate ho jayega.
+              Pending rates yahan fill karein — Kul Hisab khud calculate ho jayega.
             </p>
           </div>
 
@@ -370,7 +370,7 @@ export function DadaAbuTab({
             <div className="my-2 border-t border-[#C5DDD4]" />
             <div className="flex justify-between text-sm font-extrabold text-slate-900">
               <span>
-                Net Balance ({totals.net > 0 ? 'Payable to Dada Abu' : totals.net < 0 ? 'Receivable' : 'Zero'}):
+                Kul Hisab ({totals.net > 0 ? 'Dada Abu ko Dena Hai' : totals.net < 0 ? 'Dada Abu se Lena Hai' : 'Saaf'}):
               </span>
               <span className="tabular-nums">{formatRs(Math.abs(totals.net))}</span>
             </div>

@@ -123,7 +123,7 @@ export function CustomerKhataTab({
       {/* KPI Summary */}
       <div className="grid grid-cols-3 gap-2">
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3">
-          <div className="text-[10px] font-bold uppercase text-amber-800">Remaining Udhaar</div>
+          <div className="text-[10px] font-bold uppercase text-amber-800">Customer se Lene Hain</div>
           <div className="tabular-nums mt-1 text-sm font-extrabold text-amber-950 sm:text-base">
             {formatRs(stats.totalReceivable)}
           </div>

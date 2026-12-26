@@ -206,7 +206,7 @@ export function CloseDayModal({
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {step === 1 && (
             <div className="space-y-3">
-              <h3 className="text-sm font-extrabold text-slate-900">Step 1 — Confirm Today’s Outflows</h3>
+              <h3 className="text-sm font-extrabold text-slate-900">Step 1 — Aaj ka Kharcha Check Karein</h3>
               <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <div className="rounded-xl bg-rose-50 p-3">
                   <div className="text-[10px] font-bold uppercase text-rose-700">Daily Expenses</div>

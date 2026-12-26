@@ -2774,6 +2774,71 @@ export function App() {
     [receipts, accountEntries],
   )
   const liveDarazBalance = useMemo(() => getDarazRunningBalance(darazEntries), [darazEntries])
+  const liveUparGallaExpected = useMemo(() => {
+    const dk = getPktDateKey(Date.now())
+    const openCash = gallaRecords.find((r) => r.dateKey === dk)?.openingCash ?? 0
+    const scrapCashOut = scrapIntakes
+      .filter((s) => !s.deletedAt && s.kind === 'direct_purchase' && s.dateKey === dk && (s.source || 'upar_galla') === 'upar_galla')
+      .reduce((sum, x) => sum + x.totalAmount, 0)
+    const scrapRefundOut = receipts
+      .filter((r) => !r.deletedAt && getPktDateKey(r.createdAt) === dk && (r.cashRefundToCustomer ?? 0) > 0 && (r.cashRefundSource || 'upar_galla') === 'upar_galla')
+      .reduce((sum, r) => sum + (r.cashRefundToCustomer || 0), 0)
+    const scrapDealerCashIn = scrapSales
+      .filter((s) => !s.deletedAt && s.dateKey === dk && s.cashReceivedSource === 'upar_galla')
+      .reduce((sum, x) => sum + x.cashReceivedAmount, 0)
+    const scrapExtraPaidOut = scrapSales
+      .filter((s) => !s.deletedAt && !s.linkedTripId && s.dateKey === dk && s.extraPaidSource === 'upar_galla')
+      .reduce((sum, x) => sum + x.extraPaidAmount, 0)
+    const maalTripCashOut = maalTrips
+      .filter((t) => !t.deletedAt && t.dateKey === dk)
+      .reduce(
+        (sum, t) =>
+          sum +
+          [...t.openingCashFlows, ...t.topUpCashFlows]
+            .filter((cf) => cf.source === 'upar_galla')
+            .reduce((s, c) => s + c.amount, 0),
+        0,
+      )
+    const maalTripCashIn = maalTrips
+      .filter((t) => !t.deletedAt && t.status === 'closed' && t.closedAt && getPktDateKey(t.closedAt) === dk)
+      .reduce(
+        (sum, t) =>
+          sum +
+          (t.returnCashFlows || [])
+            .filter((cf) => cf.source === 'upar_galla')
+            .reduce((s, c) => s + c.amount, 0),
+        0,
+      )
+    return calculateUparGallaExpected({
+      openingCash: openCash,
+      dateKey: dk,
+      receipts,
+      outsideEntries,
+      expenses: dailyExpenses,
+      darazEntries,
+      accountEntries,
+      staffKhataEntries,
+      committeeEntries,
+      scrapCashOut,
+      scrapRefundOut,
+      scrapDealerCashIn,
+      scrapExtraPaidOut,
+      maalTripCashOut,
+      maalTripCashIn,
+    })
+  }, [
+    gallaRecords,
+    scrapIntakes,
+    receipts,
+    scrapSales,
+    maalTrips,
+    outsideEntries,
+    dailyExpenses,
+    darazEntries,
+    accountEntries,
+    staffKhataEntries,
+    committeeEntries,
+  ])
 
   const buildBackupPayload = useCallback(
     () => ({
@@ -3539,9 +3604,23 @@ export function App() {
             defaultLowThreshold={settings.defaultLowStockThreshold || 3}
             accountBalances={liveAccountBalances}
             darazBalance={liveDarazBalance}
+            uparGallaLive={liveUparGallaExpected.expectedCash}
+            dailyExpenses={dailyExpenses}
+            committeeEntries={committeeEntries}
+            staffKhataEntries={staffKhataEntries}
+            darazEntries={darazEntries}
+            customerKhata={customerKhata}
+            scrapCategories={scrapCategories}
+            scrapIntakes={scrapIntakes}
+            scrapSales={scrapSales}
+            maalTrips={maalTrips}
+            dayLocks={dayLocks}
             onNavigateTab={handleNavigateTab}
             onOpenCloseDay={() => setCloseDayOpen(true)}
+            onOpenApprovals={() => setApprovalsOpen(true)}
+            onOpenChaiOrExpense={() => setActiveTab('expenses')}
             onSendNightlyWhatsApp={handleSendNightlyWhatsApp}
+            onPreviewReceipt={(r) => setApprovalPreviewReceipt(r)}
             onLockDashboard={() => {
               setPinUnlocked(false)
               setActiveTab('register')
@@ -3881,45 +3960,7 @@ export function App() {
         ownerWhatsApp={settings.ownerWhatsApp}
         owners={ownersConfig}
         legacyOwnerPin={settings.ownerPin || '1234'}
-        expectedUparCash={(() => {
-          const dk = getPktDateKey(Date.now())
-          const openCash = gallaRecords.find((r) => r.dateKey === dk)?.openingCash ?? 0
-          const scrapCashOut = scrapIntakes
-            .filter((s) => !s.deletedAt && s.kind === 'direct_purchase' && s.dateKey === dk && (s.source || 'upar_galla') === 'upar_galla')
-            .reduce((sum, x) => sum + x.totalAmount, 0)
-          const scrapRefundOut = receipts
-            .filter((r) => !r.deletedAt && getPktDateKey(r.createdAt) === dk && (r.cashRefundToCustomer ?? 0) > 0 && (r.cashRefundSource || 'upar_galla') === 'upar_galla')
-            .reduce((sum, r) => sum + (r.cashRefundToCustomer || 0), 0)
-          const scrapDealerCashIn = scrapSales
-            .filter((s) => !s.deletedAt && s.dateKey === dk && s.cashReceivedSource === 'upar_galla')
-            .reduce((sum, x) => sum + x.cashReceivedAmount, 0)
-          const scrapExtraPaidOut = scrapSales
-            .filter((s) => !s.deletedAt && !s.linkedTripId && s.dateKey === dk && s.extraPaidSource === 'upar_galla')
-            .reduce((sum, x) => sum + x.extraPaidAmount, 0)
-          const maalTripCashOut = maalTrips
-            .filter((t) => !t.deletedAt && t.dateKey === dk)
-            .reduce((sum, t) => sum + [...t.openingCashFlows, ...t.topUpCashFlows].filter((cf) => cf.source === 'upar_galla').reduce((s, c) => s + c.amount, 0), 0)
-          const maalTripCashIn = maalTrips
-            .filter((t) => !t.deletedAt && t.status === 'closed' && t.closedAt && getPktDateKey(t.closedAt) === dk)
-            .reduce((sum, t) => sum + (t.returnCashFlows || []).filter((cf) => cf.source === 'upar_galla').reduce((s, c) => s + c.amount, 0), 0)
-          return calculateUparGallaExpected({
-            openingCash: openCash,
-            dateKey: dk,
-            receipts,
-            outsideEntries,
-            expenses: dailyExpenses,
-            darazEntries,
-            accountEntries,
-            staffKhataEntries,
-            committeeEntries,
-            scrapCashOut,
-            scrapRefundOut,
-            scrapDealerCashIn,
-            scrapExtraPaidOut,
-            maalTripCashOut,
-            maalTripCashIn,
-          }).expectedCash
-        })()}
+        expectedUparCash={liveUparGallaExpected.expectedCash}
         openingCash={
           gallaRecords.find((r) => r.dateKey === getPktDateKey(Date.now()))?.openingCash ?? 0
         }
