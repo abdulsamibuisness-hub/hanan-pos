@@ -9,6 +9,7 @@ import {
   KeyRound,
   Lock,
   Monitor,
+  Palette,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -28,6 +29,7 @@ import { readFileAsDataUrl } from '../lib/dithering'
 import { formatDateTime } from '../lib/format'
 import type { FolderLinkStatus } from '../lib/pcFolderBackup'
 import { DEFAULT_SETTINGS, DEFAULT_URDU_POLICY } from '../lib/seedData'
+import { APP_THEMES, applyTheme, loadSavedTheme, type AppThemeId } from '../lib/theme'
 import type {
   AccessRequest,
   CloudRole,
@@ -140,6 +142,7 @@ export function SettingsTab({
   onToast,
 }: SettingsTabProps) {
   const [newStaff, setNewStaff] = useState('')
+  const [activeTheme, setActiveTheme] = useState<AppThemeId>(() => loadSavedTheme())
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -211,6 +214,67 @@ export function SettingsTab({
         onUpdateStaffPermissions={onUpdateStaffPermissions}
         onDeleteStaffInvite={onDeleteStaffInvite}
       />
+
+      {/* 0a. App Theme (Local per device — Owner & Staff dono change kar sakte hain) */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs">
+        <div className="mb-3 flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#E2EFEA] text-[#146356]">
+            <Palette className="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">App Theme (Rang / Dark Mode)</h3>
+            <p className="text-[11px] text-slate-500">
+              Is phone / PC ke liye pasandeeda theme chunein — thermal receipt hamesha saaf white paper par black ink hi print hogi
+            </p>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {APP_THEMES.map((t) => {
+            const selected = activeTheme === t.id
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setActiveTheme(t.id)
+                  applyTheme(t.id)
+                  onToast(`Theme: ${t.label}`, 'success')
+                }}
+                aria-pressed={selected}
+                className={`relative rounded-2xl border p-3 text-left transition ${
+                  selected
+                    ? 'border-[#146356] bg-[#E2EFEA]/70 ring-2 ring-[#146356]/25'
+                    : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                }`}
+              >
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span
+                    className="flex h-8 w-12 items-center justify-center overflow-hidden rounded-lg border border-black/10 p-1"
+                    style={{ backgroundColor: t.bgSwatch }}
+                  >
+                    <span
+                      className="flex h-full w-full items-center justify-end rounded border border-black/10 px-1"
+                      style={{ backgroundColor: t.cardSwatch }}
+                    >
+                      <span
+                        className="h-3 w-3 rounded-full"
+                        style={{ backgroundColor: t.accentSwatch }}
+                      />
+                    </span>
+                  </span>
+                  {selected && (
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#146356] text-white">
+                      <Check className="h-3 w-3" />
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs font-extrabold text-slate-900">{t.label}</div>
+                <div className="mt-0.5 text-[10.5px] text-slate-500">{t.subtitle}</div>
+              </button>
+            )
+          })}
+        </div>
+      </section>
 
       {!canEditSettings && (
         <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950">

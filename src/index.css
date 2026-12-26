@@ -177,3 +177,183 @@
   animation: slideRight 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* ===== APP THEMES (Hanan Classic is default — 0 changes when unset or classic) ===== */
+
+/* Royal Navy */
+html[data-theme="navy"],
+html[data-theme="navy"] body {
+  background-color: #EEF2F8;
+  color: #0F172A;
+}
+html[data-theme="navy"] .bg-\[\#F6F4EE\],
+html[data-theme="navy"] .bg-\[\#F8F6F1\] {
+  background-color: #EEF2F8 !important;
+}
+html[data-theme="navy"] .bg-\[\#146356\] {
+  background-color: #1D4ED8 !important;
+}
+html[data-theme="navy"] .text-\[\#146356\] {
+  color: #1D4ED8 !important;
+}
+html[data-theme="navy"] .border-\[\#146356\] {
+  border-color: #1D4ED8 !important;
+}
+html[data-theme="navy"] .bg-\[\#E2EFEA\],
+html[data-theme="navy"] .bg-\[\#E2EFEA\]\/85,
+html[data-theme="navy"] .bg-\[\#E2EFEA\]\/70 {
+  background-color: #DBEAFE !important;
+}
+html[data-theme="navy"] .bg-\[\#FBEAD6\] {
+  background-color: #E0E7FF !important;
+}
+
+/* Warm Gold */
+html[data-theme="amber"],
+html[data-theme="amber"] body {
+  background-color: #FBF5EA;
+  color: #291B0C;
+}
+html[data-theme="amber"] .bg-\[\#F6F4EE\],
+html[data-theme="amber"] .bg-\[\#F8F6F1\] {
+  background-color: #FBF5EA !important;
+}
+html[data-theme="amber"] .bg-\[\#146356\] {
+  background-color: #B45309 !important;
+}
+html[data-theme="amber"] .text-\[\#146356\] {
+  color: #92400E !important;
+}
+html[data-theme="amber"] .border-\[\#146356\] {
+  border-color: #B45309 !important;
+}
+html[data-theme="amber"] .bg-\[\#E2EFEA\],
+html[data-theme="amber"] .bg-\[\#E2EFEA\]\/85,
+html[data-theme="amber"] .bg-\[\#E2EFEA\]\/70 {
+  background-color: #FEF3C7 !important;
+}
+
+/* Dark Mode (Midnight Slate — keeps thermal receipts strictly white paper + black ink!) */
+html[data-theme="dark"],
+html[data-theme="dark"] body {
+  background-color: #0F172A;
+  color: #F1F5F9;
+  color-scheme: dark;
+}
+html[data-theme="dark"] header,
+html[data-theme="dark"] nav,
+html[data-theme="dark"] aside,
+html[data-theme="dark"] .bg-white,
+html[data-theme="dark"] .bg-white\/98,
+html[data-theme="dark"] .bg-white\/95,
+html[data-theme="dark"] .bg-white\/85,
+html[data-theme="dark"] .bg-white\/80 {
+  background-color: #1E293B !important;
+  color: #F1F5F9;
+}
+html[data-theme="dark"] .bg-\[\#F6F4EE\],
+html[data-theme="dark"] .bg-\[\#F8F6F1\],
+html[data-theme="dark"] .bg-\[\#F4F5F7\],
+html[data-theme="dark"] .bg-slate-50,
+html[data-theme="dark"] .bg-slate-50\/70,
+html[data-theme="dark"] .bg-slate-50\/60,
+html[data-theme="dark"] .bg-slate-100 {
+  background-color: #0F172A !important;
+}
+html[data-theme="dark"] .bg-\[\#E2EFEA\],
+html[data-theme="dark"] .bg-\[\#E2EFEA\]\/85,
+html[data-theme="dark"] .bg-\[\#E2EFEA\]\/70,
+html[data-theme="dark"] .bg-emerald-50,
+html[data-theme="dark"] .bg-emerald-50\/50,
+html[data-theme="dark"] .bg-emerald-50\/40,
+html[data-theme="dark"] .bg-emerald-50\/30 {
+  background-color: #134E4A !important;
+  color: #ECFDF5 !important;
+}
+html[data-theme="dark"] .bg-\[\#FBEAD6\],
+html[data-theme="dark"] .bg-\[\#FAF3E8\],
+html[data-theme="dark"] .bg-amber-50,
+html[data-theme="dark"] .bg-amber-50\/70,
+html[data-theme="dark"] .bg-amber-50\/50 {
+  background-color: #451A03 !important;
+  color: #FEF3C7 !important;
+}
+html[data-theme="dark"] .bg-rose-50,
+html[data-theme="dark"] .bg-rose-50\/70 {
+  background-color: #4C0519 !important;
+  color: #FFE4E6 !important;
+}
+html[data-theme="dark"] .text-slate-900,
+html[data-theme="dark"] .text-\[\#1C211E\],
+html[data-theme="dark"] .text-emerald-950,
+html[data-theme="dark"] .text-amber-950,
+html[data-theme="dark"] .text-rose-950 {
+  color: #F8FAFC !important;
+}
+html[data-theme="dark"] .text-slate-800,
+html[data-theme="dark"] .text-slate-700,
+html[data-theme="dark"] .text-\[\#2C423B\],
+html[data-theme="dark"] .text-\[\#4C5550\] {
+  color: #E2E8F0 !important;
+}
+html[data-theme="dark"] .text-slate-600,
+html[data-theme="dark"] .text-slate-500,
+html[data-theme="dark"] .text-\[\#5A625D\],
+html[data-theme="dark"] .text-\[\#50665E\],
+html[data-theme="dark"] .text-\[\#6E7771\] {
+  color: #CBD5E1 !important;
+}
+html[data-theme="dark"] .text-emerald-800,
+html[data-theme="dark"] .text-emerald-700,
+html[data-theme="dark"] .text-\[\#146356\] {
+  color: #5EEAD4 !important;
+}
+html[data-theme="dark"] .text-amber-900,
+html[data-theme="dark"] .text-amber-800,
+html[data-theme="dark"] .text-\[\#8E5615\] {
+  color: #FCD34D !important;
+}
+html[data-theme="dark"] .text-rose-800,
+html[data-theme="dark"] .text-rose-700 {
+  color: #FDA4AF !important;
+}
+html[data-theme="dark"] .border-slate-200,
+html[data-theme="dark"] .border-slate-100,
+html[data-theme="dark"] .border-\[\#E5E2D9\],
+html[data-theme="dark"] .border-\[\#E8E4DA\],
+html[data-theme="dark"] .border-\[\#DDD9CF\],
+html[data-theme="dark"] .border-\[\#C9C6BC\],
+html[data-theme="dark"] .border-\[\#C5DDD4\],
+html[data-theme="dark"] .border-\[\#B8D2C8\] {
+  border-color: #334155 !important;
+}
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+  background-color: #0F172A !important;
+  color: #F8FAFC !important;
+  border-color: #475569 !important;
+}
+html[data-theme="dark"] .bg-\[\#146356\] {
+  background-color: #0D9488 !important;
+  color: #FFFFFF !important;
+}
+/* Protect Thermal Receipt preview & print paper — ALWAYS crisp black-on-white! */
+html[data-theme="dark"] .thermal-paper,
+html[data-theme="dark"] .thermal-paper *,
+html[data-theme="dark"] #printable-thermal-receipt,
+html[data-theme="dark"] #printable-thermal-receipt * {
+  color: #000000 !important;
+}
+html[data-theme="dark"] .thermal-paper,
+html[data-theme="dark"] #printable-thermal-receipt {
+  background-color: #FFFFFF !important;
+}
+html[data-theme="dark"] .thermal-paper .bg-black,
+html[data-theme="dark"] .thermal-paper .bg-black *,
+html[data-theme="dark"] #printable-thermal-receipt .bg-black,
+html[data-theme="dark"] #printable-thermal-receipt .bg-black * {
+  background-color: #000000 !important;
+  color: #FFFFFF !important;
+}
+
+
