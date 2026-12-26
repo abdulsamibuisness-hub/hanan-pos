@@ -20,6 +20,9 @@ interface SidebarProps {
   open: boolean
   activeTab: TabId
   isOwner: boolean
+  canAccessTransfers?: boolean
+  canAccessDadaAbu?: boolean
+  canAccessComplaints?: boolean
   pinUnlocked: boolean
   userName: string
   userEmail: string
@@ -41,6 +44,9 @@ export function Sidebar({
   open,
   activeTab,
   isOwner,
+  canAccessTransfers = false,
+  canAccessDadaAbu = false,
+  canAccessComplaints = false,
   pinUnlocked,
   userName,
   userEmail,
@@ -57,7 +63,7 @@ export function Sidebar({
     label: string
     sub?: string
     icon: typeof ShoppingCart
-    ownerOnly?: boolean
+    visible?: boolean
     pinProtected?: boolean
     badge?: number
     badgeTone?: string
@@ -70,7 +76,7 @@ export function Sidebar({
       label: 'Owner Dashboard',
       sub: 'Sales, Profit & 150k Target',
       icon: LayoutDashboard,
-      ownerOnly: true,
+      visible: isOwner,
       pinProtected: true,
     },
     {
@@ -78,19 +84,21 @@ export function Sidebar({
       label: 'Stock Transfer',
       sub: 'Main / Godown / Branch 2',
       icon: ArrowLeftRight,
+      visible: isOwner || canAccessTransfers,
     },
     {
       id: 'dada_abu',
       label: 'Dada Abu Khata',
       sub: 'Thu Weekly Settlement',
       icon: BookOpen,
-      ownerOnly: true,
+      visible: isOwner || canAccessDadaAbu,
     },
     {
       id: 'complaints',
       label: 'Breakage & Complaints',
       sub: 'Lahore / Company Flow',
       icon: Wrench,
+      visible: isOwner || canAccessComplaints,
       badge: badges.pendingComplaints,
       badgeTone: 'bg-rose-600 text-white',
     },
@@ -99,21 +107,21 @@ export function Sidebar({
       label: 'Outside Market Khata',
       sub: 'Udhaar & True Profit',
       icon: Store,
-      ownerOnly: true,
+      visible: isOwner,
     },
     {
       id: 'trash',
       label: 'Cancelled / Trash',
       sub: 'Soft-deleted bills & items',
       icon: Trash2,
-      ownerOnly: true,
+      visible: isOwner,
       badge: badges.trashCount,
       badgeTone: 'bg-slate-600 text-white',
     },
     { id: 'settings', label: 'Settings & Backup', icon: Settings },
   ]
 
-  const visibleItems = navItems.filter((item) => !item.ownerOnly || isOwner)
+  const visibleItems = navItems.filter((item) => item.visible !== false)
 
   if (!open) return null
 

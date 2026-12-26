@@ -38,13 +38,25 @@ import type {
   ShopSettings,
 } from '../types'
 
+export interface StaffHistoryDay {
+  dateKey: string
+  label: string
+  bills: number
+  sales: number
+  commission: number
+  earning: number
+}
+
 interface StaffPersonalEarnings {
+  todaySales: number
+  todayBills: number
   todayCommission: number
   monthSales: number
   targetPct: number
   targetAchieved: boolean
   targetBonus: number
   totalEarning: number
+  history: StaffHistoryDay[]
 }
 
 interface RegisterTabProps {
@@ -142,11 +154,20 @@ export function RegisterTab({
   const [editingNameId, setEditingNameId] = useState<string | null>(null)
   const [expandedWarrantyId, setExpandedWarrantyId] = useState<string | null>(null)
   const [paidInput, setPaidInput] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyDays, setHistoryDays] = useState<6 | 7 | 14>(6)
 
   const desktopReceiptRef = useRef<HTMLDivElement>(null)
   const mobileReceiptRef = useRef<HTMLDivElement>(null)
 
   const activeCatalog = useMemo(() => catalog.filter((i) => !i.deletedAt), [catalog])
+  const photoMap = useMemo(() => {
+    const m = new Map<string, boolean>()
+    for (const i of activeCatalog) {
+      if (i.hasPhoto) m.set(i.id, true)
+    }
+    return m
+  }, [activeCatalog])
 
   const categories = useMemo(
     () => ['All', ...Array.from(new Set(activeCatalog.map((i) => i.category)))],
@@ -345,6 +366,15 @@ export function RegisterTab({
                                 >
                                   {item.name}
                                 </button>
+                                {item.itemId && (item.hasPhoto || photoMap.has(item.itemId)) && (
+                                  <LazyPhotoPreview
+                                    size="xs"
+                                    itemId={item.itemId}
+                                    itemName={item.name}
+                                    hasPhoto
+                                    allowCloud={allowCloudPhoto}
+                                  />
+                                )}
                                 {hasActiveWarranty && (
                                   <button
                                     type="button"
@@ -786,7 +816,7 @@ export function RegisterTab({
     <div className="mx-auto w-full max-w-7xl lg:grid lg:h-[calc(100vh-64px)] lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-5 lg:px-5 lg:py-4 xl:grid-cols-[minmax(0,1fr)_430px]">
       {/* Left Column: Catalog matching Screenshot 4 */}
       <div className="flex min-h-0 min-w-0 flex-col px-4 pt-3 pb-36 lg:p-0">
-        {/* Staff Personal Commission & 150k Target Summary (ONLY their own stats!) */}
+        {/* Staff Personal Commission, 150k Target & My History (ONLY their own stats!) */}
         {isStaff && staffEarnings && (
           <div className="mb-3 rounded-2xl border border-[#C5DDD4] bg-[#E2EFEA]/85 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -797,6 +827,10 @@ export function RegisterTab({
                 <div className="tabular-nums text-sm font-extrabold text-[#146356]">
                   {formatRs(staffEarnings.todayCommission)}
                 </div>
+                <div className="text-[10px] font-semibold text-[#50665E]">
+                  {staffEarnings.todayBills} bill{staffEarnings.todayBills === 1 ? '' : 's'} • Sale{' '}
+                  {formatRs(staffEarnings.todaySales)}
+                </div>
               </div>
               <div className="text-right">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-[#50665E]">
@@ -805,6 +839,13 @@ export function RegisterTab({
                 <div className="tabular-nums text-sm font-extrabold text-[#1C211E]">
                   {formatRs(staffEarnings.totalEarning)}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen((prev) => !prev)}
+                  className="mt-1 inline-flex items-center gap-1 rounded-lg bg-white px-2 py-0.5 text-[10px] font-bold text-[#146356] ring-1 ring-[#B8D2C8] transition hover:bg-[#F6F4EE]"
+                >
+                  {historyOpen ? 'Hide History' : 'My History'}
+                </button>
               </div>
             </div>
             <div className="mt-2">
@@ -828,6 +869,62 @@ export function RegisterTab({
                 />
               </div>
             </div>
+
+            {historyOpen && (
+              <div className="mt-3 rounded-xl border border-[#C5DDD4] bg-white p-2.5">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-extrabold text-[#1C211E]">
+                    My History (PKT Days)
+                  </span>
+                  <div className="flex gap-1">
+                    {([6, 7, 14] as const).map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setHistoryDays(d)}
+                        className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${
+                          historyDays === d
+                            ? 'bg-[#146356] text-white'
+                            : 'bg-[#F6F4EE] text-[#4C5550]'
+                        }`}
+                      >
+                        {d}d
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="max-h-48 overflow-y-auto">
+                  <table className="w-full text-left text-[10.5px]">
+                    <thead className="sticky top-0 bg-white text-[9.5px] font-bold uppercase text-slate-500">
+                      <tr className="border-b border-slate-100">
+                        <th className="py-1">Date</th>
+                        <th className="py-1 text-center">Bills</th>
+                        <th className="py-1 text-right">Sales</th>
+                        <th className="py-1 text-right">Comm.</th>
+                        <th className="py-1 text-right">Earning</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {staffEarnings.history.slice(0, historyDays).map((day) => (
+                        <tr key={day.dateKey}>
+                          <td className="py-1.5 font-bold text-slate-800">{day.label}</td>
+                          <td className="tabular-nums py-1.5 text-center text-slate-600">{day.bills}</td>
+                          <td className="tabular-nums py-1.5 text-right font-semibold text-slate-800">
+                            {formatRs(day.sales)}
+                          </td>
+                          <td className="tabular-nums py-1.5 text-right font-semibold text-[#146356]">
+                            {formatRs(day.commission)}
+                          </td>
+                          <td className="tabular-nums py-1.5 text-right font-extrabold text-[#1C211E]">
+                            {formatRs(day.earning)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1140,6 +1237,8 @@ export function RegisterTab({
       />
       <OutsideItemModal
         open={outsideOpen}
+        salesmen={settings.salesmen}
+        defaultSalesman={salesman}
         onClose={() => setOutsideOpen(false)}
         onSubmit={(payload) => {
           onAddOutsideItem?.(payload)

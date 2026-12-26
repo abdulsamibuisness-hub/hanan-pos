@@ -3,6 +3,7 @@ import {
   Clock,
   ReceiptText,
   Search,
+  Target,
   TrendingUp,
   User,
   Wallet,
@@ -14,10 +15,23 @@ import { ReceiptPreviewModal } from '../components/modals/ReceiptPreviewModal'
 import { formatDateTime, formatRs, isSameLocalDay } from '../lib/format'
 import type { Receipt, ShopSettings } from '../types'
 
+interface StaffEarningsSummary {
+  todayCommission: number
+  monthSales: number
+  targetPct: number
+  targetAchieved: boolean
+  targetBonus: number
+  totalEarning: number
+}
+
 interface ReceiptsTabProps {
   receipts: Receipt[]
   settings: ShopSettings
   isOwner?: boolean
+  isStaff?: boolean
+  staffUid?: string
+  staffSalesmanName?: string
+  staffEarnings?: StaffEarningsSummary | null
   isCloudSynced?: boolean
   pendingApprovalCount?: number
   onOpenApprovals?: () => void
@@ -33,6 +47,10 @@ export function ReceiptsTab({
   receipts,
   settings,
   isOwner = false,
+  isStaff = false,
+  staffUid,
+  staffSalesmanName,
+  staffEarnings = null,
   isCloudSynced = false,
   pendingApprovalCount = 0,
   onOpenApprovals,
@@ -45,7 +63,21 @@ export function ReceiptsTab({
   const [filter, setFilter] = useState<HistoryFilter>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
-  const activeReceipts = useMemo(() => receipts.filter((r) => !r.deletedAt), [receipts])
+  // Strict UI-level isolation: staff can ONLY see their own receipts!
+  const activeReceipts = useMemo(() => {
+    const nonDeleted = receipts.filter((r) => !r.deletedAt)
+    if (!isStaff) return nonDeleted
+    const myName = (staffSalesmanName || '').trim().toLowerCase()
+    return nonDeleted.filter((r) => {
+      if (staffUid && r.createdByUid) {
+        return r.createdByUid === staffUid
+      }
+      if (myName) {
+        return (r.salesman || '').trim().toLowerCase() === myName
+      }
+      return false
+    })
+  }, [receipts, isStaff, staffUid, staffSalesmanName])
 
   const selectedReceipt = useMemo(
     () => activeReceipts.find((r) => r.id === selectedId) ?? null,
@@ -54,21 +86,32 @@ export function ReceiptsTab({
 
   const todayStats = useMemo(() => {
     const now = Date.now()
-    const todayBills = activeReceipts.filter((r) => isSameLocalDay(r.createdAt, now))
+    const todayBills = activeReceipts.filter(
+      (r) =>
+        isSameLocalDay(r.createdAt, now) &&
+        (!isStaff || (r.status !== 'Rejected' && r.status !== 'Pending Approval')),
+    )
     const sales = todayBills.reduce((s, r) => s + r.total, 0)
     const count = todayBills.length
     const avg = count > 0 ? Math.round(sales / count) : 0
     const byMap = new Map<string, { name: string; sales: number; count: number }>()
-    for (const r of todayBills) {
-      const key = r.salesman || 'Staff'
-      const cur = byMap.get(key) || { name: key, sales: 0, count: 0 }
-      cur.sales += r.total
-      cur.count += 1
-      byMap.set(key, cur)
+    if (!isStaff) {
+      for (const r of todayBills) {
+        const key = r.salesman || 'Staff'
+        const cur = byMap.get(key) || { name: key, sales: 0, count: 0 }
+        cur.sales += r.total
+        cur.count += 1
+        byMap.set(key, cur)
+      }
     }
     const bySalesman = Array.from(byMap.values()).sort((a, b) => b.sales - a.sales)
     return { sales, count, avg, bySalesman }
-  }, [activeReceipts])
+  }, [activeReceipts, isStaff])
+
+  const visiblePendingCount = useMemo(
+    () => activeReceipts.filter((r) => r.status === 'Pending Approval').length,
+    [activeReceipts],
+  )
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -96,16 +139,18 @@ export function ReceiptsTab({
     <div className="mx-auto w-full max-w-4xl px-4 pt-3 pb-24 lg:px-6 lg:py-5">
       <div>
         <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
-          Receipts & Daily Summary
+          {isStaff ? 'My Receipts & Daily Summary' : 'Receipts & Daily Summary'}
         </h2>
         <p className="text-xs text-slate-500">
-          {isCloudSynced
-            ? 'Synced live with Firebase Firestore • Tap any receipt to reprint or re-share'
-            : 'Stored offline on this device • Tap any receipt to reprint or re-share'}
+          {isStaff
+            ? `Showing ONLY ${staffSalesmanName || 'your'} receipts (Pakistan time reset)`
+            : isCloudSynced
+              ? 'Synced live with Firebase Firestore • Tap any receipt to reprint or re-share'
+              : 'Stored offline on this device • Tap any receipt to reprint or re-share'}
         </p>
       </div>
 
-      {onOpenApprovals && pendingApprovalCount > 0 && (
+      {isOwner && onOpenApprovals && pendingApprovalCount > 0 && (
         <button
           type="button"
           onClick={onOpenApprovals}
@@ -130,7 +175,7 @@ export function ReceiptsTab({
         <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-3.5">
           <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500 sm:text-[10.5px]">
             <Wallet className="h-3 w-3 shrink-0 text-teal-700 sm:h-3.5 sm:w-3.5" />
-            <span className="whitespace-nowrap">Today</span>
+            <span className="whitespace-nowrap">{isStaff ? 'My Today' : 'Today'}</span>
           </div>
           <div className="tabular-nums mt-1.5 text-[13.5px] font-extrabold tracking-tight text-slate-900 sm:mt-2 sm:text-xl">
             {formatRs(todayStats.sales)}
@@ -158,8 +203,53 @@ export function ReceiptsTab({
         </div>
       </div>
 
-      {/* Live Salesman-wise Breakdown */}
-      {todayStats.bySalesman.length > 0 && (
+      {/* Staff Personal Commission & 150k Target inside Receipts Tab */}
+      {isStaff && staffEarnings && (
+        <div className="mt-3 rounded-2xl border border-[#C5DDD4] bg-[#E2EFEA]/85 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#50665E]">
+                My Commission Today
+              </div>
+              <div className="tabular-nums text-sm font-extrabold text-[#146356]">
+                {formatRs(staffEarnings.todayCommission)}
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#50665E]">
+                Total Earning
+              </div>
+              <div className="tabular-nums text-sm font-extrabold text-[#1C211E]">
+                {formatRs(staffEarnings.totalEarning)}
+              </div>
+            </div>
+          </div>
+          <div className="mt-2">
+            <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-[#2C423B]">
+              <span className="inline-flex items-center gap-1">
+                <Target className="h-3 w-3 text-[#146356]" />
+                150k Target: {formatRs(staffEarnings.monthSales)} ({staffEarnings.targetPct}%)
+              </span>
+              <span>
+                {staffEarnings.targetAchieved
+                  ? `+${formatRs(staffEarnings.targetBonus)} Bonus!`
+                  : 'Bonus: Rs. 1,500'}
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-white/80">
+              <div
+                style={{ width: `${staffEarnings.targetPct}%` }}
+                className={`h-full rounded-full ${
+                  staffEarnings.targetAchieved ? 'bg-emerald-600' : 'bg-[#146356]'
+                }`}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Live Salesman-wise Breakdown — OWNER ONLY */}
+      {!isStaff && todayStats.bySalesman.length > 0 && (
         <div className="mt-3">
           <div className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
             Today by Salesman
@@ -194,7 +284,7 @@ export function ReceiptsTab({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search invoice #, salesman, or item..."
+            placeholder={isStaff ? 'Search my invoice # or item...' : 'Search invoice #, salesman, or item...'}
             aria-label="Search receipts"
             className="h-11 w-full rounded-2xl border border-slate-200 bg-white pr-9 pl-10 text-sm font-medium text-slate-900 shadow-2xs placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
           />
@@ -215,7 +305,7 @@ export function ReceiptsTab({
             [
               { id: 'all', label: `All (${activeReceipts.length})` },
               { id: 'today', label: `Today (${todayStats.count})` },
-              { id: 'pending', label: `Pending (${pendingApprovalCount})` },
+              { id: 'pending', label: `Pending (${isStaff ? visiblePendingCount : pendingApprovalCount})` },
               { id: 'printed', label: 'Printed' },
               { id: 'shared', label: 'Shared' },
             ] as { id: HistoryFilter; label: string }[]

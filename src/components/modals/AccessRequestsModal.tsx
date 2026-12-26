@@ -19,12 +19,13 @@ const PERMISSION_OPTIONS: {
   hint: string
 }[] = [
   { key: 'canDirectPrint', label: 'Direct Print', hint: 'Print without approval' },
-  { key: 'canAddItems', label: 'Add Items', hint: 'Add new items to catalog' },
-  { key: 'canEditItems', label: 'Edit Items', hint: 'Edit item price/name' },
-  { key: 'canDeleteItems', label: 'Delete Items', hint: 'Delete from catalog' },
+  { key: 'canManageProducts', label: 'Manage Products', hint: 'Add / Edit / Delete / Bulk Import' },
+  { key: 'canAccessComplaints', label: 'Breakage & Complaints', hint: 'Complaints module access' },
+  { key: 'canPrintChaiSlip', label: 'Chai ki Parchi', hint: 'Print tea slip' },
+  { key: 'canAccessTransfers', label: 'Stock Transfer', hint: 'Main / Godown / Branch 2' },
+  { key: 'canAccessDadaAbu', label: 'Dada Abu Khata', hint: 'Weekly Khata access' },
   { key: 'canShareReceipts', label: 'Share Bill', hint: 'WhatsApp share' },
-  { key: 'canEditSettings', label: 'Edit Settings', hint: 'Shop, logo, printer settings' },
-  { key: 'canPrintChaiSlip', label: 'Chai ki Parchi', hint: 'Print tea slip (Owner default)' },
+  { key: 'canEditSettings', label: 'Edit Settings', hint: 'Shop name, logo, font' },
 ]
 
 export function AccessRequestsModal({
@@ -49,12 +50,22 @@ export function AccessRequestsModal({
   const togglePerm = (uid: string, key: keyof StaffPermissions) => {
     setDraftPerms((prev) => {
       const current = prev[uid] ?? { ...DEFAULT_STAFF_PERMISSIONS }
+      const nextVal = !current[key]
       return {
         ...prev,
-        [uid]: {
-          ...current,
-          [key]: !current[key],
-        },
+        [uid]:
+          key === 'canManageProducts'
+            ? {
+                ...current,
+                canManageProducts: nextVal,
+                canAddItems: nextVal,
+                canEditItems: nextVal,
+                canDeleteItems: nextVal,
+              }
+            : {
+                ...current,
+                [key]: nextVal,
+              },
       }
     })
   }

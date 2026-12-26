@@ -30,35 +30,52 @@ import { db, handleFirestoreError, OWNER_EMAIL, OperationType } from './firebase
 
 export const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
   canDirectPrint: false,
+  canManageProducts: false,
   canAddItems: false,
   canEditItems: false,
   canDeleteItems: false,
   canShareReceipts: true,
   canEditSettings: false,
   canPrintChaiSlip: false,
+  canAccessComplaints: false,
+  canAccessTransfers: false,
+  canAccessDadaAbu: false,
 }
 
 export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
   canDirectPrint: true,
+  canManageProducts: true,
   canAddItems: true,
   canEditItems: true,
   canDeleteItems: true,
   canShareReceipts: true,
   canEditSettings: true,
   canPrintChaiSlip: true,
+  canAccessComplaints: true,
+  canAccessTransfers: true,
+  canAccessDadaAbu: true,
 }
 
 export function normalizeStaffPermissions(
   raw?: Partial<StaffPermissions> | null,
 ): StaffPermissions {
+  const manage =
+    raw?.canManageProducts === true ||
+    raw?.canAddItems === true ||
+    raw?.canEditItems === true ||
+    raw?.canDeleteItems === true
   return {
     canDirectPrint: raw?.canDirectPrint === true,
-    canAddItems: raw?.canAddItems === true,
-    canEditItems: raw?.canEditItems === true,
-    canDeleteItems: raw?.canDeleteItems === true,
+    canManageProducts: manage,
+    canAddItems: raw?.canManageProducts === true || raw?.canAddItems === true,
+    canEditItems: raw?.canManageProducts === true || raw?.canEditItems === true,
+    canDeleteItems: raw?.canManageProducts === true || raw?.canDeleteItems === true,
     canShareReceipts: raw?.canShareReceipts !== false,
     canEditSettings: raw?.canEditSettings === true,
     canPrintChaiSlip: raw?.canPrintChaiSlip === true,
+    canAccessComplaints: raw?.canAccessComplaints === true,
+    canAccessTransfers: raw?.canAccessTransfers === true,
+    canAccessDadaAbu: raw?.canAccessDadaAbu === true,
   }
 }
 
@@ -188,7 +205,7 @@ export async function upsertCloudItem(
 ): Promise<void> {
   const path = `items/${item.id}`
   const ref = doc(db, 'items', item.id)
-  const buildFields = (createdByUid: string) =>
+  const buildFields = (createdByUid: string, preserveDeletedAt?: unknown) =>
     cleanUndefined({
       id: item.id,
       barcode: item.barcode ? item.barcode.slice(0, 80) : undefined,
@@ -214,9 +231,17 @@ export async function upsertCloudItem(
           : undefined,
       hasPhoto: item.hasPhoto ? true : undefined,
       photoUpdatedAt: item.photoUpdatedAt ? Math.round(item.photoUpdatedAt) : undefined,
-      deletedAt: item.deletedAt ? Math.round(item.deletedAt) : null,
+      deletedAt:
+        item.deletedAt !== undefined
+          ? item.deletedAt
+            ? Math.round(item.deletedAt)
+            : null
+          : preserveDeletedAt !== undefined
+            ? preserveDeletedAt
+            : undefined,
       deletedBy: item.deletedBy ? item.deletedBy.slice(0, 80) : undefined,
       createdByUid,
+      createdAt: item.createdAt ? Math.round(item.createdAt) : Date.now(),
       updatedAt: Date.now(),
     })
 
@@ -225,7 +250,7 @@ export async function upsertCloudItem(
       const existing = await getDoc(ref)
       if (existing.exists()) {
         const current = existing.data()
-        await setDoc(ref, buildFields(current.createdByUid || actorUid))
+        await setDoc(ref, buildFields(current.createdByUid || actorUid, current.deletedAt))
         return
       }
     }
@@ -437,16 +462,21 @@ export async function createCloudReceipt(receipt: Receipt, uid: string): Promise
             name: i.name.slice(0, 200),
             price: Math.max(0, Math.round(i.price)),
             purchaseCost:
-              typeof i.purchaseCost === 'number' && Number.isFinite(i.purchaseCost)
-                ? Math.max(0, Math.round(i.purchaseCost))
-                : undefined,
+              i.purchaseCost === null
+                ? null
+                : typeof i.purchaseCost === 'number' && Number.isFinite(i.purchaseCost)
+                  ? Math.max(0, Math.round(i.purchaseCost))
+                  : undefined,
             qty: Math.max(1, Math.round(i.qty)),
             showWarranty: i.showWarranty ? true : undefined,
             warranty:
               i.showWarranty && i.warranty?.trim() ? i.warranty.trim().slice(0, 160) : undefined,
+            hasPhoto: i.hasPhoto ? true : undefined,
             isOutsideItem: i.isOutsideItem ? true : undefined,
             outsideShopkeeper: i.outsideShopkeeper ? i.outsideShopkeeper.slice(0, 80) : undefined,
             outsidePaymentMode: i.outsidePaymentMode,
+            outsideBroughtBy: i.outsideBroughtBy ? i.outsideBroughtBy.slice(0, 80) : undefined,
+            outsideReason: i.outsideReason ? i.outsideReason.slice(0, 200) : undefined,
           }),
         ),
         subtotal,
@@ -557,15 +587,20 @@ export async function upsertCloudHeldBill(bill: HeldBill, uid: string): Promise<
             name: i.name.slice(0, 200),
             price: Math.max(0, Math.round(Number(i.price) || 0)),
             purchaseCost:
-              typeof i.purchaseCost === 'number' && Number.isFinite(i.purchaseCost)
-                ? Math.max(0, Math.round(i.purchaseCost))
-                : undefined,
+              i.purchaseCost === null
+                ? null
+                : typeof i.purchaseCost === 'number' && Number.isFinite(i.purchaseCost)
+                  ? Math.max(0, Math.round(i.purchaseCost))
+                  : undefined,
             qty: Math.max(1, Math.round(Number(i.qty) || 1)),
             showWarranty: i.showWarranty ? true : undefined,
             warranty: i.warranty ? i.warranty.slice(0, 160) : undefined,
+            hasPhoto: i.hasPhoto ? true : undefined,
             isOutsideItem: i.isOutsideItem ? true : undefined,
             outsideShopkeeper: i.outsideShopkeeper ? i.outsideShopkeeper.slice(0, 80) : undefined,
             outsidePaymentMode: i.outsidePaymentMode,
+            outsideBroughtBy: i.outsideBroughtBy ? i.outsideBroughtBy.slice(0, 80) : undefined,
+            outsideReason: i.outsideReason ? i.outsideReason.slice(0, 200) : undefined,
           }),
         ),
         paymentMethod: bill.paymentMethod,

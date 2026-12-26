@@ -5,32 +5,45 @@ import { formatRs, sanitizeNumberInput } from '../../lib/format'
 export interface OutsideItemPayload {
   name: string
   salePrice: number
-  purchaseCost: number
+  purchaseCost: number | null
   qty: number
   paymentMode: 'Cash' | 'Udhaar'
   shopkeeper: string
+  broughtBy: string
+  reason: string
 }
 
 interface OutsideItemModalProps {
   open: boolean
+  salesmen: string[]
+  defaultSalesman: string
   onClose: () => void
   onSubmit: (payload: OutsideItemPayload) => void
 }
 
-export function OutsideItemModal({ open, onClose, onSubmit }: OutsideItemModalProps) {
+export function OutsideItemModal({
+  open,
+  salesmen,
+  defaultSalesman,
+  onClose,
+  onSubmit,
+}: OutsideItemModalProps) {
   const [name, setName] = useState('')
   const [salePrice, setSalePrice] = useState('')
   const [purchaseCost, setPurchaseCost] = useState('')
   const [qty, setQty] = useState('1')
   const [paymentMode, setPaymentMode] = useState<'Cash' | 'Udhaar'>('Cash')
   const [shopkeeper, setShopkeeper] = useState('')
+  const [broughtBy, setBroughtBy] = useState(defaultSalesman || salesmen[0] || '')
+  const [reason, setReason] = useState('')
 
   if (!open) return null
 
   const numSale = Math.max(0, Math.round(sanitizeNumberInput(salePrice)))
-  const numCost = Math.max(0, Math.round(sanitizeNumberInput(purchaseCost)))
+  const hasCost = purchaseCost.trim() !== ''
+  const numCost = hasCost ? Math.max(0, Math.round(sanitizeNumberInput(purchaseCost))) : null
   const numQty = Math.max(1, Math.round(sanitizeNumberInput(qty)) || 1)
-  const trueProfit = (numSale - numCost) * numQty
+  const trueProfit = numCost !== null ? (numSale - numCost) * numQty : null
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -43,6 +56,8 @@ export function OutsideItemModal({ open, onClose, onSubmit }: OutsideItemModalPr
       qty: numQty,
       paymentMode,
       shopkeeper: shopkeeper.trim() || 'Market Cash',
+      broughtBy: broughtBy || defaultSalesman || salesmen[0] || 'Staff',
+      reason: reason.trim(),
     })
     setName('')
     setSalePrice('')
@@ -50,6 +65,7 @@ export function OutsideItemModal({ open, onClose, onSubmit }: OutsideItemModalPr
     setQty('1')
     setPaymentMode('Cash')
     setShopkeeper('')
+    setReason('')
     onClose()
   }
 
@@ -62,7 +78,7 @@ export function OutsideItemModal({ open, onClose, onSubmit }: OutsideItemModalPr
         onSubmit={handleSubmit}
         role="dialog"
         aria-modal="true"
-        className="animate-slide-up flex max-h-[90vh] w-full max-w-md flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+        className="animate-slide-up flex max-h-[92vh] w-full max-w-md flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
@@ -73,7 +89,7 @@ export function OutsideItemModal({ open, onClose, onSubmit }: OutsideItemModalPr
             <div>
               <h2 className="text-base font-bold text-slate-900">+ Outside / Market Item</h2>
               <p className="text-xs text-slate-500">
-                Does not deduct own stock • Tracks true profit &amp; Cash/Udhaar
+                Cost optional — Owner can fill/update cost later
               </p>
             </div>
           </div>
@@ -87,7 +103,7 @@ export function OutsideItemModal({ open, onClose, onSubmit }: OutsideItemModalPr
           </button>
         </div>
 
-        <div className="flex-1 space-y-3.5 overflow-y-auto p-5">
+        <div className="flex-1 space-y-3 overflow-y-auto p-5">
           <div>
             <label htmlFor="out-name" className="mb-1 block text-xs font-semibold text-slate-600">
               Item Name *
@@ -123,17 +139,16 @@ export function OutsideItemModal({ open, onClose, onSubmit }: OutsideItemModalPr
             </div>
             <div>
               <label htmlFor="out-cost" className="mb-1 block text-xs font-semibold text-slate-600">
-                Purchase Cost *
+                Cost (optional)
               </label>
               <input
                 id="out-cost"
                 type="number"
                 inputMode="numeric"
                 min="0"
-                required
                 value={purchaseCost}
                 onChange={(e) => setPurchaseCost(e.target.value)}
-                placeholder="0"
+                placeholder="Later OK"
                 className="tabular-nums h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold focus:border-[#146356] focus:bg-white focus:outline-none"
               />
             </div>
@@ -149,6 +164,40 @@ export function OutsideItemModal({ open, onClose, onSubmit }: OutsideItemModalPr
                 value={qty}
                 onChange={(e) => setQty(e.target.value)}
                 className="tabular-nums h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold focus:border-[#146356] focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Brought By & Reason */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="out-brought" className="mb-1 block text-xs font-semibold text-slate-600">
+                Brought By (Salesman / Larka)
+              </label>
+              <select
+                id="out-brought"
+                value={broughtBy}
+                onChange={(e) => setBroughtBy(e.target.value)}
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none"
+              >
+                {Array.from(new Set([defaultSalesman, ...salesmen].filter(Boolean))).map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="out-reason" className="mb-1 block text-xs font-semibold text-slate-600">
+                Reason / Purpose (Maqsad)
+              </label>
+              <input
+                id="out-reason"
+                type="text"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Customer demand / Out of stock"
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium focus:border-[#146356] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -200,9 +249,19 @@ export function OutsideItemModal({ open, onClose, onSubmit }: OutsideItemModalPr
           {/* Live Profit Preview */}
           <div className="flex items-center justify-between rounded-2xl bg-[#E2EFEA] px-4 py-3 text-xs">
             <span className="font-semibold text-[#2C423B]">True Profit (Sale − Cost)</span>
-            <span className={`tabular-nums text-sm font-extrabold ${trueProfit >= 0 ? 'text-[#146356]' : 'text-rose-600'}`}>
-              {formatRs(trueProfit)}
-            </span>
+            {trueProfit === null ? (
+              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-900">
+                Cost Pending (update later)
+              </span>
+            ) : (
+              <span
+                className={`tabular-nums text-sm font-extrabold ${
+                  trueProfit >= 0 ? 'text-[#146356]' : 'text-rose-600'
+                }`}
+              >
+                {formatRs(trueProfit)}
+              </span>
+            )}
           </div>
         </div>
 

@@ -1,3 +1,5 @@
+export const PKT_TIMEZONE = 'Asia/Karachi'
+
 export function formatRs(amount: number): string {
   const rounded = Math.round(Number.isFinite(amount) ? amount : 0)
   const sign = rounded < 0 ? '-' : ''
@@ -8,6 +10,14 @@ export function formatRs(amount: number): string {
 export function formatAmountPlain(amount: number): string {
   const rounded = Math.round(Number.isFinite(amount) ? amount : 0)
   return rounded.toLocaleString('en-US')
+}
+
+export function formatCompactRs(amount: number): string {
+  const abs = Math.abs(amount)
+  const sign = amount < 0 ? '-' : ''
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(abs >= 10_000 ? 0 : 1).replace(/\.0$/, '')}k`
+  return `${sign}${Math.round(abs)}`
 }
 
 export function generateId(prefix = 'id'): string {
@@ -22,27 +32,50 @@ export function formatInvoiceNumber(prefix: string, seq: number): string {
 
 export function formatDateTime(timestamp: number): { date: string; time: string; full: string } {
   const d = new Date(timestamp)
-  const date = d.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  })
-  const time = d.toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-  })
-  return { date, time, full: `${date} • ${time}` }
+  try {
+    const date = d.toLocaleDateString('en-GB', {
+      timeZone: PKT_TIMEZONE,
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    })
+    const time = d.toLocaleTimeString('en-US', {
+      timeZone: PKT_TIMEZONE,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    })
+    return { date, time, full: `${date} • ${time}` }
+  } catch {
+    const date = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+    const time = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })
+    return { date, time, full: `${date} • ${time}` }
+  }
+}
+
+/** Returns YYYY-MM-DD in Pakistan Standard Time (Asia/Karachi, UTC+5). */
+export function getPktDateKey(timestamp: number): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: PKT_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(timestamp))
+  } catch {
+    const d = new Date(timestamp)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+}
+
+/** Start of day (00:00:00.000) in Pakistan Standard Time (UTC+5, no DST). */
+export function startOfPktDay(timestamp: number): number {
+  const key = getPktDateKey(timestamp)
+  return new Date(`${key}T00:00:00+05:00`).getTime()
 }
 
 export function isSameLocalDay(a: number, b: number): boolean {
-  const da = new Date(a)
-  const db = new Date(b)
-  return (
-    da.getFullYear() === db.getFullYear() &&
-    da.getMonth() === db.getMonth() &&
-    da.getDate() === db.getDate()
-  )
+  return getPktDateKey(a) === getPktDateKey(b)
 }
 
 export function sanitizeNumberInput(value: string): number {

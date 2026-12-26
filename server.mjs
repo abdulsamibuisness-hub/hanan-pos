@@ -36,9 +36,16 @@ createServer((req, res) => {
   }
 
   const ext = extname(filePath).toLowerCase()
+  const isManifest = urlPath === '/manifest.json'
+  const isSw = urlPath === '/sw.js'
+  const contentType = isManifest
+    ? 'application/manifest+json; charset=utf-8'
+    : MIME[ext] || 'application/octet-stream'
+  const cacheControl =
+    ext === '.html' || isManifest || isSw ? 'no-cache' : 'public, max-age=31536000, immutable'
   res.writeHead(200, {
-    'Content-Type': MIME[ext] || 'application/octet-stream',
-    'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+    'Content-Type': contentType,
+    'Cache-Control': cacheControl,
   })
   createReadStream(filePath).pipe(res)
 }).listen(PORT, '0.0.0.0', () => {

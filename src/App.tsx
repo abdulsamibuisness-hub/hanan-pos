@@ -4,6 +4,7 @@ import type { Unsubscribe } from 'firebase/firestore'
 import {
   Cloud,
   Coffee,
+  Download,
   Menu,
   Package,
   Printer,
@@ -67,7 +68,7 @@ import { ditherImageToMonochrome } from './lib/dithering'
 import { checkLanPrinterStatus, printRawBytesToLan, printViaLanOrFallback } from './lib/escpos'
 import { buildRasterEscPosFromNode } from './lib/escposRaster'
 import { auth, db, signInWithGooglePopup, signOutFirebase } from './lib/firebase'
-import { formatInvoiceNumber, generateId, isSameLocalDay } from './lib/format'
+import { formatInvoiceNumber, generateId, getPktDateKey, isSameLocalDay, startOfPktDay } from './lib/format'
 import {
   calcProfitCommission,
   calcTargetBonus,
@@ -81,6 +82,14 @@ import {
   saveStockTransfers,
   triggerFileDownload,
 } from './lib/modulesStore'
+import {
+  clearSavedFolder,
+  inspectSavedFolder,
+  pickAndSavePcFolder,
+  reconnectSavedFolder,
+  writeSilentBackupToFolder,
+  type FolderLinkStatus,
+} from './lib/pcFolderBackup'
 import { playApprovalChime, printReceiptFromComputer } from './lib/printWindow'
 import { shareReceiptImage } from './lib/receiptExport'
 import { DEFAULT_SETTINGS } from './lib/seedData'
@@ -99,7 +108,7 @@ import { DashboardTab } from './tabs/DashboardTab'
 import { ItemsTab } from './tabs/ItemsTab'
 import { OutsideKhataTab } from './tabs/OutsideKhataTab'
 import { ReceiptsTab } from './tabs/ReceiptsTab'
-import { RegisterTab } from './tabs/RegisterTab'
+import { RegisterTab, type StaffHistoryDay } from './tabs/RegisterTab'
 import { SettingsTab } from './tabs/SettingsTab'
 import { TransfersTab } from './tabs/TransfersTab'
 import { TrashTab } from './tabs/TrashTab'
@@ -206,6 +215,28 @@ export function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const toastTimerRef = useRef<number | null>(null)
 
+  // Installable PWA state
+  interface BeforeInstallPromptEvt extends Event {
+    prompt: () => Promise<void>
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+  }
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvt | null>(null)
+  const [isPwaInstalled, setIsPwaInstalled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    return (
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+    )
+  })
+
+  // Hybrid PC Folder Silent Auto-Save state (File System Access API)
+  const [folderStatus, setFolderStatus] = useState<FolderLinkStatus>('unsupported')
+  const [folderName, setFolderName] = useState<string | null>(null)
+  const [lastAutoSaveAt, setLastAutoSaveAt] = useState<number | null>(null)
+  const [isAutoSavingFolder, setIsAutoSavingFolder] = useState(false)
+  const folderHandleRef = useRef<FileSystemDirectoryHandle | null>(null)
+  const folderSaveTimerRef = useRef<number | null>(null)
+
   useEffect(() => {
     soundEnabledRef.current = soundEnabled
   }, [soundEnabled])
@@ -232,16 +263,56 @@ export function App() {
     [],
   )
 
+  // Listen for PWA beforeinstallprompt & appinstalled
+  useEffect(() => {
+    if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault()
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvt)
+    }
+    const onInstalled = () => {
+      setIsPwaInstalled(true)
+      setDeferredInstallPrompt(null)
+      showToast('Hanan POS installed as standalone app!', 'success')
+    }
+    window.addEventListener('beforeinstallprompt', onBeforeInstall)
+    window.addEventListener('appinstalled', onInstalled)
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall)
+      window.removeEventListener('appinstalled', onInstalled)
+    }
+  }, [showToast])
+
+  // Inspect saved PC backup folder handle on startup
+  useEffect(() => {
+    if (Capacitor.isNativePlatform()) return
+    void inspectSavedFolder().then((res) => {
+      setFolderStatus(res.status)
+      setFolderName(res.folderName)
+      folderHandleRef.current = res.handle
+    })
+  }, [])
+
   const isCloudMember = cloudRole === 'owner' || cloudRole === 'staff'
   const isOwnerCloud = cloudRole === 'owner'
   const isStaff = cloudRole === 'staff'
-  const canAddCatalog = cloudRole !== 'staff' || staffPermissions.canAddItems
-  const canEditCatalog = cloudRole !== 'staff' || staffPermissions.canEditItems
-  const canDeleteCatalog = cloudRole !== 'staff' || staffPermissions.canDeleteItems
+  const canManageProducts =
+    isOwnerCloud ||
+    staffPermissions.canManageProducts ||
+    staffPermissions.canAddItems ||
+    staffPermissions.canEditItems ||
+    staffPermissions.canDeleteItems
+  const canAddCatalog = isOwnerCloud || staffPermissions.canManageProducts || staffPermissions.canAddItems
+  const canEditCatalog = isOwnerCloud || staffPermissions.canManageProducts || staffPermissions.canEditItems
+  const canDeleteCatalog = isOwnerCloud || staffPermissions.canManageProducts || staffPermissions.canDeleteItems
   const canShareBill = cloudRole !== 'staff' || staffPermissions.canShareReceipts
   const canEditSettings = cloudRole !== 'staff' || staffPermissions.canEditSettings
   const canPrintChaiSlip = isOwnerCloud || (isStaff && staffPermissions.canPrintChaiSlip)
+  const canAccessComplaints = isOwnerCloud || (isStaff && staffPermissions.canAccessComplaints)
+  const canAccessTransfers = isOwnerCloud || (isStaff && staffPermissions.canAccessTransfers)
+  const canAccessDadaAbu = isOwnerCloud || (isStaff && staffPermissions.canAccessDadaAbu)
   const staffNeedsApproval = cloudRole === 'staff' && !staffPermissions.canDirectPrint
+  void canManageProducts
 
   // STRICT AUTH GATE: Only hydrate offline shop data AFTER verified Active login!
   useEffect(() => {
@@ -463,32 +534,6 @@ export function App() {
         }),
       )
 
-      // Live module sync (fails gracefully offline/before rules deploy)
-      unsubs.push(
-        onSnapshot(
-          collection(db, 'stock_transfers'),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as StockTransfer)
-              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-            if (list.length > 0) setStockTransfers(list)
-          },
-          () => {},
-        ),
-      )
-      unsubs.push(
-        onSnapshot(
-          collection(db, 'complaints'),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as Complaint)
-              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-            if (list.length > 0) setComplaints(list)
-          },
-          () => {},
-        ),
-      )
-
       if (ownerFlag) {
         unsubs.push(subscribeStaffInvites((invites) => setStaffInvites(invites)))
         unsubs.push(
@@ -499,30 +544,6 @@ export function App() {
                 .map((d) => d.data() as OutsideEntry)
                 .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
               if (list.length > 0) setOutsideEntries(list)
-            },
-            () => {},
-          ),
-        )
-        unsubs.push(
-          onSnapshot(
-            collection(db, 'dada_abu_entries'),
-            (snap) => {
-              const list = snap.docs
-                .map((d) => d.data() as DadaAbuEntry)
-                .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-              setDadaAbuEntries(list)
-            },
-            () => {},
-          ),
-        )
-        unsubs.push(
-          onSnapshot(
-            collection(db, 'dada_abu_settlements'),
-            (snap) => {
-              const list = snap.docs
-                .map((d) => d.data() as DadaAbuWeekSettlement)
-                .sort((a, b) => (b.settledAt || 0) - (a.settledAt || 0))
-              if (list.length > 0) setDadaAbuSettlements(list)
             },
             () => {},
           ),
@@ -554,6 +575,83 @@ export function App() {
       unsubAuth()
     }
   }, [showToast, authRefreshTick])
+
+  // Reactive permission-gated module listeners (zero unauthorized reads, instant live unlock)
+  useEffect(() => {
+    if (!isCloudMember) {
+      setStockTransfers([])
+      setComplaints([])
+      setDadaAbuEntries([])
+      setDadaAbuSettlements([])
+      setOutsideEntries([])
+      return
+    }
+    const modUnsubs: Unsubscribe[] = []
+    if (canAccessTransfers) {
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'stock_transfers'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as StockTransfer)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            setStockTransfers(list)
+          },
+          () => {},
+        ),
+      )
+    } else {
+      setStockTransfers([])
+    }
+    if (canAccessComplaints) {
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'complaints'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as Complaint)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            setComplaints(list)
+          },
+          () => {},
+        ),
+      )
+    } else {
+      setComplaints([])
+    }
+    if (canAccessDadaAbu) {
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'dada_abu_entries'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as DadaAbuEntry)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            setDadaAbuEntries(list)
+          },
+          () => {},
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'dada_abu_settlements'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as DadaAbuWeekSettlement)
+              .sort((a, b) => (b.settledAt || 0) - (a.settledAt || 0))
+            setDadaAbuSettlements(list)
+          },
+          () => {},
+        ),
+      )
+    } else {
+      setDadaAbuEntries([])
+      setDadaAbuSettlements([])
+    }
+    return () => {
+      for (const u of modUnsubs) u()
+    }
+  }, [isCloudMember, canAccessTransfers, canAccessComplaints, canAccessDadaAbu])
 
   // Persist changes to IndexedDB + localStorage (offline cache)
   useEffect(() => {
@@ -1029,6 +1127,7 @@ export function App() {
           purchaseCost: item.purchaseCost,
           qty: 1,
           warranty: item.warranty,
+          hasPhoto: item.hasPhoto,
           showWarranty: false,
         },
       ])
@@ -1050,6 +1149,8 @@ export function App() {
           isOutsideItem: true,
           outsideShopkeeper: payload.shopkeeper,
           outsidePaymentMode: payload.paymentMode,
+          outsideBroughtBy: payload.broughtBy,
+          outsideReason: payload.reason,
           showWarranty: false,
         },
       ])
@@ -1080,6 +1181,7 @@ export function App() {
             category: saveOptions.categoriesById[cartItem.id] || saveOptions.defaultCategory || 'Crockery',
             sku: `BK-${String(now).slice(-4)}-${savedCount + 1}`,
             price: cartItem.price,
+            createdAt: now,
             updatedAt: now + savedCount,
           }
           savedCount++
@@ -1113,15 +1215,17 @@ export function App() {
       let createdCatalogId: string | undefined
       if (payload.saveToCatalog) {
         if (!canAddCatalog) {
-          showToast('Added to bill (Owner has not enabled Add Items for this account).', 'info')
+          showToast('Added to bill (Owner has not enabled Manage Products for this account).', 'info')
         } else {
+          const now = Date.now()
           const newItem: CatalogItem = {
             id: generateId('itm'),
             name: payload.name,
             price: payload.price,
             category: payload.category,
-            sku: `QK-${Date.now().toString().slice(-4)}`,
-            updatedAt: Date.now(),
+            sku: `QK-${now.toString().slice(-4)}`,
+            createdAt: now,
+            updatedAt: now,
           }
           createdCatalogId = newItem.id
           setCatalog((prev) => [newItem, ...prev])
@@ -1355,9 +1459,14 @@ export function App() {
           shopkeeper: it.outsideShopkeeper || 'Market Cash',
           itemName: it.name,
           salePrice: it.price,
-          purchaseCost: it.purchaseCost || 0,
+          purchaseCost:
+            it.purchaseCost === null || it.purchaseCost === undefined
+              ? null
+              : Math.max(0, Math.round(it.purchaseCost)),
           qty: it.qty,
           paymentMode: it.outsidePaymentMode || 'Cash',
+          broughtBy: it.outsideBroughtBy || receipt.salesman,
+          reason: it.outsideReason || '',
           receiptId: receipt.id,
           invoiceNumber: receipt.invoiceNumber,
           settled: (it.outsidePaymentMode || 'Cash') === 'Cash',
@@ -1738,7 +1847,10 @@ export function App() {
         createdAt: transfer.createdAt,
       }
       setStockMovements((prev) => [movIn, movOut, ...prev].slice(0, 500))
-      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+      if (
+        userRef.current &&
+        (roleRef.current === 'owner' || permissionsRef.current.canAccessTransfers)
+      ) {
         void setDoc(doc(db, 'stock_transfers', transfer.id), transfer).catch(() => {})
         if (updatedItem) {
           void updateDoc(doc(db, 'items', updatedItem.id), {
@@ -1769,10 +1881,25 @@ export function App() {
     [showToast],
   )
 
+  const handleUpdateOutsideCost = useCallback(
+    (id: string, purchaseCost: number | null) => {
+      setOutsideEntries((prev) =>
+        prev.map((e) => (e.id === id ? { ...e, purchaseCost } : e)),
+      )
+      if (userRef.current && roleRef.current === 'owner') {
+        void updateDoc(doc(db, 'outside_udhaar', id), { purchaseCost }).catch(() => {})
+      }
+    },
+    [],
+  )
+
   const handleAddDadaAbuEntry = useCallback(
     (entry: DadaAbuEntry) => {
       setDadaAbuEntries((prev) => [entry, ...prev])
-      if (userRef.current && roleRef.current === 'owner') {
+      if (
+        userRef.current &&
+        (roleRef.current === 'owner' || permissionsRef.current.canAccessDadaAbu)
+      ) {
         void setDoc(doc(db, 'dada_abu_entries', entry.id), entry).catch(() => {})
       }
       showToast('Added Dada Abu Khata entry.', 'success')
@@ -1782,7 +1909,10 @@ export function App() {
 
   const handleUpdateDadaAbuRate = useCallback((id: string, rate: number | null) => {
     setDadaAbuEntries((prev) => prev.map((e) => (e.id === id ? { ...e, rate } : e)))
-    if (userRef.current && roleRef.current === 'owner') {
+    if (
+      userRef.current &&
+      (roleRef.current === 'owner' || permissionsRef.current.canAccessDadaAbu)
+    ) {
       void updateDoc(doc(db, 'dada_abu_entries', id), { rate }).catch(() => {})
     }
   }, [])
@@ -1790,7 +1920,10 @@ export function App() {
   const handleDeleteDadaAbuEntry = useCallback(
     (id: string) => {
       setDadaAbuEntries((prev) => prev.filter((e) => e.id !== id))
-      if (userRef.current && roleRef.current === 'owner') {
+      if (
+        userRef.current &&
+        (roleRef.current === 'owner' || permissionsRef.current.canAccessDadaAbu)
+      ) {
         void deleteDoc(doc(db, 'dada_abu_entries', id)).catch(() => {})
       }
       showToast('Entry removed from current week.', 'info')
@@ -1803,7 +1936,10 @@ export function App() {
       const settledIds = settlement.entriesSnapshot.map((e) => e.id)
       setDadaAbuSettlements((prev) => [settlement, ...prev])
       setDadaAbuEntries([])
-      if (userRef.current && roleRef.current === 'owner') {
+      if (
+        userRef.current &&
+        (roleRef.current === 'owner' || permissionsRef.current.canAccessDadaAbu)
+      ) {
         void setDoc(doc(db, 'dada_abu_settlements', settlement.id), settlement).catch(() => {})
         for (const eid of settledIds) {
           void deleteDoc(doc(db, 'dada_abu_entries', eid)).catch(() => {})
@@ -1816,12 +1952,22 @@ export function App() {
 
   const handleAddComplaint = useCallback(
     (c: Complaint) => {
-      setComplaints((prev) => [c, ...prev])
-      setSettings((prev) => ({ ...prev, nextComplaintSeq: (prev.nextComplaintSeq || 104) + 1 }))
-      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
-        void setDoc(doc(db, 'complaints', c.id), c).catch(() => {})
+      const withHistory: Complaint = {
+        ...c,
+        statusHistory:
+          c.statusHistory && c.statusHistory.length > 0
+            ? c.statusHistory
+            : [{ status: c.status, at: c.createdAt }],
       }
-      showToast(`Complaint ${c.number} saved & sent to printer!`, 'success')
+      setComplaints((prev) => [withHistory, ...prev])
+      setSettings((prev) => ({ ...prev, nextComplaintSeq: (prev.nextComplaintSeq || 104) + 1 }))
+      if (
+        userRef.current &&
+        (roleRef.current === 'owner' || permissionsRef.current.canAccessComplaints)
+      ) {
+        void setDoc(doc(db, 'complaints', withHistory.id), withHistory).catch(() => {})
+      }
+      showToast(`Complaint ${withHistory.number} saved!`, 'success')
     },
     [showToast],
   )
@@ -1833,17 +1979,26 @@ export function App() {
       setComplaints((prev) =>
         prev.map((c) => {
           if (c.id !== id) return c
+          const prevHist =
+            c.statusHistory && c.statusHistory.length > 0
+              ? c.statusHistory
+              : [{ status: c.status, at: c.createdAt }]
           updated = {
             ...c,
             status: nextStatus,
             updatedAt: now,
             sentDate: nextStatus === 'sent_company' ? now : c.sentDate,
             sentNote: sentNote ?? c.sentNote,
+            statusHistory: [...prevHist, { status: nextStatus, at: now, note: sentNote }],
           }
           return updated
         }),
       )
-      if (updated && userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+      if (
+        updated &&
+        userRef.current &&
+        (roleRef.current === 'owner' || permissionsRef.current.canAccessComplaints)
+      ) {
         void setDoc(doc(db, 'complaints', id), updated).catch(() => {})
       }
       showToast('Complaint status updated.', 'success')
@@ -1851,10 +2006,8 @@ export function App() {
     [showToast],
   )
 
-  // 1-Click Full Backup (JSON + Excel CSV)
-  const handleExportBackupJson = useCallback(() => {
-    const stamp = new Date().toISOString().slice(0, 10)
-    const payload = {
+  const buildBackupPayload = useCallback(
+    () => ({
       exportedAt: new Date().toISOString(),
       shop: settings.shopName,
       catalog,
@@ -1868,15 +2021,116 @@ export function App() {
       complaints,
       chaiSlips,
       settings: { ...settings, originalLogoUrl: '(excluded)', ditheredLogoUrl: '' },
-    }
+    }),
+    [
+      settings,
+      catalog,
+      receipts,
+      heldBills,
+      stockMovements,
+      stockTransfers,
+      outsideEntries,
+      dadaAbuEntries,
+      dadaAbuSettlements,
+      complaints,
+      chaiSlips,
+    ],
+  )
+
+  // Manual 1-Click JSON Download (separate from silent PC folder auto-save)
+  const handleExportBackupJson = useCallback(() => {
+    const stamp = getPktDateKey(Date.now())
     triggerFileDownload(
       `hanan-pos-backup-${stamp}.json`,
-      JSON.stringify(payload, null, 2),
+      JSON.stringify(buildBackupPayload(), null, 2),
       'application/json',
     )
-    showToast('Full JSON Backup downloaded!', 'success')
+    showToast('Manual JSON Backup downloaded!', 'success')
+  }, [buildBackupPayload, showToast])
+
+  // Real Silent PC Folder Auto-Save (File System Access API — NO browser downloads!)
+  const runSilentFolderSave = useCallback(
+    async (silent = true) => {
+      const handle = folderHandleRef.current
+      if (!handle) return
+      setIsAutoSavingFolder(true)
+      try {
+        const res = await writeSilentBackupToFolder(handle, buildBackupPayload())
+        if (res.ok && res.savedAt) {
+          setLastAutoSaveAt(res.savedAt)
+          setFolderStatus('connected')
+          if (!silent) showToast(`Saved silently to ${folderName || 'PC folder'}!`, 'success')
+        } else if (res.error === 'needs-permission') {
+          setFolderStatus('needs-permission')
+          if (!silent) showToast('Click "Reconnect Folder" to resume auto-save.', 'info')
+        } else if (!silent) {
+          showToast(`Auto-save error: ${res.error || 'write failed'}`, 'error')
+        }
+      } finally {
+        setIsAutoSavingFolder(false)
+      }
+    },
+    [buildBackupPayload, folderName, showToast],
+  )
+
+  const handleBrowsePcFolder = useCallback(async () => {
+    const res = await pickAndSavePcFolder()
+    if (res.ok && res.handle) {
+      folderHandleRef.current = res.handle
+      setFolderName(res.folderName || 'Selected Folder')
+      setFolderStatus('connected')
+      showToast(`Connected backup folder: ${res.folderName}`, 'success')
+      // Immediately write initial silent snapshot
+      const writeRes = await writeSilentBackupToFolder(res.handle, buildBackupPayload())
+      if (writeRes.ok && writeRes.savedAt) {
+        setLastAutoSaveAt(writeRes.savedAt)
+      }
+    } else if (res.error && res.error !== 'Cancelled.') {
+      showToast(res.error, 'error')
+    }
+  }, [buildBackupPayload, showToast])
+
+  const handleReconnectPcFolder = useCallback(async () => {
+    const res = await reconnectSavedFolder()
+    if (res.ok && res.handle) {
+      folderHandleRef.current = res.handle
+      setFolderName(res.folderName || folderName)
+      setFolderStatus('connected')
+      showToast(`Reconnected folder: ${res.folderName}`, 'success')
+      const writeRes = await writeSilentBackupToFolder(res.handle, buildBackupPayload())
+      if (writeRes.ok && writeRes.savedAt) {
+        setLastAutoSaveAt(writeRes.savedAt)
+      }
+    } else {
+      showToast('Folder permission denied. Please select the folder again.', 'info')
+    }
+  }, [buildBackupPayload, folderName, showToast])
+
+  const handleDisconnectPcFolder = useCallback(async () => {
+    await clearSavedFolder()
+    folderHandleRef.current = null
+    setFolderName(null)
+    setFolderStatus('unlinked')
+    setLastAutoSaveAt(null)
+    showToast('PC backup folder disconnected.', 'info')
+  }, [showToast])
+
+  // Debounced (1.5s) silent auto-save whenever shop data changes
+  useEffect(() => {
+    if (!hydrated || !isOwnerCloud || folderStatus !== 'connected' || !folderHandleRef.current) {
+      return
+    }
+    if (folderSaveTimerRef.current) window.clearTimeout(folderSaveTimerRef.current)
+    folderSaveTimerRef.current = window.setTimeout(() => {
+      void runSilentFolderSave(true)
+    }, 1500)
+    return () => {
+      if (folderSaveTimerRef.current) window.clearTimeout(folderSaveTimerRef.current)
+    }
   }, [
-    settings,
+    hydrated,
+    isOwnerCloud,
+    folderStatus,
     catalog,
     receipts,
     heldBills,
@@ -1887,11 +2141,32 @@ export function App() {
     dadaAbuSettlements,
     complaints,
     chaiSlips,
-    showToast,
+    settings,
+    runSilentFolderSave,
   ])
 
+  const handleInstallPwa = useCallback(async () => {
+    if (deferredInstallPrompt) {
+      try {
+        await deferredInstallPrompt.prompt()
+        const choice = await deferredInstallPrompt.userChoice
+        if (choice.outcome === 'accepted') {
+          setIsPwaInstalled(true)
+          setDeferredInstallPrompt(null)
+        }
+      } catch {
+        // Fallback hint below
+      }
+      return
+    }
+    showToast(
+      'Chrome/Edge: click Install icon in address bar (or Menu → Install Hanan POS). iPhone: Share → Add to Home Screen.',
+      'info',
+    )
+  }, [deferredInstallPrompt, showToast])
+
   const handleExportBackupExcel = useCallback(() => {
-    const stamp = new Date().toISOString().slice(0, 10)
+    const stamp = getPktDateKey(Date.now())
     exportCsvExcel(
       `hanan-pos-sales-backup-${stamp}.csv`,
       ['Invoice', 'Date', 'Customer', 'Salesman', 'Payment', 'Subtotal', 'Discount', 'Total', 'Profit', 'Status', 'Deleted'],
@@ -1912,37 +2187,94 @@ export function App() {
     showToast('Excel CSV Sales Backup downloaded!', 'success')
   }, [receipts, showToast])
 
-  // Personal Staff Commission & 150k Target (ONLY their own stats!)
+  // Personal Staff Commission, 150k Target & 14-Day History (STRICT PKT + current user ONLY!)
   const staffEarnings = useMemo(() => {
-    if (!isStaff) return null
-    const myName = (assignedSalesman || salesman || '').toLowerCase()
+    if (!isStaff || !user) return null
+    const myUid = user.uid
+    const myName = (assignedSalesman || salesman || '').trim().toLowerCase()
     const now = Date.now()
-    const monthStart = new Date()
-    monthStart.setDate(1)
-    monthStart.setHours(0, 0, 0, 0)
-    const monthStartMs = monthStart.getTime()
+    const todayStart = startOfPktDay(now)
+    const todayKey = getPktDateKey(now)
+    const monthPrefix = todayKey.slice(0, 7)
+    const monthStartMs = new Date(`${monthPrefix}-01T00:00:00+05:00`).getTime()
+    const dayMs = 86_400_000
 
-    const myBills = receipts.filter(
-      (r) => !r.deletedAt && (r.salesman || '').toLowerCase() === myName,
-    )
-    const todayProfit = myBills
-      .filter((r) => isSameLocalDay(r.createdAt, now))
-      .reduce((sum, r) => sum + (typeof r.profit === 'number' ? r.profit : 0), 0)
-    const monthSales = myBills
+    // Exclude deleted, Rejected, and unapproved Pending Approval bills; strictly match current user!
+    const myValidBills = receipts.filter((r) => {
+      if (r.deletedAt) return false
+      if (r.status === 'Rejected' || r.status === 'Pending Approval') return false
+      if (r.createdByUid) return r.createdByUid === myUid
+      if (myName) return (r.salesman || '').trim().toLowerCase() === myName
+      return false
+    })
+
+    const getProfit = (r: Receipt) => {
+      if (typeof r.profit === 'number' && Number.isFinite(r.profit)) return r.profit
+      let gross = 0
+      let hasCost = false
+      for (const it of r.items || []) {
+        if (typeof it.purchaseCost === 'number' && Number.isFinite(it.purchaseCost)) {
+          hasCost = true
+          gross += (it.price - it.purchaseCost) * it.qty
+        }
+      }
+      return hasCost ? Math.round(gross - (r.discount || 0)) : 0
+    }
+
+    const todayBillsList = myValidBills.filter((r) => isSameLocalDay(r.createdAt, now))
+    const todaySales = todayBillsList.reduce((sum, r) => sum + r.total, 0)
+    const todayProfit = todayBillsList.reduce((sum, r) => sum + getProfit(r), 0)
+    const monthSales = myValidBills
       .filter((r) => r.createdAt >= monthStartMs)
       .reduce((sum, r) => sum + r.total, 0)
 
     const todayCommission = calcProfitCommission(todayProfit)
     const target = calcTargetBonus(monthSales)
+
+    // Build 14-day PKT day-by-day history (newest first — covers 6d, 7d, 14d toggles)
+    const history: StaffHistoryDay[] = []
+    for (let i = 0; i < 14; i++) {
+      const start = todayStart - i * dayMs
+      const end = start + dayMs - 1
+      const dateKey = getPktDateKey(start)
+      const dayBills = myValidBills.filter((r) => r.createdAt >= start && r.createdAt <= end)
+      const sales = dayBills.reduce((s, r) => s + r.total, 0)
+      const profit = dayBills.reduce((s, r) => s + getProfit(r), 0)
+      const commission = calcProfitCommission(profit)
+      const dt = new Date(start + 12 * 3600_000)
+      const label =
+        i === 0
+          ? 'Today'
+          : i === 1
+            ? 'Yesterday'
+            : dt.toLocaleDateString('en-GB', {
+                timeZone: 'Asia/Karachi',
+                weekday: 'short',
+                day: 'numeric',
+                month: 'short',
+              })
+      history.push({
+        dateKey,
+        label,
+        bills: dayBills.length,
+        sales,
+        commission,
+        earning: commission,
+      })
+    }
+
     return {
+      todaySales,
+      todayBills: todayBillsList.length,
       todayCommission,
       monthSales,
       targetPct: target.progressPct,
       targetAchieved: target.achieved,
       targetBonus: target.bonus,
       totalEarning: todayCommission + target.bonus,
+      history,
     }
-  }, [isStaff, assignedSalesman, salesman, receipts])
+  }, [isStaff, user, assignedSalesman, salesman, receipts])
 
   const handleTestPrint = useCallback(() => {
     const dummyReceipt: Receipt = {
@@ -2057,9 +2389,25 @@ export function App() {
           return
         }
       }
+      if (tab === 'complaints' && !canAccessComplaints) {
+        showToast('Breakage & Complaints access is disabled by Owner.', 'info')
+        return
+      }
+      if (tab === 'transfers' && !canAccessTransfers) {
+        showToast('Stock Transfer access is disabled by Owner.', 'info')
+        return
+      }
+      if (tab === 'dada_abu' && !canAccessDadaAbu) {
+        showToast('Dada Abu Khata access is disabled by Owner.', 'info')
+        return
+      }
+      if ((tab === 'outside_khata' || tab === 'trash') && !isOwnerCloud) {
+        showToast('This section is Owner-only.', 'info')
+        return
+      }
       setActiveTab(tab)
     },
-    [isOwnerCloud, pinUnlocked, showToast],
+    [isOwnerCloud, pinUnlocked, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, showToast],
   )
 
   const openComplaintsCount = useMemo(
@@ -2160,8 +2508,21 @@ export function App() {
             })}
           </nav>
 
-          {/* Right Header Actions: Chai Slip (permission-gated) + Requests + Approve + Printer + Queue */}
+          {/* Right Header Actions: Install PWA + Chai Slip (permission-gated) + Requests + Approve + Printer + Queue */}
           <div className="flex shrink-0 items-center gap-1.5">
+            {!Capacitor.isNativePlatform() && !isPwaInstalled && deferredInstallPrompt && (
+              <button
+                type="button"
+                onClick={() => void handleInstallPwa()}
+                aria-label="Install Hanan POS app"
+                title="Install App (PC / Mobile)"
+                className="flex h-9 items-center gap-1 rounded-xl border border-[#146356] bg-[#146356] px-2.5 text-[11px] font-extrabold text-white shadow-xs transition hover:bg-[#0F4E44] active:scale-95"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Install App</span>
+              </button>
+            )}
+
             {canPrintChaiSlip && (
               <button
                 type="button"
@@ -2334,6 +2695,10 @@ export function App() {
             receipts={receipts}
             settings={settings}
             isOwner={isOwnerCloud}
+            isStaff={isStaff}
+            staffUid={user.uid}
+            staffSalesmanName={assignedSalesman || salesman}
+            staffEarnings={staffEarnings}
             isCloudSynced={isCloudMember}
             pendingApprovalCount={pendingReceipts.length}
             onOpenApprovals={isOwnerCloud ? () => setApprovalsOpen(true) : undefined}
@@ -2357,14 +2722,14 @@ export function App() {
               showToast('Dashboard locked.', 'info')
             }}
           />
-        ) : activeTab === 'transfers' ? (
+        ) : activeTab === 'transfers' && canAccessTransfers ? (
           <TransfersTab
             catalog={catalog}
             transfers={stockTransfers}
             actorName={salesman || user.displayName || 'Owner'}
             onExecuteTransfer={handleExecuteTransfer}
           />
-        ) : activeTab === 'dada_abu' && isOwnerCloud ? (
+        ) : activeTab === 'dada_abu' && canAccessDadaAbu ? (
           <DadaAbuTab
             entries={dadaAbuEntries}
             settlements={dadaAbuSettlements}
@@ -2373,18 +2738,20 @@ export function App() {
             onDeleteEntry={handleDeleteDadaAbuEntry}
             onSettleWeek={handleSettleDadaAbuWeek}
           />
-        ) : activeTab === 'complaints' ? (
+        ) : activeTab === 'complaints' && canAccessComplaints ? (
           <ComplaintsTab
             complaints={complaints}
             nextNumber={nextComplaintNumber}
             settings={settings}
             onAddComplaint={handleAddComplaint}
             onAdvanceStatus={handleAdvanceComplaintStatus}
+            onToast={showToast}
           />
         ) : activeTab === 'outside_khata' && isOwnerCloud ? (
           <OutsideKhataTab
             entries={outsideEntries}
             onToggleSettled={handleToggleOutsideSettled}
+            onUpdateCost={handleUpdateOutsideCost}
           />
         ) : activeTab === 'trash' && isOwnerCloud ? (
           <TrashTab
@@ -2408,6 +2775,17 @@ export function App() {
             isStaff={isStaff}
             needsExternalBrowser={needsExternalBrowser}
             isSyncingSeed={isSyncingSeed}
+            folderStatus={folderStatus}
+            folderName={folderName}
+            lastAutoSaveAt={lastAutoSaveAt}
+            isAutoSavingFolder={isAutoSavingFolder}
+            onBrowsePcFolder={isOwnerCloud ? () => void handleBrowsePcFolder() : undefined}
+            onReconnectPcFolder={isOwnerCloud ? () => void handleReconnectPcFolder() : undefined}
+            onSavePcFolderNow={isOwnerCloud ? () => void runSilentFolderSave(false) : undefined}
+            onDisconnectPcFolder={isOwnerCloud ? () => void handleDisconnectPcFolder() : undefined}
+            canInstallPwa={Boolean(deferredInstallPrompt)}
+            isPwaInstalled={isPwaInstalled}
+            onInstallPwa={() => void handleInstallPwa()}
             onSignIn={handleSignIn}
             onSignOut={handleSignOut}
             onSyncSeedToCloud={handleSyncSeedToCloud}
@@ -2479,6 +2857,9 @@ export function App() {
         open={sidebarOpen}
         activeTab={activeTab}
         isOwner={isOwnerCloud}
+        canAccessTransfers={canAccessTransfers}
+        canAccessDadaAbu={canAccessDadaAbu}
+        canAccessComplaints={canAccessComplaints}
         pinUnlocked={pinUnlocked}
         userName={user.displayName || salesman || 'Shop User'}
         userEmail={user.email || ''}
@@ -2487,7 +2868,7 @@ export function App() {
         badges={{
           cartPcs: totalCartPcs,
           pendingApprovals: isOwnerCloud ? pendingReceipts.length : 0,
-          pendingComplaints: openComplaintsCount,
+          pendingComplaints: canAccessComplaints ? openComplaintsCount : 0,
           trashCount: isOwnerCloud ? trashCount : 0,
         }}
         onClose={() => setSidebarOpen(false)}

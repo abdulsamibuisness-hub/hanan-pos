@@ -73,6 +73,7 @@ export function RapidScanModal({
           name: cleanName,
           price: numPrice,
           stockByLocation: nextStock,
+          createdAt: existingMatch.createdAt || existingMatch.updatedAt || Date.now(),
           updatedAt: Date.now(),
         }
       : {
@@ -84,6 +85,7 @@ export function RapidScanModal({
           price: numPrice,
           stockByLocation: nextStock,
           lowStockThreshold: 3,
+          createdAt: Date.now(),
           updatedAt: Date.now(),
         }
 

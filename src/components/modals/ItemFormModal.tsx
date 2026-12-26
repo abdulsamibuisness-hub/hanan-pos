@@ -141,6 +141,7 @@ export function ItemFormModal({
       lowStockThreshold: Math.max(0, Math.round(sanitizeNumberInput(lowThreshold))),
       hasPhoto,
       photoUpdatedAt,
+      createdAt: item?.createdAt ?? Date.now(),
       updatedAt: Date.now(),
     })
     onClose()

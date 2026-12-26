@@ -3,6 +3,8 @@ import {
   Check,
   Download,
   FileSpreadsheet,
+  FolderCheck,
+  FolderOpen,
   Image as ImageIcon,
   KeyRound,
   Lock,
@@ -11,6 +13,8 @@ import {
   RefreshCw,
   RotateCcw,
   Ruler,
+  Save,
+  Smartphone,
   Store,
   Trash2,
   Upload,
@@ -20,6 +24,8 @@ import {
 import { useRef, useState } from 'react'
 import { CloudSyncCard } from '../components/CloudSyncCard'
 import { readFileAsDataUrl } from '../lib/dithering'
+import { formatDateTime } from '../lib/format'
+import type { FolderLinkStatus } from '../lib/pcFolderBackup'
 import { DEFAULT_SETTINGS, DEFAULT_URDU_POLICY } from '../lib/seedData'
 import type {
   AccessRequest,
@@ -46,6 +52,19 @@ interface SettingsTabProps {
   isStaff?: boolean
   needsExternalBrowser: boolean
   isSyncingSeed: boolean
+  // Hybrid PC Folder Auto-Save (File System Access API)
+  folderStatus?: FolderLinkStatus
+  folderName?: string | null
+  lastAutoSaveAt?: number | null
+  isAutoSavingFolder?: boolean
+  onBrowsePcFolder?: () => void
+  onReconnectPcFolder?: () => void
+  onSavePcFolderNow?: () => void
+  onDisconnectPcFolder?: () => void
+  // Installable PWA
+  canInstallPwa?: boolean
+  isPwaInstalled?: boolean
+  onInstallPwa?: () => void
   onSignIn: () => void
   onSignOut: () => void
   onSyncSeedToCloud: () => void
@@ -88,6 +107,17 @@ export function SettingsTab({
   isStaff = false,
   needsExternalBrowser,
   isSyncingSeed,
+  folderStatus = 'unsupported',
+  folderName = null,
+  lastAutoSaveAt = null,
+  isAutoSavingFolder = false,
+  onBrowsePcFolder,
+  onReconnectPcFolder,
+  onSavePcFolderNow,
+  onDisconnectPcFolder,
+  canInstallPwa = false,
+  isPwaInstalled = false,
+  onInstallPwa,
   onSignIn,
   onSignOut,
   onSyncSeedToCloud,
@@ -767,7 +797,140 @@ export function SettingsTab({
       </section>
       )}
 
-      {/* 5b. Owner PIN Lock & 1-Click Full Backup */}
+      {/* 5b. Installable App (PWA — Windows PC & Mobile) */}
+      <section className="rounded-3xl border border-[#C5DDD4] bg-[#E2EFEA]/65 p-5 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#146356] text-white">
+              <Smartphone className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Install App (PC / Mobile)</h3>
+              <p className="text-[11px] text-[#2C423B]">
+                {isPwaInstalled
+                  ? 'Installed as standalone app — launches full-screen from Desktop/Home Screen!'
+                  : 'Install Hanan POS directly to your Windows Desktop or Android Home Screen.'}
+              </p>
+            </div>
+          </div>
+          {!isPwaInstalled && onInstallPwa && (
+            <button
+              type="button"
+              onClick={onInstallPwa}
+              className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[#146356] px-4 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#0F4E44] active:scale-[0.98]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {canInstallPwa ? 'Install App Now' : 'How to Install'}
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* 5c. Hybrid Storage & PC Folder Silent Auto-Save (NO browser downloads!) */}
+      {!isStaff && (
+      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3.5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+            {folderStatus === 'connected' ? (
+              <FolderCheck className="h-4.5 w-4.5" />
+            ) : (
+              <FolderOpen className="h-4.5 w-4.5" />
+            )}
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Hybrid Storage &amp; PC Backup</h3>
+            <p className="text-[11px] text-slate-500">
+              Silent auto-save directly to your chosen PC folder (<code>hanan_live_data.json</code> &amp;{' '}
+              <code>daily_backups/YYYY-MM-DD.json</code>) — NO download popups!
+            </p>
+          </div>
+        </div>
+
+        {/* Status Box */}
+        <div
+          className={`rounded-2xl border px-3.5 py-3 text-xs ${
+            folderStatus === 'connected'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              : folderStatus === 'needs-permission'
+                ? 'border-amber-200 bg-amber-50 text-amber-950'
+                : 'border-slate-200 bg-slate-50 text-slate-700'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-extrabold">
+                {folderStatus === 'connected'
+                  ? `Selected: ${folderName || 'PC Folder'} (Auto-Save ON)`
+                  : folderStatus === 'needs-permission'
+                    ? `Selected: ${folderName || 'PC Folder'} (Needs Reconnect)`
+                    : folderStatus === 'unsupported'
+                      ? 'PC Folder Auto-Save requires Chrome/Edge on Windows PC'
+                      : 'No PC backup folder selected yet'}
+              </div>
+              <div className="mt-0.5 text-[10.5px] opacity-80">
+                {folderStatus === 'connected'
+                  ? isAutoSavingFolder
+                    ? 'Writing live snapshot silently...'
+                    : lastAutoSaveAt
+                      ? `Last silent save: ${formatDateTime(lastAutoSaveAt).full}`
+                      : 'Every bill, item, stock, khata & complaint edit saves automatically.'
+                  : folderStatus === 'needs-permission'
+                    ? 'Click "Reconnect Folder" once after reopening Chrome to resume silent saves.'
+                    : 'Choose a local folder like D:\\Hanan_POS_Data — Excel export stays strictly manual.'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Folder Action Buttons */}
+        {folderStatus !== 'unsupported' && (
+          <div className="flex flex-wrap gap-2">
+            {folderStatus === 'needs-permission' && onReconnectPcFolder && (
+              <button
+                type="button"
+                onClick={onReconnectPcFolder}
+                className="flex h-10 items-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-extrabold text-white transition hover:bg-amber-700 active:scale-[0.98]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Reconnect Folder
+              </button>
+            )}
+            {onBrowsePcFolder && (
+              <button
+                type="button"
+                onClick={onBrowsePcFolder}
+                className="flex h-10 items-center gap-1.5 rounded-xl bg-[#146356] px-4 text-xs font-extrabold text-white transition hover:bg-[#0F4E44] active:scale-[0.98]"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                {folderName ? 'Change PC Folder' : 'Browse / Select PC Folder'}
+              </button>
+            )}
+            {folderStatus === 'connected' && onSavePcFolderNow && (
+              <button
+                type="button"
+                onClick={onSavePcFolderNow}
+                className="flex h-10 items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+              >
+                <Save className="h-3.5 w-3.5" />
+                Save Now
+              </button>
+            )}
+            {(folderStatus === 'connected' || folderStatus === 'needs-permission') &&
+              onDisconnectPcFolder && (
+                <button
+                  type="button"
+                  onClick={onDisconnectPcFolder}
+                  className="flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Disconnect
+                </button>
+              )}
+          </div>
+        )}
+      </section>
+      )}
+
+      {/* 5d. Owner PIN Lock & Manual 1-Click Export */}
       {!isStaff && (
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
         <div className="flex items-center gap-2.5">
@@ -775,9 +938,9 @@ export function SettingsTab({
             <KeyRound className="h-4.5 w-4.5" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-900">Owner PIN &amp; Full Backup</h3>
+            <h3 className="text-sm font-bold text-slate-900">Owner PIN &amp; Manual Exports</h3>
             <p className="text-[11px] text-slate-500">
-              Lock Dashboard/Profit views &amp; download complete offline backups
+              Lock Dashboard/Profit views &amp; trigger manual Excel CSV / JSON downloads
             </p>
           </div>
         </div>
@@ -809,7 +972,7 @@ export function SettingsTab({
               className="flex h-11 items-center justify-center gap-2 rounded-2xl bg-slate-900 px-4 text-xs font-bold text-white transition hover:bg-slate-800 active:scale-[0.98]"
             >
               <Download className="h-4 w-4" />
-              1-Click Backup (JSON)
+              Manual JSON Backup
             </button>
           )}
           {onExportBackupExcel && (
@@ -819,7 +982,7 @@ export function SettingsTab({
               className="flex h-11 items-center justify-center gap-2 rounded-2xl bg-[#146356] px-4 text-xs font-bold text-white transition hover:bg-[#0F4E44] active:scale-[0.98]"
             >
               <FileSpreadsheet className="h-4 w-4" />
-              1-Click Backup (Excel CSV)
+              Export Excel (CSV)
             </button>
           )}
         </div>

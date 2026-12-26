@@ -46,12 +46,13 @@ const PERMISSION_META: {
   hint: string
 }[] = [
   { key: 'canDirectPrint', label: 'Direct Print', hint: 'Bina approval ke print' },
-  { key: 'canAddItems', label: 'Add Items', hint: 'Nayi item add kare' },
-  { key: 'canEditItems', label: 'Edit Items', hint: 'Item price/naam edit' },
-  { key: 'canDeleteItems', label: 'Delete Items', hint: 'Catalog se delete' },
+  { key: 'canManageProducts', label: 'Manage Products', hint: 'Add / Edit / Delete / Bulk Import' },
+  { key: 'canAccessComplaints', label: 'Breakage & Complaints', hint: 'Complaints module access' },
+  { key: 'canPrintChaiSlip', label: 'Chai ki Parchi', hint: 'Print tea slip' },
+  { key: 'canAccessTransfers', label: 'Stock Transfer', hint: 'Main / Godown / Branch 2' },
+  { key: 'canAccessDadaAbu', label: 'Dada Abu Khata', hint: 'Weekly Khata access' },
   { key: 'canShareReceipts', label: 'Share Bill', hint: 'WhatsApp share' },
-  { key: 'canEditSettings', label: 'Edit Settings', hint: 'Shop, logo, printer settings' },
-  { key: 'canPrintChaiSlip', label: 'Chai ki Parchi', hint: 'Print tea slip (Owner default)' },
+  { key: 'canEditSettings', label: 'Edit Settings', hint: 'Shop name, logo, font (no printer)' },
 ]
 
 export function CloudSyncCard({
@@ -88,7 +89,19 @@ export function CloudSyncCard({
   }
 
   const toggleInvitePerm = (key: keyof StaffPermissions) => {
-    setInvitePerms((prev) => ({ ...prev, [key]: !prev[key] }))
+    setInvitePerms((prev) => {
+      const nextVal = !prev[key]
+      if (key === 'canManageProducts') {
+        return {
+          ...prev,
+          canManageProducts: nextVal,
+          canAddItems: nextVal,
+          canEditItems: nextVal,
+          canDeleteItems: nextVal,
+        }
+      }
+      return { ...prev, [key]: nextVal }
+    })
   }
 
   const isNativeApk = Capacitor.isNativePlatform()
@@ -362,12 +375,20 @@ export function CloudSyncCard({
                                     key={key}
                                     type="button"
                                     title={hint}
-                                    onClick={() =>
-                                      onUpdateStaffPermissions(inv, {
-                                        ...perms,
-                                        [key]: !allowed,
-                                      })
-                                    }
+                                    onClick={() => {
+                                      const nextVal = !allowed
+                                      const nextPerms: StaffPermissions =
+                                        key === 'canManageProducts'
+                                          ? {
+                                              ...perms,
+                                              canManageProducts: nextVal,
+                                              canAddItems: nextVal,
+                                              canEditItems: nextVal,
+                                              canDeleteItems: nextVal,
+                                            }
+                                          : { ...perms, [key]: nextVal }
+                                      onUpdateStaffPermissions(inv, nextPerms)
+                                    }}
                                     className={`rounded-full px-2.5 py-1 text-[10.5px] font-bold transition active:scale-95 ${
                                       allowed
                                         ? 'bg-[#E2EFEA] text-[#146356] ring-1 ring-[#146356]/30'

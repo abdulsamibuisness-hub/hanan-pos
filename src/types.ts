@@ -54,6 +54,7 @@ export interface CatalogItem {
   photoUpdatedAt?: number
   deletedAt?: number | null
   deletedBy?: string
+  createdAt?: number
   updatedAt: number
 }
 
@@ -63,13 +64,16 @@ export interface CartItem {
   barcode?: string
   name: string
   price: number
-  purchaseCost?: number
+  purchaseCost?: number | null
   qty: number
   warranty?: string
   showWarranty?: boolean
+  hasPhoto?: boolean
   isOutsideItem?: boolean
   outsideShopkeeper?: string
   outsidePaymentMode?: 'Cash' | 'Udhaar'
+  outsideBroughtBy?: string
+  outsideReason?: string
 }
 
 export interface Receipt {
@@ -108,12 +112,16 @@ export interface HeldBill {
 
 export interface StaffPermissions {
   canDirectPrint: boolean
+  canManageProducts: boolean
   canAddItems: boolean
   canEditItems: boolean
   canDeleteItems: boolean
   canShareReceipts: boolean
   canEditSettings: boolean
   canPrintChaiSlip: boolean
+  canAccessComplaints: boolean
+  canAccessTransfers: boolean
+  canAccessDadaAbu: boolean
 }
 
 export interface AccessRequest {
@@ -246,9 +254,11 @@ export interface OutsideEntry {
   shopkeeper: string
   itemName: string
   salePrice: number
-  purchaseCost: number
+  purchaseCost: number | null
   qty: number
   paymentMode: 'Cash' | 'Udhaar'
+  broughtBy?: string
+  reason?: string
   receiptId?: string
   invoiceNumber?: string
   settled: boolean
@@ -283,6 +293,12 @@ export interface DadaAbuWeekSettlement {
 // --- Breakage & Complaints ---
 export type ComplaintStatus = 'pending_send' | 'sent_company' | 'ready' | 'delivered'
 
+export interface ComplaintStatusEvent {
+  status: ComplaintStatus
+  at: number
+  note?: string
+}
+
 export interface Complaint {
   id: string
   number: string
@@ -294,6 +310,7 @@ export interface Complaint {
   company: string
   isShopBreakage: boolean
   status: ComplaintStatus
+  statusHistory?: ComplaintStatusEvent[]
   sentDate?: number
   sentNote?: string
   createdAt: number

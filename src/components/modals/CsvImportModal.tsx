@@ -110,6 +110,7 @@ export function CsvImportModal({ open, onClose, onImportItems }: CsvImportModalP
         branch2: location === 'branch2' ? r.openingStock : 0,
       },
       lowStockThreshold: 3,
+      createdAt: now,
       updatedAt: now + idx,
     }))
     onImportItems(newItems, location)

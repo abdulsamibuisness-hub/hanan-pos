@@ -1,12 +1,16 @@
+import { Capacitor } from '@capacitor/core'
 import {
   ArrowRight,
+  Clock,
   MessageCircle,
+  Phone,
   Plus,
   Printer,
   Wrench,
   X,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { printRawBytesToLan } from '../lib/escpos'
 import { formatDateTime, generateId, sanitizeNumberInput } from '../lib/format'
 import { printHtmlSlip } from '../lib/printWindow'
 import type { Complaint, ComplaintStatus, ShopSettings } from '../types'
@@ -17,6 +21,7 @@ interface ComplaintsTabProps {
   settings: ShopSettings
   onAddComplaint: (c: Complaint) => void
   onAdvanceStatus: (id: string, nextStatus: ComplaintStatus, sentNote?: string) => void
+  onToast?: (msg: string, tone?: 'success' | 'info' | 'error') => void
 }
 
 const STATUS_META: Record<
@@ -47,7 +52,54 @@ const STATUS_META: Record<
   },
 }
 
-function printComplaintSlip(c: Complaint, settings: ShopSettings) {
+function buildEscPosComplaintSlip(c: Complaint, settings: ShopSettings): Uint8Array {
+  const enc = new TextEncoder()
+  const dt = formatDateTime(c.createdAt)
+  const lines = [
+    '\x1b@', // Init
+    '\x1ba\x01', // Center
+    '\x1b!\x18', // Double height+width
+    `${settings.shortName}\n`,
+    '\x1b!\x00',
+    `Ph: ${settings.phone}\n`,
+    '--------------------------------\n',
+    '\x1b!\x10',
+    `COMPLAINT SLIP: ${c.number}\n`,
+    '\x1b!\x00',
+    '--------------------------------\n',
+    '\x1ba\x00', // Left
+    `Date:     ${dt.full}\n`,
+    `Customer: ${c.customerName}\n`,
+    c.phone ? `Phone:    ${c.phone}\n` : '',
+    `Item:     ${c.itemName}\n`,
+    `Qty:      ${c.qty}\n`,
+    `Issue:    ${c.issue}${c.isShopBreakage ? ' (SHOP BREAKAGE)' : ''}\n`,
+    `Company:  ${c.company || 'N/A'}\n`,
+    `Status:   ${STATUS_META[c.status].label}\n`,
+    c.sentNote ? `Note:     ${c.sentNote}\n` : '',
+    '--------------------------------\n',
+    '\x1ba\x01',
+    'Bring this slip to collect item.\n\n\n\n',
+    settings.printer.autoCut ? '\x1dV\x42\x00' : '',
+  ]
+  return enc.encode(lines.join(''))
+}
+
+async function printComplaintSlipDirect(
+  c: Complaint,
+  settings: ShopSettings,
+  onToast?: (msg: string, tone?: 'success' | 'info' | 'error') => void,
+) {
+  if (Capacitor.isNativePlatform()) {
+    const bytes = buildEscPosComplaintSlip(c, settings)
+    const res = await printRawBytesToLan(bytes, settings)
+    onToast?.(
+      res.ok ? `Complaint slip ${c.number} printed on LAN printer!` : `Print failed: ${res.message}`,
+      res.ok ? 'success' : 'error',
+    )
+    return
+  }
+
   const esc = (s: string) =>
     s.replace(/[&<>"']/g, (ch) =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] || ch,
@@ -64,15 +116,18 @@ function printComplaintSlip(c: Complaint, settings: ShopSettings) {
     <div class="box c b" style="font-size:14px">COMPLAINT SLIP: ${esc(c.number)}</div>
     <div class="row"><span>Date:</span><span class="b">${esc(dt.full)}</span></div>
     <div class="row"><span>Customer:</span><span class="b">${esc(c.customerName)}</span></div>
-    <div class="row"><span>Phone:</span><span class="b">${esc(c.phone)}</span></div>
+    ${c.phone ? `<div class="row"><span>Phone:</span><span class="b">${esc(c.phone)}</span></div>` : ''}
     <div class="box">
       <div class="b" style="font-size:13px">${esc(c.itemName)} (Qty: ${c.qty})</div>
       <div>Issue: <b>${esc(c.issue)}</b>${c.isShopBreakage ? ' • <b>SHOP BREAKAGE</b>' : ''}</div>
       <div>Company: ${esc(c.company || 'N/A')}</div>
+      <div>Status: ${esc(STATUS_META[c.status].label)}</div>
+      ${c.sentNote ? `<div>Note: ${esc(c.sentNote)}</div>` : ''}
     </div>
     <div class="c" style="font-size:10px;margin-top:8px">Please bring this slip when collecting your item.</div>
   </body></html>`
   printHtmlSlip(html)
+  onToast?.(`Sent ${c.number} slip to printer!`, 'success')
 }
 
 export function ComplaintsTab({
@@ -81,9 +136,11 @@ export function ComplaintsTab({
   settings,
   onAddComplaint,
   onAdvanceStatus,
+  onToast,
 }: ComplaintsTabProps) {
   const [filter, setFilter] = useState<'all' | ComplaintStatus>('all')
   const [formOpen, setFormOpen] = useState(false)
+  const [detailComplaintId, setDetailComplaintId] = useState<string | null>(null)
   const [customerName, setCustomerName] = useState('')
   const [phone, setPhone] = useState('')
   const [itemName, setItemName] = useState('')
@@ -95,6 +152,10 @@ export function ComplaintsTab({
   const [sentNote, setSentNote] = useState('')
 
   const active = useMemo(() => complaints.filter((c) => !c.deletedAt), [complaints])
+  const detailComplaint = useMemo(
+    () => active.find((c) => c.id === detailComplaintId) ?? null,
+    [active, detailComplaintId],
+  )
 
   const counts = useMemo(
     () => ({
@@ -128,6 +189,7 @@ export function ComplaintsTab({
       company: company.trim() || 'Supplier',
       isShopBreakage,
       status: 'pending_send',
+      statusHistory: [{ status: 'pending_send', at: now, note: 'Complaint registered' }],
       createdAt: now,
       updatedAt: now,
     }
@@ -140,7 +202,7 @@ export function ComplaintsTab({
     setIssue('Repair')
     setCompany('')
     setIsShopBreakage(false)
-    printComplaintSlip(c, settings)
+    void printComplaintSlipDirect(c, settings, onToast)
   }
 
   const openWhatsAppReady = (c: Complaint) => {
@@ -160,7 +222,7 @@ export function ComplaintsTab({
             Breakage &amp; Complaints
           </h2>
           <p className="text-xs text-slate-500">
-            Auto slip {nextNumber} • Shop → Lahore/Company → Ready → Delivered
+            Tap any complaint to view full details • Direct LAN thermal slip printing
           </p>
         </div>
         <button
@@ -237,7 +299,7 @@ export function ComplaintsTab({
         ))}
       </div>
 
-      {/* List */}
+      {/* Clickable List */}
       <div className="space-y-2.5">
         {filtered.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
@@ -250,7 +312,13 @@ export function ComplaintsTab({
             return (
               <div
                 key={c.id}
-                className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
+                role="button"
+                tabIndex={0}
+                onClick={() => setDetailComplaintId(c.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') setDetailComplaintId(c.id)
+                }}
+                className="cursor-pointer space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs transition hover:border-teal-300 active:scale-[0.99]"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -268,28 +336,29 @@ export function ComplaintsTab({
                       )}
                     </div>
                     <div className="mt-1 text-sm font-bold text-slate-800">
-                      {c.itemName} <span className="text-xs font-semibold text-slate-500">×{c.qty} • {c.issue}</span>
+                      {c.itemName}{' '}
+                      <span className="text-xs font-semibold text-slate-500">
+                        ×{c.qty} • {c.issue}
+                      </span>
                     </div>
                     <div className="mt-0.5 text-[11px] text-slate-500">
                       {c.customerName} {c.phone ? `• ${c.phone}` : ''} • Co: {c.company}
                     </div>
-                    {c.sentNote && (
-                      <div className="mt-1 text-[10.5px] font-semibold text-sky-700">
-                        Note: {c.sentNote}
-                      </div>
-                    )}
                   </div>
                   <button
                     type="button"
-                    onClick={() => printComplaintSlip(c, settings)}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void printComplaintSlipDirect(c, settings, onToast)
+                    }}
                     aria-label="Print complaint slip"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
                   >
                     <Printer className="h-4 w-4" />
                   </button>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
                   {meta.next && (
                     <button
                       type="button"
@@ -323,6 +392,156 @@ export function ComplaintsTab({
           })
         )}
       </div>
+
+      {/* Full Complaint Detail Modal (Mobile & Desktop) */}
+      {detailComplaint && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-[2px] sm:items-center sm:p-4"
+          onClick={() => setDetailComplaintId(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="animate-slide-up flex max-h-[90vh] w-full max-w-md flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-mono text-base font-extrabold text-slate-900">
+                    {detailComplaint.number}
+                  </h3>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STATUS_META[detailComplaint.status].badge}`}
+                  >
+                    {STATUS_META[detailComplaint.status].label}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Registered: {formatDateTime(detailComplaint.createdAt).full}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailComplaintId(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3.5 overflow-y-auto p-5 text-xs">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 space-y-1.5">
+                <div className="text-sm font-extrabold text-slate-900">
+                  {detailComplaint.itemName} (×{detailComplaint.qty})
+                </div>
+                <div className="flex flex-wrap gap-2 text-slate-600">
+                  <span>
+                    Issue: <strong>{detailComplaint.issue}</strong>
+                  </span>
+                  <span>
+                    Company: <strong>{detailComplaint.company}</strong>
+                  </span>
+                  {detailComplaint.isShopBreakage && (
+                    <span className="rounded bg-rose-100 px-1.5 py-0.5 font-bold text-rose-800">
+                      Shop Breakage
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-1">
+                <div className="text-[10.5px] font-bold uppercase text-slate-400">Customer Info</div>
+                <div className="text-sm font-bold text-slate-900">{detailComplaint.customerName}</div>
+                {detailComplaint.phone && (
+                  <div className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-600">
+                    <Phone className="h-3.5 w-3.5 text-[#146356]" />
+                    {detailComplaint.phone}
+                  </div>
+                )}
+              </div>
+
+              {/* Status History Timeline */}
+              <div>
+                <div className="mb-2 text-[10.5px] font-bold uppercase text-slate-400">
+                  Status History
+                </div>
+                <div className="space-y-2 border-l-2 border-[#C5DDD4] pl-3">
+                  {(
+                    detailComplaint.statusHistory && detailComplaint.statusHistory.length > 0
+                      ? detailComplaint.statusHistory
+                      : [
+                          {
+                            status: 'pending_send' as ComplaintStatus,
+                            at: detailComplaint.createdAt,
+                            note: 'Complaint registered',
+                          },
+                          ...(detailComplaint.status !== 'pending_send'
+                            ? [
+                                {
+                                  status: detailComplaint.status,
+                                  at: detailComplaint.updatedAt,
+                                  note: detailComplaint.sentNote,
+                                },
+                              ]
+                            : []),
+                        ]
+                  ).map((ev, idx) => (
+                    <div key={idx} className="relative">
+                      <span className="absolute -left-[17px] top-1 h-2.5 w-2.5 rounded-full bg-[#146356]" />
+                      <div className="font-bold text-slate-900">{STATUS_META[ev.status].label}</div>
+                      <div className="flex items-center gap-1 text-[10.5px] text-slate-500">
+                        <Clock className="h-3 w-3" />
+                        {formatDateTime(ev.at).full}
+                      </div>
+                      {ev.note && <div className="mt-0.5 text-[11px] text-slate-600">{ev.note}</div>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-slate-100 p-4 pb-safe">
+              {STATUS_META[detailComplaint.status].next && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = STATUS_META[detailComplaint.status].next!
+                    if (next === 'sent_company') {
+                      setSentNoteModal(detailComplaint)
+                      setSentNote('')
+                    } else {
+                      onAdvanceStatus(detailComplaint.id, next)
+                    }
+                  }}
+                  className="flex h-11 w-full items-center justify-center gap-1.5 rounded-2xl bg-[#146356] text-xs font-extrabold text-white"
+                >
+                  <ArrowRight className="h-4 w-4" />
+                  {STATUS_META[detailComplaint.status].nextLabel}
+                </button>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void printComplaintSlipDirect(detailComplaint, settings, onToast)}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 text-xs font-bold text-white"
+                >
+                  <Printer className="h-4 w-4" />
+                  Print Slip (LAN)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openWhatsAppReady(detailComplaint)}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 text-xs font-bold text-white"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  WhatsApp
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* New Complaint Modal */}
       {formOpen && (
@@ -432,7 +651,7 @@ export function ComplaintsTab({
       {/* Sent to Lahore Note Modal */}
       {sentNoteModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/55 p-4"
           onClick={() => setSentNoteModal(null)}
         >
           <div
