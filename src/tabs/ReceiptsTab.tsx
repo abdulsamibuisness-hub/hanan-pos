@@ -16,6 +16,7 @@ import { formatDateTime, formatRs, getPktDateKey, isSameLocalDay, startOfPktDay 
 import type { PaymentMethod, Receipt, ShopSettings } from '../types'
 
 interface StaffEarningsSummary {
+  todaySales: number
   todayCommission: number
   monthSales: number
   targetPct: number
@@ -306,7 +307,7 @@ export function ReceiptsTab({
             </div>
             <div className="text-right">
               <div className="text-[10px] font-bold uppercase tracking-wider text-[#50665E]">
-                Total Earning
+                Total Earning Today
               </div>
               <div className="tabular-nums text-sm font-extrabold text-[#1C211E]">
                 {formatRs(staffEarnings.totalEarning)}
@@ -314,15 +315,15 @@ export function ReceiptsTab({
             </div>
           </div>
           <div className="mt-2">
-            <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-[#2C423B]">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold text-[#2C423B]">
               <span className="inline-flex items-center gap-1">
                 <Target className="h-3 w-3 text-[#146356]" />
-                150k Target: {formatRs(staffEarnings.monthSales)} ({staffEarnings.targetPct}%)
+                Aaj ka Target: {formatRs(staffEarnings.todaySales)} / Rs. 150,000 ({staffEarnings.targetPct}%)
               </span>
               <span>
                 {staffEarnings.targetAchieved
                   ? `+${formatRs(staffEarnings.targetBonus)} Bonus!`
-                  : 'Starts Rs. 1,500 (+10/1k)'}
+                  : `Baqi: ${formatRs(Math.max(0, 150000 - staffEarnings.todaySales))}`}
               </span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-white/80">

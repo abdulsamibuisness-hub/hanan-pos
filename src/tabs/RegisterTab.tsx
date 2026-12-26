@@ -11,6 +11,7 @@ import {
   Printer,
   ReceiptText,
   Save,
+  Scale,
   Search,
   Share2,
   ShieldCheck,
@@ -28,13 +29,19 @@ import { BulkAddModal } from '../components/modals/BulkAddModal'
 import { HeldBillsModal } from '../components/modals/HeldBillsModal'
 import { OutsideItemModal, type OutsideItemPayload } from '../components/modals/OutsideItemModal'
 import { QuickItemModal } from '../components/modals/QuickItemModal'
+import { ScrapBillModal } from '../components/modals/ScrapBillModal'
+import { MONEY_SOURCES } from '../lib/financeHelpers'
 import { formatAmountPlain, formatRs, sanitizeNumberInput } from '../lib/format'
 import type {
   CartItem,
   CatalogItem,
+  CustomerKhataEntry,
   HeldBill,
+  MoneySource,
   PaymentMethod,
   Receipt,
+  ScrapCategory,
+  ScrapLineItem,
   ShopSettings,
 } from '../types'
 
@@ -63,10 +70,16 @@ interface RegisterTabProps {
   catalog: CatalogItem[]
   cart: CartItem[]
   customerName: string
+  customerPhone?: string
   paymentMethod: PaymentMethod
+  isUdhaar?: boolean
   salesman: string
   customTotal: number | null
   advancePaid?: number | null
+  billScrapItems?: ScrapLineItem[]
+  cashRefundSource?: MoneySource
+  scrapCategories?: ScrapCategory[]
+  customerKhata?: CustomerKhataEntry[]
   invoiceNumber: string
   heldBills: HeldBill[]
   requiresApproval?: boolean
@@ -80,6 +93,11 @@ interface RegisterTabProps {
     saveOptions?: { saveToCatalog: boolean; defaultCategory: string; categoriesById: Record<string, string> },
   ) => void
   onAddOutsideItem?: (payload: OutsideItemPayload) => void
+  onDirectScrapBuy?: (payload: {
+    line: ScrapLineItem
+    source: MoneySource
+    customerName?: string
+  }) => void
   canSaveToCatalog?: boolean
   canShare?: boolean
   onQuickAddItem: (payload: {
@@ -96,10 +114,15 @@ interface RegisterTabProps {
   onRemoveCartItem: (id: string) => void
   onClearCart: () => void
   onChangeCustomerName: (name: string) => void
+  onChangeCustomerPhone?: (phone: string) => void
   onChangePaymentMethod: (method: PaymentMethod) => void
+  onChangeIsUdhaar?: (val: boolean) => void
   onChangeSalesman: (name: string) => void
   onChangeCustomTotal: (total: number | null) => void
   onChangeAdvancePaid?: (amount: number | null) => void
+  onChangeBillScrapItems?: (items: ScrapLineItem[]) => void
+  onChangeCashRefundSource?: (src: MoneySource) => void
+  onToast?: (msg: string, tone?: 'success' | 'info' | 'error') => void
   onHoldBill: () => void
   onResumeHeldBill: (bill: HeldBill) => void
   onDeleteHeldBill: (id: string) => void
@@ -114,10 +137,16 @@ export function RegisterTab({
   catalog,
   cart,
   customerName,
+  customerPhone = '',
   paymentMethod,
+  isUdhaar = false,
   salesman,
   customTotal,
   advancePaid = null,
+  billScrapItems = [],
+  cashRefundSource = 'upar_galla',
+  scrapCategories = [],
+  customerKhata = [],
   invoiceNumber,
   heldBills,
   requiresApproval = false,
@@ -128,6 +157,7 @@ export function RegisterTab({
   onAddCatalogItem,
   onAddCartItems,
   onAddOutsideItem,
+  onDirectScrapBuy,
   canSaveToCatalog = true,
   canShare = true,
   onQuickAddItem,
@@ -135,10 +165,15 @@ export function RegisterTab({
   onRemoveCartItem,
   onClearCart,
   onChangeCustomerName,
+  onChangeCustomerPhone,
   onChangePaymentMethod,
+  onChangeIsUdhaar,
   onChangeSalesman,
   onChangeCustomTotal,
   onChangeAdvancePaid,
+  onChangeBillScrapItems,
+  onChangeCashRefundSource,
+  onToast,
   onHoldBill,
   onResumeHeldBill,
   onDeleteHeldBill,
@@ -152,6 +187,7 @@ export function RegisterTab({
   const [bulkOpen, setBulkOpen] = useState(false)
   const [quickOpen, setQuickOpen] = useState(false)
   const [outsideOpen, setOutsideOpen] = useState(false)
+  const [scrapModalMode, setScrapModalMode] = useState<'exchange' | 'buy' | null>(null)
   const [heldOpen, setHeldOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [panelTab, setPanelTab] = useState<'bill' | 'receipt'>('bill')
@@ -213,11 +249,22 @@ export function RegisterTab({
   const discount =
     customTotal !== null && customTotal < subtotal ? Math.max(0, subtotal - customTotal) : 0
   const receiptSubtotal = effectiveTotal > subtotal ? effectiveTotal : subtotal
+  const scrapCredit = useMemo(
+    () => Math.round(billScrapItems.reduce((sum, s) => sum + Math.max(0, s.amount || 0), 0)),
+    [billScrapItems],
+  )
+  const netAfterScrap = Math.max(0, effectiveTotal - scrapCredit)
+  const cashRefundToCustomer = Math.max(0, scrapCredit - effectiveTotal)
+
   const clampedAdvance =
     advancePaid !== null && advancePaid > 0
-      ? Math.min(effectiveTotal, Math.max(0, Math.round(advancePaid)))
+      ? Math.min(netAfterScrap, Math.max(0, Math.round(advancePaid)))
       : 0
-  const remainingBalance = clampedAdvance > 0 ? Math.max(0, effectiveTotal - clampedAdvance) : 0
+  const remainingBalance = isUdhaar
+    ? Math.max(0, netAfterScrap - clampedAdvance)
+    : clampedAdvance > 0
+      ? Math.max(0, netAfterScrap - clampedAdvance)
+      : 0
 
   const liveReceipt: Receipt = useMemo(
     () => ({
@@ -231,8 +278,14 @@ export function RegisterTab({
       subtotal: receiptSubtotal,
       discount,
       total: effectiveTotal,
+      scrapItems: billScrapItems.length > 0 ? billScrapItems : undefined,
+      scrapCredit: scrapCredit > 0 ? scrapCredit : undefined,
+      cashRefundToCustomer: cashRefundToCustomer > 0 ? cashRefundToCustomer : undefined,
+      cashRefundSource: cashRefundToCustomer > 0 ? cashRefundSource : undefined,
+      paidAmount: isUdhaar ? clampedAdvance : clampedAdvance > 0 ? clampedAdvance : netAfterScrap,
       advancePaid: clampedAdvance > 0 ? clampedAdvance : undefined,
-      remainingBalance: clampedAdvance > 0 ? remainingBalance : undefined,
+      remainingBalance: remainingBalance > 0 ? remainingBalance : undefined,
+      note: isUdhaar && remainingBalance > 0 ? 'Udhaar' : undefined,
       status: 'Saved',
       paperWidthMm: settings.paper.widthMm,
       marginMm: settings.paper.marginMm,
@@ -246,7 +299,13 @@ export function RegisterTab({
       receiptSubtotal,
       discount,
       effectiveTotal,
+      billScrapItems,
+      scrapCredit,
+      cashRefundToCustomer,
+      cashRefundSource,
+      isUdhaar,
       clampedAdvance,
+      netAfterScrap,
       remainingBalance,
       settings,
     ],
@@ -591,15 +650,18 @@ export function RegisterTab({
               </div>
             </div>
 
-            {/* Payment Pills — soft peach active state matching Screenshots 2 & 3 */}
-            <div className="grid grid-cols-3 gap-2">
+            {/* Payment Pills: Cash | Card | Transfer | Udhaar */}
+            <div className="grid grid-cols-4 gap-1.5">
               {PAYMENT_OPTIONS.map((id) => {
-                const active = paymentMethod === id
+                const active = !isUdhaar && paymentMethod === id
                 return (
                   <button
                     key={id}
                     type="button"
-                    onClick={() => onChangePaymentMethod(id)}
+                    onClick={() => {
+                      onChangeIsUdhaar?.(false)
+                      onChangePaymentMethod(id)
+                    }}
                     className={`h-10 rounded-xl text-xs font-bold transition active:scale-[0.97] ${
                       active
                         ? 'bg-[#FBEAD6] text-[#1C211E] shadow-2xs ring-1 ring-[#ECCDA5]'
@@ -610,9 +672,23 @@ export function RegisterTab({
                   </button>
                 )
               })}
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeIsUdhaar?.(true)
+                  onChangePaymentMethod('Cash')
+                }}
+                className={`h-10 rounded-xl text-xs font-extrabold transition active:scale-[0.97] ${
+                  isUdhaar
+                    ? 'bg-amber-500 text-white shadow-2xs ring-1 ring-amber-600'
+                    : 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                }`}
+              >
+                Udhaar
+              </button>
             </div>
 
-            {/* Discount & Paid row — matching Screenshots 2 & 3 */}
+            {/* Discount & Paid row */}
             <div className="grid grid-cols-2 gap-2.5">
               <input
                 type="number"
@@ -636,17 +712,50 @@ export function RegisterTab({
               />
             </div>
 
-            {/* Customer Name (optional) */}
-            <div className="flex h-11 items-center gap-2 rounded-xl border border-[#C9C6BC] bg-[#F6F4EE] px-3.5 focus-within:border-[#146356] focus-within:bg-white">
-              <UserRound className="h-4 w-4 shrink-0 text-[#5A625D]" />
-              <input
-                type="text"
-                value={customerName}
-                onChange={(e) => onChangeCustomerName(e.target.value)}
-                placeholder="Customer Name (optional)"
-                aria-label="Customer Name"
-                className="w-full bg-transparent text-sm font-medium text-[#1C211E] placeholder:text-[#6E7771] focus:outline-none"
-              />
+            {/* Customer Name (with autocomplete suggestions from Customer Khata when Udhaar!) */}
+            <div className="space-y-2">
+              <div
+                className={`flex h-11 items-center gap-2 rounded-xl border px-3.5 focus-within:border-[#146356] focus-within:bg-white ${
+                  isUdhaar ? 'border-amber-400 bg-amber-50/70' : 'border-[#C9C6BC] bg-[#F6F4EE]'
+                }`}
+              >
+                <UserRound className={`h-4 w-4 shrink-0 ${isUdhaar ? 'text-amber-700' : 'text-[#5A625D]'}`} />
+                <input
+                  type="text"
+                  list={isUdhaar && !isStaff && customerKhata.length > 0 ? 'udhaar-customers-list' : undefined}
+                  value={customerName}
+                  onChange={(e) => {
+                    const val = e.target.value
+                    onChangeCustomerName(val)
+                    if (isUdhaar && !isStaff && onChangeCustomerPhone) {
+                      const match = customerKhata.find(
+                        (c) => c.name.toLowerCase() === val.trim().toLowerCase(),
+                      )
+                      if (match?.phone) onChangeCustomerPhone(match.phone)
+                    }
+                  }}
+                  placeholder={isUdhaar ? 'Customer Name (Udhaar Khata)' : 'Customer Name (optional)'}
+                  aria-label="Customer Name"
+                  className="w-full bg-transparent text-sm font-medium text-[#1C211E] placeholder:text-[#6E7771] focus:outline-none"
+                />
+                {isUdhaar && !isStaff && customerKhata.length > 0 && (
+                  <datalist id="udhaar-customers-list">
+                    {customerKhata.map((c) => (
+                      <option key={c.id} value={c.name} />
+                    ))}
+                  </datalist>
+                )}
+              </div>
+              {isUdhaar && onChangeCustomerPhone && (
+                <input
+                  type="tel"
+                  value={customerPhone}
+                  onChange={(e) => onChangeCustomerPhone(e.target.value)}
+                  placeholder="Customer Phone / WhatsApp (optional)"
+                  aria-label="Customer Phone"
+                  className="h-10 w-full rounded-xl border border-amber-300 bg-amber-50/50 px-3.5 text-xs font-semibold text-[#1C211E] placeholder:text-amber-800/60 focus:border-amber-500 focus:bg-white focus:outline-none"
+                />
+              )}
             </div>
 
             {/* Salesman: locked badge for staff, selectable pills + input for owner/offline */}
@@ -691,7 +800,7 @@ export function RegisterTab({
               </div>
             )}
 
-            {/* Soft Mint Subtotal & Grand Total Card — matching Screenshots 2 & 3 */}
+            {/* Soft Mint Subtotal, Scrap Exchange & Grand Total Card */}
             <div className="rounded-2xl bg-[#E2EFEA] p-4">
               <div className="flex items-center justify-between text-xs font-semibold text-[#2C423B]">
                 <span>Subtotal ({totalPcs} pcs)</span>
@@ -723,15 +832,84 @@ export function RegisterTab({
                   />
                 </div>
               </div>
-              {effectiveTotal > 0 && onChangeAdvancePaid && (
+
+              {/* Scrap Kaato / Badlo (Purane Bartan Exchange on Bill) */}
+              {onChangeBillScrapItems && scrapCategories.length > 0 && (
+                <div className="mt-2.5 border-t border-[#C5DDD4] pt-2.5">
+                  {billScrapItems.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setScrapModalMode('exchange')}
+                      className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#146356] bg-white/80 text-xs font-extrabold text-[#146356] hover:bg-white"
+                    >
+                      <Scale className="h-3.5 w-3.5" />
+                      + Scrap Kaato / Badlo (Purane Bartan)
+                    </button>
+                  ) : (
+                    <div className="space-y-1.5 rounded-xl border border-[#B8D2C8] bg-white p-2.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-extrabold text-[#146356]">
+                          Less: Scrap / Purane Bartan
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setScrapModalMode('exchange')}
+                            className="text-[11px] font-bold text-[#146356] underline"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onChangeBillScrapItems([])}
+                            className="text-[11px] font-bold text-rose-600"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                      {billScrapItems.map((sc) => (
+                        <div key={sc.id} className="flex justify-between font-semibold text-slate-700">
+                          <span>
+                            {sc.categoryName} ({sc.weightKg} kg)
+                          </span>
+                          <span className="tabular-nums text-rose-700">-{formatRs(sc.amount)}</span>
+                        </div>
+                      ))}
+                      <div className="flex items-center justify-between border-t border-slate-100 pt-1.5 text-xs font-extrabold text-slate-900">
+                        <span>{cashRefundToCustomer > 0 ? 'Customer ko Cash Wapis' : 'Net Payable'}</span>
+                        <span className={`tabular-nums text-sm ${cashRefundToCustomer > 0 ? 'text-amber-700' : 'text-[#146356]'}`}>
+                          {formatRs(cashRefundToCustomer > 0 ? cashRefundToCustomer : netAfterScrap)}
+                        </span>
+                      </div>
+                      {cashRefundToCustomer > 0 && onChangeCashRefundSource && (
+                        <select
+                          value={cashRefundSource}
+                          onChange={(e) => onChangeCashRefundSource(e.target.value as MoneySource)}
+                          className="h-9 w-full rounded-lg border border-amber-300 bg-amber-50 px-2 text-[11px] font-bold text-amber-950"
+                        >
+                          {MONEY_SOURCES.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              Wapis from: {m.shortLabel}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Advance / Biyana / Udhaar Baqi */}
+              {netAfterScrap > 0 && onChangeAdvancePaid && (
                 <div className="mt-2.5 border-t border-[#C5DDD4] pt-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <div className="text-xs font-bold text-[#1C211E]">
-                        Advance / Biyana (optional)
+                        {isUdhaar ? 'Abhi Kitne Diye? (0 = Kul Udhaar)' : 'Advance / Biyana (optional)'}
                       </div>
                       <div className="text-[10px] text-[#50665E]">
-                        Leave empty if paid in full
+                        {isUdhaar ? 'Baqi Customer Udhaar Khata mein jayega' : 'Leave empty if paid in full'}
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-[#ECCDA5] bg-[#FAF3E8] px-2.5 py-1 focus-within:border-[#C86D24]">
@@ -740,7 +918,7 @@ export function RegisterTab({
                         type="number"
                         inputMode="numeric"
                         min="0"
-                        max={effectiveTotal}
+                        max={netAfterScrap}
                         aria-label="Advance Paid (Biyana)"
                         value={advancePaid !== null && advancePaid > 0 ? advancePaid : ''}
                         placeholder="0"
@@ -751,26 +929,26 @@ export function RegisterTab({
                             return
                           }
                           const val = Math.max(0, Math.round(sanitizeNumberInput(raw)))
-                          onChangeAdvancePaid(Math.min(effectiveTotal, val))
+                          onChangeAdvancePaid(Math.min(netAfterScrap, val))
                         }}
                         className="tabular-nums w-20 bg-transparent text-right text-sm font-extrabold text-[#1C211E] placeholder:text-[#9A8A76] focus:outline-none"
                       />
                     </div>
                   </div>
-                  {clampedAdvance > 0 && remainingBalance > 0 && (
+                  {remainingBalance > 0 && (
                     <div className="mt-1.5 flex items-center justify-between rounded-lg bg-[#FBEAD6] px-2.5 py-1.5 text-xs font-extrabold text-[#8E5615]">
-                      <span>Baqi Raqam</span>
+                      <span>{isUdhaar ? 'Udhaar / Baqi Raqam' : 'Baqi Raqam'}</span>
                       <span className="tabular-nums">{formatRs(remainingBalance)}</span>
                     </div>
                   )}
                 </div>
               )}
 
-              {paidInput.trim() && Number(paidInput) > effectiveTotal && (
+              {paidInput.trim() && Number(paidInput) > netAfterScrap && !isUdhaar && (
                 <div className="mt-2 flex items-center justify-between text-xs font-bold text-[#146356]">
                   <span>Change to Return</span>
                   <span className="tabular-nums">
-                    {formatRs(Number(paidInput) - effectiveTotal)}
+                    {formatRs(Number(paidInput) - netAfterScrap)}
                   </span>
                 </div>
               )}
@@ -890,7 +1068,7 @@ export function RegisterTab({
               </div>
               <div className="text-right">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-[#50665E]">
-                  Total Earning
+                  Total Earning Today
                 </div>
                 <div className="tabular-nums text-sm font-extrabold text-[#1C211E]">
                   {formatRs(staffEarnings.totalEarning)}
@@ -905,15 +1083,15 @@ export function RegisterTab({
               </div>
             </div>
             <div className="mt-2">
-              <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-[#2C423B]">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold text-[#2C423B]">
                 <span className="inline-flex items-center gap-1">
                   <Target className="h-3 w-3 text-[#146356]" />
-                  150k Target: {formatRs(staffEarnings.monthSales)} ({staffEarnings.targetPct}%)
+                  Aaj ka Target: {formatRs(staffEarnings.todaySales)} / Rs. 150,000 ({staffEarnings.targetPct}%)
                 </span>
                 <span>
                   {staffEarnings.targetAchieved
                     ? `+${formatRs(staffEarnings.targetBonus)} Bonus!`
-                    : 'Starts Rs. 1,500 (+10/1k)'}
+                    : `Baqi: ${formatRs(Math.max(0, 150000 - staffEarnings.todaySales))}`}
                 </span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-white/80">
@@ -1029,6 +1207,33 @@ export function RegisterTab({
               )}
             </button>
           </div>
+
+          {scrapCategories.length > 0 && (onChangeBillScrapItems || (!isStaff && onDirectScrapBuy)) && (
+            <div className={`grid gap-1.5 ${!isStaff && onDirectScrapBuy ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {onChangeBillScrapItems && (
+                <button
+                  type="button"
+                  onClick={() => setScrapModalMode('exchange')}
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-2xl border border-emerald-300 bg-emerald-50 px-2.5 text-[11px] font-extrabold text-[#146356] transition hover:bg-emerald-100 active:scale-[0.98]"
+                >
+                  <Scale className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    Scrap Kaato{billScrapItems.length > 0 ? ` (-${formatRs(scrapCredit)})` : ' (Bill se)'}
+                  </span>
+                </button>
+              )}
+              {!isStaff && onDirectScrapBuy && (
+                <button
+                  type="button"
+                  onClick={() => setScrapModalMode('buy')}
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-2xl border border-[#146356] bg-[#146356] px-2.5 text-[11px] font-extrabold text-white transition hover:bg-[#0F4E44] active:scale-[0.98]"
+                >
+                  <Scale className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Scrap Kharid (Cash Do)</span>
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
@@ -1311,6 +1516,21 @@ export function RegisterTab({
         }}
         onDelete={onDeleteHeldBill}
       />
+      {scrapModalMode && (
+        <ScrapBillModal
+          open={Boolean(scrapModalMode)}
+          mode={scrapModalMode}
+          categories={scrapCategories}
+          initialLines={scrapModalMode === 'exchange' ? billScrapItems : []}
+          onClose={() => setScrapModalMode(null)}
+          onSaveExchange={(lines) => {
+            onChangeBillScrapItems?.(lines)
+            if (lines.length > 0 && window.innerWidth < 1024) setDrawerOpen(true)
+          }}
+          onSaveDirectBuy={onDirectScrapBuy}
+          onToast={(m, t) => onToast?.(m, t)}
+        />
+      )}
     </div>
   )
 }

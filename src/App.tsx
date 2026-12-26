@@ -61,11 +61,13 @@ import {
 } from './lib/cloudSync'
 import {
   buildEscPosChaiSlip,
+  getQuickSlipMeta,
   getTodayDateKey,
   loadAllChaiSlips,
   printChaiSlipFromComputer,
   saveAllChaiSlips,
   type ChaiSlipRecord,
+  type QuickSlipItemType,
 } from './lib/chaiSlip'
 import { ditherImageToMonochrome } from './lib/dithering'
 import { checkLanPrinterStatus, printRawBytesToLan, printViaLanOrFallback } from './lib/escpos'
@@ -77,7 +79,7 @@ import {
   getDarazRunningBalance,
   mergeLegacySalesmenIntoRoster,
 } from './lib/financeHelpers'
-import { formatInvoiceNumber, generateId, getPktDateKey, isSameLocalDay, startOfPktDay } from './lib/format'
+import { formatInvoiceNumber, generateId, getPktDateKey, startOfPktDay } from './lib/format'
 import {
   calcProfitCommission,
   calcTargetBonus,
@@ -181,6 +183,7 @@ import type {
   ScrapCategory,
   ScrapDealerSale,
   ScrapIntakeRecord,
+  ScrapLineItem,
   ShopSettings,
   StaffInvite,
   StaffKhataEntry,
@@ -267,6 +270,10 @@ export function App() {
   const [salesman, setSalesman] = useState<string>(DEFAULT_SETTINGS.defaultSalesman)
   const [customTotal, setCustomTotal] = useState<number | null>(null)
   const [advancePaid, setAdvancePaid] = useState<number | null>(null)
+  const [isUdhaar, setIsUdhaar] = useState(false)
+  const [customerPhone, setCustomerPhone] = useState('')
+  const [billScrapItems, setBillScrapItems] = useState<ScrapLineItem[]>([])
+  const [cashRefundSource, setCashRefundSource] = useState<MoneySource>('upar_galla')
 
   // Print Queue (centralized view + Cancel support)
   const [printJobs, setPrintJobs] = useState<PrintJob[]>([])
@@ -1578,11 +1585,22 @@ export function App() {
       const discount = total < subtotal ? Math.max(0, subtotal - total) : 0
       const receiptSubtotal = total > subtotal ? total : subtotal
 
+      const scrapCredit = Math.round(
+        billScrapItems.reduce((s, sc) => s + Math.max(0, sc.amount || 0), 0),
+      )
+      const netAfterScrap = Math.max(0, total - scrapCredit)
+      const cashRefundToCustomer = Math.max(0, scrapCredit - total)
+
       const adv =
         advancePaid !== null && advancePaid > 0
-          ? Math.min(total, Math.max(0, Math.round(advancePaid)))
+          ? Math.min(netAfterScrap, Math.max(0, Math.round(advancePaid)))
           : 0
-      const rem = adv > 0 ? Math.max(0, total - adv) : 0
+      const rem = isUdhaar
+        ? Math.max(0, netAfterScrap - adv)
+        : adv > 0
+          ? Math.max(0, netAfterScrap - adv)
+          : 0
+      const paidAmount = isUdhaar ? adv : adv > 0 ? adv : netAfterScrap
 
       // True profit calculation across catalog & outside items
       let grossProfit = 0
@@ -1611,8 +1629,14 @@ export function App() {
         subtotal: receiptSubtotal,
         discount,
         total,
+        scrapItems: billScrapItems.length > 0 ? billScrapItems : undefined,
+        scrapCredit: scrapCredit > 0 ? scrapCredit : undefined,
+        cashRefundToCustomer: cashRefundToCustomer > 0 ? cashRefundToCustomer : undefined,
+        cashRefundSource: cashRefundToCustomer > 0 ? cashRefundSource : undefined,
+        paidAmount,
         advancePaid: adv > 0 ? adv : undefined,
-        remainingBalance: adv > 0 ? rem : undefined,
+        remainingBalance: rem > 0 ? rem : undefined,
+        note: isUdhaar && rem > 0 ? 'Udhaar' : undefined,
         profit,
         stockDeducted: true,
         status,
@@ -1620,11 +1644,101 @@ export function App() {
         marginMm: settings.paper.marginMm,
       }
     },
-    [cart, customTotal, advancePaid, nextInvoiceNumber, customerName, salesman, paymentMethod, settings],
+    [
+      cart,
+      customTotal,
+      billScrapItems,
+      cashRefundSource,
+      advancePaid,
+      isUdhaar,
+      nextInvoiceNumber,
+      customerName,
+      salesman,
+      paymentMethod,
+      settings,
+    ],
+  )
+
+  const recordBillSideEffects = useCallback(
+    (receipt: Receipt, phoneHint?: string) => {
+      // Auto-record Scrap Exchange into Scrap Inventory
+      if (receipt.scrapItems && receipt.scrapItems.length > 0) {
+        const totalWeightKg = Number(
+          receipt.scrapItems.reduce((s, l) => s + (l.weightKg || 0), 0).toFixed(3),
+        )
+        const totalAmount = receipt.scrapItems.reduce((s, l) => s + (l.amount || 0), 0)
+        const intakeRec: ScrapIntakeRecord = {
+          id: `si_ex_${receipt.id}`,
+          dateKey: getPktDateKey(receipt.createdAt),
+          kind: 'exchange',
+          receiptId: receipt.id,
+          invoiceNumber: receipt.invoiceNumber,
+          lines: receipt.scrapItems,
+          totalWeightKg,
+          totalAmount,
+          customerName: receipt.customerName,
+          handledBy: receipt.salesman || userRef.current?.displayName || 'Owner',
+          createdAt: Date.now(),
+        }
+        setScrapIntakes((prev) =>
+          prev.some((x) => x.id === intakeRec.id) ? prev : [intakeRec, ...prev],
+        )
+      }
+
+      // Auto-post Udhaar / Remaining Balance into Customer Udhaar Khata
+      const due = Math.max(0, receipt.remainingBalance ?? 0)
+      const custName = (receipt.customerName || '').trim()
+      if (due > 0 && custName) {
+        const cleanPhone = (phoneHint || '').trim()
+        const existing = customerKhataRef.current.find(
+          (c) =>
+            (cleanPhone && c.phone && c.phone.replace(/\D/g, '') === cleanPhone.replace(/\D/g, '')) ||
+            c.name.trim().toLowerCase() === custName.toLowerCase(),
+        )
+        const txId = `ctx_${receipt.id}`
+        const tx = {
+          id: txId,
+          type: 'udhaar' as const,
+          amount: due,
+          note: `Bill #${receipt.invoiceNumber}`,
+          at: Date.now(),
+        }
+        if (existing) {
+          if (!existing.transactions.some((t) => t.id === txId)) {
+            const updated: CustomerKhataEntry = {
+              ...existing,
+              phone: existing.phone || cleanPhone,
+              totalUdhaar: existing.totalUdhaar + due,
+              transactions: [tx, ...existing.transactions],
+              updatedAt: Date.now(),
+            }
+            const nextList = customerKhataRef.current.map((c) => (c.id === existing.id ? updated : c))
+            customerKhataRef.current = nextList
+            setCustomerKhata(nextList)
+          }
+        } else {
+          const entry: CustomerKhataEntry = {
+            id: generateId('ckh'),
+            name: custName,
+            phone: cleanPhone,
+            totalUdhaar: due,
+            paymentsReceived: 0,
+            transactions: [tx],
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          }
+          const nextList = [entry, ...customerKhataRef.current]
+          customerKhataRef.current = nextList
+          setCustomerKhata(nextList)
+        }
+      }
+    },
+    [],
   )
 
   const commitReceipt = useCallback(
     (receipt: Receipt, clearAfter: boolean) => {
+      const phoneSnap = customerPhone.trim()
       setReceipts((prev) => [receipt, ...prev])
       setSettings((prev) => ({ ...prev, nextInvoiceSeq: prev.nextInvoiceSeq + 1 }))
       if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
@@ -1707,14 +1821,23 @@ export function App() {
         setOutsideEntries((prev) => [...newOutside, ...prev])
       }
 
+      // 3. Auto-record Scrap Exchange & Customer Udhaar Khata on non-pending bills
+      if (receipt.status !== 'Pending Approval') {
+        recordBillSideEffects(receipt, phoneSnap)
+      }
+
       if (clearAfter) {
         setCart([])
         setCustomerName('')
+        setCustomerPhone('')
         setCustomTotal(null)
         setAdvancePaid(null)
+        setIsUdhaar(false)
+        setBillScrapItems([])
+        setCashRefundSource('upar_galla')
       }
     },
-    [],
+    [customerPhone, recordBillSideEffects],
   )
 
   const handleSettleReceiptBalance = useCallback(
@@ -1838,6 +1961,7 @@ export function App() {
           if (userRef.current && roleRef.current === 'owner') {
             void updateCloudReceiptStatus(receipt.id, 'Approved').catch(() => {})
           }
+          recordBillSideEffects(approvedReceipt)
           logActivity(
             'Bill Approve',
             `Approved & printed ${receipt.salesman}'s bill (Rs. ${receipt.total})`,
@@ -1858,7 +1982,7 @@ export function App() {
         },
       })
     },
-    [enqueuePrintJob, logActivity, showToast],
+    [enqueuePrintJob, logActivity, recordBillSideEffects, showToast],
   )
 
   const handleApproveOnly = useCallback(
@@ -3088,7 +3212,7 @@ export function App() {
       return hasCost ? Math.round(gross - (r.discount || 0)) : 0
     }
 
-    const todayBillsList = myValidBills.filter((r) => isSameLocalDay(r.createdAt, now))
+    const todayBillsList = myValidBills.filter((r) => getPktDateKey(r.createdAt) === todayKey)
     const todaySales = todayBillsList.reduce((sum, r) => sum + r.total, 0)
     const todayProfit = todayBillsList.reduce((sum, r) => sum + getProfit(r), 0)
     const monthSales = myValidBills
@@ -3096,7 +3220,8 @@ export function App() {
       .reduce((sum, r) => sum + r.total, 0)
 
     const todayCommission = calcProfitCommission(todayProfit)
-    const target = calcTargetBonus(monthSales)
+    // Strictly 1-day (today PKT) target & bonus — NOT multi-day or monthly!
+    const target = calcTargetBonus(todaySales)
 
     // Build 14-day PKT day-by-day history (newest first — covers 6d, 7d, 14d toggles)
     const history: StaffHistoryDay[] = []
@@ -3108,6 +3233,7 @@ export function App() {
       const sales = dayBills.reduce((s, r) => s + r.total, 0)
       const profit = dayBills.reduce((s, r) => s + getProfit(r), 0)
       const commission = calcProfitCommission(profit)
+      const dayTarget = calcTargetBonus(sales)
       const dt = new Date(start + 12 * 3600_000)
       const label =
         i === 0
@@ -3126,7 +3252,7 @@ export function App() {
         bills: dayBills.length,
         sales,
         commission,
-        earning: commission,
+        earning: commission + dayTarget.bonus,
       })
     }
 
@@ -3184,18 +3310,50 @@ export function App() {
     showToast('Sent test receipt to computer printer!', 'success')
   }, [salesman, settings, showToast])
 
-  // Chai Slip Actions (tracked separately from sales revenue)
+  const handleDirectScrapBuyFromRegister = useCallback(
+    (payload: { line: ScrapLineItem; source: MoneySource; customerName?: string }) => {
+      const rec: ScrapIntakeRecord = {
+        id: generateId('si'),
+        dateKey: getPktDateKey(Date.now()),
+        kind: 'direct_purchase',
+        lines: [payload.line],
+        totalWeightKg: payload.line.weightKg,
+        totalAmount: payload.line.amount,
+        source: payload.source,
+        customerName: payload.customerName,
+        handledBy: salesman || userRef.current?.displayName || 'Owner',
+        createdAt: Date.now(),
+      }
+      handleAddScrapIntake(rec)
+      showToast(
+        `Scrap kharida: ${payload.line.weightKg} kg ${payload.line.categoryName} (Rs. ${payload.line.amount.toLocaleString('en-PK')})`,
+        'success',
+      )
+    },
+    [handleAddScrapIntake, salesman, showToast],
+  )
+
+  // Chai / Washing Machine / Pankha / Silai Machine Slip Actions (tracked separately from sales revenue)
   const handlePrintChaiSlip = useCallback(
-    async (cups: number, note: string, slipNode: HTMLElement | null) => {
+    async (
+      cups: number,
+      note: string,
+      slipNode: HTMLElement | null,
+      itemType: QuickSlipItemType = 'chai',
+      slipSalesman?: string,
+    ) => {
       const dateKey = getTodayDateKey()
       const todayCount = chaiSlips
         .filter((s) => s.dateKey === dateKey)
         .reduce((max, s) => Math.max(max, s.slipNumber), 0)
+      const meta = getQuickSlipMeta(itemType)
       const slip: ChaiSlipRecord = {
         id: generateId('chai'),
         slipNumber: todayCount + 1,
         dateKey,
         cups,
+        itemType,
+        salesman: meta.needsSalesman ? slipSalesman?.trim() || undefined : undefined,
         note: note || undefined,
         createdAt: Date.now(),
       }
@@ -3204,22 +3362,23 @@ export function App() {
         saveAllChaiSlips(next)
         return next
       })
+      const slipLabel =
+        itemType === 'chai'
+          ? `Chai slip #${slip.slipNumber} (${cups} cup${cups > 1 ? 's' : ''})`
+          : `${meta.label} slip #${slip.slipNumber} (${cups}${slip.salesman ? ` • ${slip.salesman}` : ''})`
       if (Capacitor.isNativePlatform()) {
         const raster = await buildRasterEscPosFromNode(slipNode, settingsRef.current)
         const bytes = raster || buildEscPosChaiSlip(slip, settingsRef.current)
         const res = await printRawBytesToLan(bytes, settingsRef.current)
         showToast(
           res.ok
-            ? `Chai slip #${slip.slipNumber} (${cups} cup${cups > 1 ? 's' : ''}) printed!`
+            ? `${slipLabel} printed!`
             : `Slip saved locally — printer error: ${res.message}`,
           res.ok ? 'success' : 'error',
         )
       } else {
         printChaiSlipFromComputer(slip, settingsRef.current)
-        showToast(
-          `Chai slip #${slip.slipNumber} (${cups} cup${cups > 1 ? 's' : ''}) sent to printer!`,
-          'success',
-        )
+        showToast(`${slipLabel} sent to printer!`, 'success')
       }
     },
     [chaiSlips, showToast],
@@ -3529,10 +3688,16 @@ export function App() {
             catalog={catalog}
             cart={cart}
             customerName={customerName}
+            customerPhone={customerPhone}
             paymentMethod={paymentMethod}
+            isUdhaar={isUdhaar}
             salesman={salesman}
             customTotal={customTotal}
             advancePaid={advancePaid}
+            billScrapItems={billScrapItems}
+            cashRefundSource={cashRefundSource}
+            scrapCategories={scrapCategories}
+            customerKhata={isOwnerCloud ? customerKhata : []}
             invoiceNumber={nextInvoiceNumber}
             heldBills={heldBills}
             requiresApproval={staffNeedsApproval}
@@ -3543,17 +3708,29 @@ export function App() {
             onAddCatalogItem={handleAddCatalogItem}
             onAddCartItems={handleAddCartItems}
             onAddOutsideItem={handleAddOutsideItem}
+            onDirectScrapBuy={isOwnerCloud ? handleDirectScrapBuyFromRegister : undefined}
             canSaveToCatalog={canAddCatalog}
             canShare={canShareBill}
             onQuickAddItem={handleQuickAddItem}
             onUpdateCartItem={handleUpdateCartItem}
             onRemoveCartItem={handleRemoveCartItem}
-            onClearCart={handleClearCart}
+            onClearCart={() => {
+              handleClearCart()
+              setIsUdhaar(false)
+              setCustomerPhone('')
+              setBillScrapItems([])
+              setCashRefundSource('upar_galla')
+            }}
             onChangeCustomerName={setCustomerName}
+            onChangeCustomerPhone={setCustomerPhone}
             onChangePaymentMethod={setPaymentMethod}
+            onChangeIsUdhaar={setIsUdhaar}
             onChangeSalesman={setSalesman}
             onChangeCustomTotal={setCustomTotal}
             onChangeAdvancePaid={setAdvancePaid}
+            onChangeBillScrapItems={setBillScrapItems}
+            onChangeCashRefundSource={setCashRefundSource}
+            onToast={showToast}
             onHoldBill={handleHoldBill}
             onResumeHeldBill={handleResumeHeldBill}
             onDeleteHeldBill={handleDeleteHeldBill}
@@ -3997,8 +4174,12 @@ export function App() {
           open={chaiOpen}
           slips={chaiSlips}
           settings={settings}
+          defaultSalesman={assignedSalesman || salesman}
+          isStaff={isStaff}
           onClose={() => setChaiOpen(false)}
-          onPrintChaiSlip={(cups, note, node) => void handlePrintChaiSlip(cups, note, node)}
+          onPrintChaiSlip={(cups, note, node, itemType, slipSalesman) =>
+            void handlePrintChaiSlip(cups, note, node, itemType, slipSalesman)
+          }
           onDeleteSlip={handleDeleteChaiSlip}
           onResetToday={handleResetTodayChai}
         />

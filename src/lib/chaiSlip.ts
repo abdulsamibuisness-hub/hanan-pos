@@ -1,10 +1,65 @@
 import type { PaperWidthMm, ShopSettings } from '../types'
 
+export type QuickSlipItemType = 'chai' | 'washing_machine' | 'pankha' | 'silai_machine'
+
+export const QUICK_SLIP_ITEMS: {
+  id: QuickSlipItemType
+  label: string
+  urduTitle: string
+  urduUnit: string
+  engTitle: string
+  engUnit: string
+  needsSalesman: boolean
+}[] = [
+  {
+    id: 'chai',
+    label: 'Chai',
+    urduTitle: 'چائے کی پرچی',
+    urduUnit: 'کپ چائے',
+    engTitle: 'CHAI SLIP',
+    engUnit: 'CUP',
+    needsSalesman: false,
+  },
+  {
+    id: 'washing_machine',
+    label: 'Washing Machine',
+    urduTitle: 'واشنگ مشین کی پرچی',
+    urduUnit: 'واشنگ مشین',
+    engTitle: 'WASHING MACHINE',
+    engUnit: 'QTY',
+    needsSalesman: true,
+  },
+  {
+    id: 'pankha',
+    label: 'Pankha',
+    urduTitle: 'پنکھے کی پرچی',
+    urduUnit: 'پنکھا',
+    engTitle: 'PANKHA (FAN)',
+    engUnit: 'QTY',
+    needsSalesman: true,
+  },
+  {
+    id: 'silai_machine',
+    label: 'Silai Machine',
+    urduTitle: 'سلائی مشین کی پرچی',
+    urduUnit: 'سلائی مشین',
+    engTitle: 'SILAI MACHINE',
+    engUnit: 'QTY',
+    needsSalesman: true,
+  },
+]
+
+export function getQuickSlipMeta(itemType?: QuickSlipItemType) {
+  return QUICK_SLIP_ITEMS.find((i) => i.id === itemType) || QUICK_SLIP_ITEMS[0]
+}
+
 export interface ChaiSlipRecord {
   id: string
   slipNumber: number
   dateKey: string
   cups: number
+  itemType?: QuickSlipItemType
+  salesman?: string
   note?: string
   createdAt: number
 }
@@ -81,12 +136,13 @@ function getColsForPaper(widthMm: PaperWidthMm): number {
 }
 
 /**
- * Compact raw ESC/POS fallback for Chai Slip (used if raster capture is unavailable).
+ * Compact raw ESC/POS fallback for Chai / Machine Slip (used if raster capture is unavailable).
  */
 export function buildEscPosChaiSlip(slip: ChaiSlipRecord, settings: ShopSettings): Uint8Array {
   const enc = new TextEncoder()
   const cols = getColsForPaper(settings.paper.widthMm)
   const rule = '-'.repeat(cols) + '\n'
+  const meta = getQuickSlipMeta(slip.itemType)
   const chunks: Uint8Array[] = []
 
   chunks.push(new Uint8Array([ESC, 0x40]))
@@ -94,11 +150,20 @@ export function buildEscPosChaiSlip(slip: ChaiSlipRecord, settings: ShopSettings
   chunks.push(new Uint8Array([ESC, 0x45, 0x01]))
   chunks.push(enc.encode(`${settings.shortName}\n`))
   chunks.push(new Uint8Array([ESC, 0x45, 0x00]))
-  chunks.push(enc.encode(`CHAI SLIP #${slip.slipNumber}\n`))
+  chunks.push(enc.encode(`${meta.engTitle} #${slip.slipNumber}\n`))
   chunks.push(enc.encode(rule))
   chunks.push(new Uint8Array([ESC, 0x45, 0x01, GS, 0x21, 0x11]))
-  chunks.push(enc.encode(`${slip.cups} CUP${slip.cups > 1 ? 'S' : ''} CHAI\n`))
+  if (meta.id === 'chai') {
+    chunks.push(enc.encode(`${slip.cups} CUP${slip.cups > 1 ? 'S' : ''} CHAI\n`))
+  } else {
+    chunks.push(enc.encode(`${slip.cups} x ${meta.label.toUpperCase()}\n`))
+  }
   chunks.push(new Uint8Array([GS, 0x21, 0x00, ESC, 0x45, 0x00]))
+  if (slip.salesman?.trim()) {
+    chunks.push(new Uint8Array([ESC, 0x45, 0x01]))
+    chunks.push(enc.encode(`By: ${slip.salesman.trim()}\n`))
+    chunks.push(new Uint8Array([ESC, 0x45, 0x00]))
+  }
   if (slip.note?.trim()) {
     chunks.push(enc.encode(`${slip.note.trim()}\n`))
   }
@@ -111,15 +176,16 @@ export function buildEscPosChaiSlip(slip: ChaiSlipRecord, settings: ShopSettings
 }
 
 /**
- * Prints the compact Chai Slip directly from the Computer browser via hidden iframe.
+ * Prints the compact Chai / Washing Machine / Pankha / Silai Machine Slip directly from Computer.
  */
 export function printChaiSlipFromComputer(slip: ChaiSlipRecord, settings: ShopSettings): void {
   const widthMm = settings.paper.widthMm || 72
+  const meta = getQuickSlipMeta(slip.itemType)
   const html = `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
-<title>Chai Slip #${slip.slipNumber}</title>
+<title>${escHtml(meta.engTitle)} #${slip.slipNumber}</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;800&family=Noto+Nastaliq+Urdu:wght@700&display=swap" rel="stylesheet" />
 <style>
   @page { size: ${widthMm}mm auto; margin: 0; }
@@ -147,11 +213,12 @@ export function printChaiSlipFromComputer(slip: ChaiSlipRecord, settings: ShopSe
 <body>
   <div class="box">
     <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;">${escHtml(settings.shortName)}</div>
-    <div class="urdu" style="font-size:15px;font-weight:700;line-height:1.9;margin-top:2px;">چائے کی پرچی</div>
+    <div class="urdu" style="font-size:15px;font-weight:700;line-height:1.9;margin-top:2px;">${escHtml(meta.urduTitle)}</div>
     <div class="cups">
       <div style="font-size:32px;font-weight:800;line-height:1;">${slip.cups}</div>
-      <div class="urdu" style="font-size:15px;font-weight:700;line-height:1.8;">کپ چائے</div>
+      <div class="urdu" style="font-size:15px;font-weight:700;line-height:1.8;">${escHtml(meta.urduUnit)}</div>
     </div>
+    ${slip.salesman?.trim() ? `<div style="font-size:13px;font-weight:800;border-top:1px dashed #000;padding-top:5px;margin-top:4px;">Salesman: ${escHtml(slip.salesman.trim())}</div>` : ''}
     ${slip.note?.trim() ? `<div style="font-size:12px;font-weight:800;border-top:1px dashed #000;padding-top:4px;margin-top:4px;">${escHtml(slip.note.trim())}</div>` : ''}
     <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:700;border-top:1px dashed #000;padding-top:4px;margin-top:6px;">
       <span>Slip #${slip.slipNumber}</span>

@@ -144,7 +144,11 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                 Payment
               </div>
               <div className="text-[11px] font-extrabold uppercase tracking-wider leading-tight">
-                {receipt.paymentMethod}
+                {receipt.note === 'Udhaar' ||
+                ((receipt.remainingBalance ?? 0) > 0 &&
+                  (receipt.paidAmount ?? receipt.advancePaid ?? 0) === 0)
+                  ? 'UDHAAR'
+                  : receipt.paymentMethod}
               </div>
             </div>
           </div>
@@ -281,7 +285,37 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                   </div>
                 )}
 
+                {/* Scrap Exchange / Purane Bartan Deduction */}
+                {(receipt.scrapCredit ?? 0) > 0 && (
+                  <div className="mt-2 space-y-1 rounded-lg border-[1.5px] border-dashed border-black px-2.5 py-1.5 text-[11px] font-extrabold">
+                    <div className="border-b border-dashed border-black/50 pb-0.5 text-[9.5px] uppercase tracking-[0.1em]">
+                      Less: Scrap / Purane Bartan
+                    </div>
+                    {(receipt.scrapItems || []).map((sc) => (
+                      <div key={sc.id} className="flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="truncate">
+                          {sc.categoryName} ({sc.weightKg} kg)
+                        </span>
+                        <span className="tabular-nums shrink-0">-{formatReceiptRs(sc.amount)}</span>
+                      </div>
+                    ))}
+                    <div className="flex items-center justify-between border-t border-dashed border-black/60 pt-1 text-[12px]">
+                      <span className="text-[10px] uppercase tracking-[0.06em]">
+                        {(receipt.cashRefundToCustomer ?? 0) > 0 ? 'Cash Wapis' : 'Net Payable'}
+                      </span>
+                      <span className="tabular-nums">
+                        {(receipt.cashRefundToCustomer ?? 0) > 0
+                          ? formatReceiptRs(receipt.cashRefundToCustomer ?? 0)
+                          : formatReceiptRs(Math.max(0, receipt.total - (receipt.scrapCredit ?? 0)))}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Advance / Udhaar / Baqi Box */}
                 {((typeof receipt.advancePaid === 'number' && receipt.advancePaid > 0) ||
+                  (receipt.remainingBalance ?? 0) > 0 ||
+                  receipt.balanceSettledAt ||
                   (receipt.paymentBreakdown && receipt.paymentBreakdown.length > 0)) && (
                   <div className="mt-2 space-y-1 rounded-lg border-[1.5px] border-dashed border-black px-2.5 py-1.5 text-[11px] font-extrabold">
                     {receipt.paymentBreakdown && receipt.paymentBreakdown.length > 0 ? (
@@ -300,18 +334,24 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                           <span className="tabular-nums shrink-0">{formatReceiptRs(p.amount)}</span>
                         </div>
                       ))
-                    ) : (
+                    ) : (receipt.advancePaid ?? 0) > 0 ? (
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] uppercase tracking-[0.08em]">
                           Advance Paid (Biyana)
                         </span>
                         <span className="tabular-nums">{formatReceiptRs(receipt.advancePaid || 0)}</span>
                       </div>
-                    )}
+                    ) : null}
                     {(receipt.remainingBalance ?? 0) > 0 ? (
-                      <div className="flex items-center justify-between border-t border-dashed border-black/60 pt-1 text-[13px]">
+                      <div
+                        className={`flex items-center justify-between text-[13px] ${
+                          (receipt.advancePaid ?? 0) > 0 || (receipt.paymentBreakdown?.length ?? 0) > 0
+                            ? 'border-t border-dashed border-black/60 pt-1'
+                            : ''
+                        }`}
+                      >
                         <span className="text-[10px] uppercase tracking-[0.08em]">
-                          Balance Due
+                          Udhaar / Baqi Due
                         </span>
                         <span className="tabular-nums">
                           {formatReceiptRs(receipt.remainingBalance ?? 0)}

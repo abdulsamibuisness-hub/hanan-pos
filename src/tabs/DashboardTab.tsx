@@ -75,7 +75,7 @@ interface DashboardTabProps {
   onLockDashboard: () => void
 }
 
-type DateFilter = 'today' | 'yesterday' | 'week' | 'custom'
+type DateFilter = 'today' | 'yesterday' | 'daybefore' | 'week' | 'custom'
 
 function getReceiptProfit(r: Receipt): number {
   if (typeof r.profit === 'number' && Number.isFinite(r.profit)) return r.profit
@@ -119,8 +119,13 @@ export function DashboardTab({
   const [dateFilter, setDateFilter] = useState<DateFilter>('today')
   const [customStart, setCustomStart] = useState(todayKey)
   const [customEnd, setCustomEnd] = useState(todayKey)
+  const [chartFilter, setChartFilter] = useState<DateFilter>('week')
+  const [chartCustomFrom, setChartCustomFrom] = useState(getPktDateKey(startOfPktDay(Date.now()) - 6 * 86_400_000))
+  const [chartCustomTo, setChartCustomTo] = useState(todayKey)
   const [activeBarIdx, setActiveBarIdx] = useState<number | null>(null)
   const [selectedSalesman, setSelectedSalesman] = useState<string | null>(null)
+  const [drillTab, setDrillTab] = useState<'bills' | 'items'>('bills')
+  const [expandedBillId, setExpandedBillId] = useState<string | null>(null)
   const [showStockSheet, setShowStockSheet] = useState(false)
 
   const activeReceipts = useMemo(
@@ -152,6 +157,10 @@ export function DashboardTab({
     if (dateFilter === 'yesterday') {
       const yKey = getPktDateKey(todayStart - dayMs)
       return { from: todayStart - dayMs, to: todayStart - 1, fromKey: yKey, toKey: yKey }
+    }
+    if (dateFilter === 'daybefore') {
+      const pKey = getPktDateKey(todayStart - 2 * dayMs)
+      return { from: todayStart - 2 * dayMs, to: todayStart - dayMs - 1, fromKey: pKey, toKey: pKey }
     }
     if (dateFilter === 'week') {
       return { from: todayStart - 6 * dayMs, to: todayStart + dayMs - 1, fromKey: getPktDateKey(todayStart - 6 * dayMs), toKey: todayKey }
@@ -257,26 +266,51 @@ export function DashboardTab({
   }, [activeCatalog, defaultLowThreshold])
 
   // Pichle 7 Din ki Sale Chart
-  const chart7 = useMemo(() => {
+  // Flexible Sale & Munafa Bar Chart (Aaj | Kal | Parson | 7 Din | Custom From–To)
+  const chartData = useMemo(() => {
     const dayMs = 86_400_000
     const todayStart = startOfPktDay(Date.now())
-    const buckets: { key: string; label: string; fullDate: string; sale: number; munafa: number }[] = []
-    for (let i = 6; i >= 0; i--) {
-      const start = todayStart - i * dayMs
-      const end = start + dayMs - 1
-      const dayBills = activeReceipts.filter((r) => r.createdAt >= start && r.createdAt <= end)
-      const dt = new Date(start + 12 * 3600_000)
+    let fromStart = todayStart - 6 * dayMs
+    let toStart = todayStart
+    if (chartFilter === 'today') {
+      fromStart = todayStart
+      toStart = todayStart
+    } else if (chartFilter === 'yesterday') {
+      fromStart = todayStart - dayMs
+      toStart = todayStart - dayMs
+    } else if (chartFilter === 'daybefore') {
+      fromStart = todayStart - 2 * dayMs
+      toStart = todayStart - 2 * dayMs
+    } else if (chartFilter === 'custom') {
+      const f = new Date(`${chartCustomFrom}T00:00:00+05:00`).getTime()
+      const t = new Date(`${chartCustomTo}T00:00:00+05:00`).getTime()
+      if (Number.isFinite(f) && Number.isFinite(t)) {
+        fromStart = Math.min(f, t)
+        toStart = Math.max(f, t)
+      }
+    }
+    const maxDays = 31
+    const buckets: { key: string; label: string; fullDate: string; sale: number; munafa: number; bills: number }[] = []
+    let cursor = fromStart
+    while (cursor <= toStart && buckets.length < maxDays) {
+      const end = cursor + dayMs - 1
+      const dayBills = activeReceipts.filter((r) => r.createdAt >= cursor && r.createdAt <= end)
+      const dt = new Date(cursor + 12 * 3600_000)
       buckets.push({
-        key: getPktDateKey(start),
+        key: getPktDateKey(cursor),
         label: dt.toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi', day: 'numeric', month: 'short' }),
         fullDate: dt.toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi', weekday: 'short', day: '2-digit', month: 'short' }),
         sale: dayBills.reduce((s, r) => s + r.total, 0),
         munafa: dayBills.reduce((s, r) => s + getReceiptProfit(r), 0),
+        bills: dayBills.length,
       })
+      cursor += dayMs
     }
     const maxSale = Math.max(1000, ...buckets.map((b) => b.sale))
-    return { buckets, maxSale }
-  }, [activeReceipts])
+    const totalSale = buckets.reduce((s, b) => s + b.sale, 0)
+    const totalMunafa = buckets.reduce((s, b) => s + b.munafa, 0)
+    return { buckets, maxSale, totalSale, totalMunafa }
+  }, [activeReceipts, chartFilter, chartCustomFrom, chartCustomTo])
 
   // Salesman Performance Cards
   const salesmanStats = useMemo(() => {
@@ -298,10 +332,25 @@ export function DashboardTab({
       .sort((a, b) => b.sale - a.sale)
   }, [filteredReceipts])
 
-  // Item-wise profit drill-down modal for clicked salesman
+  // Open Area Drill-Down for clicked salesman (Receipts-First + Per-Bill Commission + Full Target!)
   const salesmanDrilldown = useMemo(() => {
     if (!selectedSalesman) return null
-    const bills = filteredReceipts.filter((r) => (r.salesman || 'Staff') === selectedSalesman)
+    const bills = filteredReceipts
+      .filter((r) => (r.salesman || 'Staff') === selectedSalesman)
+      .sort((a, b) => b.createdAt - a.createdAt)
+    const billDetails = bills.map((r) => {
+      const profit = getReceiptProfit(r)
+      return {
+        receipt: r,
+        profit,
+        commission: calcProfitCommission(profit),
+      }
+    })
+    const totalSale = bills.reduce((s, r) => s + r.total, 0)
+    const totalProfit = billDetails.reduce((s, b) => s + b.profit, 0)
+    const totalCommission = calcProfitCommission(totalProfit)
+    const target = calcTargetBonus(totalSale)
+
     const itemMap = new Map<string, { name: string; qty: number; sale: number; profit: number; hasCost: boolean }>()
     for (const r of bills) {
       for (const it of r.items || []) {
@@ -316,7 +365,15 @@ export function DashboardTab({
         itemMap.set(key, cur)
       }
     }
-    return { name: selectedSalesman, bills, rows: Array.from(itemMap.values()).sort((a, b) => b.sale - a.sale) }
+    return {
+      name: selectedSalesman,
+      bills: billDetails,
+      totalSale,
+      totalProfit,
+      totalCommission,
+      target,
+      rows: Array.from(itemMap.values()).sort((a, b) => b.sale - a.sale),
+    }
   }, [selectedSalesman, filteredReceipts])
 
   // Aakhri 5 Bills (latest across non-deleted receipts)
@@ -334,11 +391,13 @@ export function DashboardTab({
       ? 'Aaj'
       : dateFilter === 'yesterday'
         ? 'Kal'
-        : dateFilter === 'week'
-          ? '7 Din'
-          : 'Selected'
+        : dateFilter === 'daybefore'
+          ? 'Parson'
+          : dateFilter === 'week'
+            ? '7 Din'
+            : `${customStart} – ${customEnd}`
 
-  const activeBar = activeBarIdx !== null ? chart7.buckets[activeBarIdx] ?? null : null
+  const activeBar = activeBarIdx !== null ? chartData.buckets[activeBarIdx] ?? null : null
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-5 px-4 pt-3 pb-24 lg:px-6 lg:py-5">
@@ -382,9 +441,10 @@ export function DashboardTab({
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'today', label: 'Today' },
-                { id: 'yesterday', label: 'Yesterday' },
-                { id: 'week', label: '7 Days' },
+                { id: 'today', label: 'Aaj' },
+                { id: 'yesterday', label: 'Kal' },
+                { id: 'daybefore', label: 'Parson' },
+                { id: 'week', label: '7 Din' },
                 { id: 'custom', label: 'Custom' },
               ] as const
             ).map((p) => (
@@ -622,7 +682,11 @@ export function DashboardTab({
                   <button
                     key={s.name}
                     type="button"
-                    onClick={() => setSelectedSalesman(s.name)}
+                    onClick={() => {
+                      setSelectedSalesman(s.name)
+                      setDrillTab('bills')
+                      setExpandedBillId(null)
+                    }}
                     className="block w-full rounded-2xl border border-slate-200 bg-[#F8F6F1] p-3.5 text-left transition hover:border-[#146356] hover:bg-emerald-50/40"
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -642,13 +706,13 @@ export function DashboardTab({
                         </div>
                       </div>
                     </div>
-                    <div className="mt-2 flex items-center justify-between text-[11px] font-bold">
+                    <div className="mt-2 flex items-center justify-between gap-2 text-[11px] font-bold">
                       <span className={s.profit >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
                         Munafa: {formatRs(s.profit)}
                       </span>
-                      <span className="inline-flex items-center gap-1 text-slate-500">
+                      <span className="inline-flex items-center gap-1 text-slate-600">
                         <Target className="h-3 w-3 text-[#146356]" />
-                        Target {s.target.progressPct}%
+                        {formatCompactRs(s.sale)} / 150k ({s.target.progressPct}%)
                       </span>
                     </div>
                     <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
@@ -657,55 +721,128 @@ export function DashboardTab({
                         className={`h-full rounded-full ${s.target.achieved ? 'bg-emerald-600' : 'bg-[#146356]'}`}
                       />
                     </div>
+                    {s.target.achieved && (
+                      <div className="mt-1 text-[10px] font-extrabold text-emerald-700">
+                        ★ Target Poora! Bonus: {formatRs(s.target.bonus)}
+                      </div>
+                    )}
                   </button>
                 ))}
               </div>
             )}
           </section>
 
-          {/* Pichle 7 Din ki Sale — Simple Clean Bar Chart */}
+          {/* Flexible Sale & Munafa Bar Chart (Aaj | Kal | Parson | 7 Din | Custom From–To) */}
           <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-extrabold text-slate-900">Pichle 7 Din ki Sale</h3>
-              {activeBar ? (
-                <span className="rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-extrabold text-[#146356]">
-                  {activeBar.fullDate}: Sale {formatRs(activeBar.sale)} • Munafa {formatRs(activeBar.munafa)}
-                </span>
-              ) : (
-                <span className="text-[11px] font-medium text-slate-400">
-                  Bar par tap/hover karein
-                </span>
-              )}
-            </div>
-            <div className="grid h-44 grid-cols-7 items-end gap-2 pt-5">
-              {chart7.buckets.map((b, idx) => {
-                const pct = Math.max(b.sale > 0 ? 8 : 2, Math.round((b.sale / chart7.maxSale) * 100))
-                const selected = activeBarIdx === idx
-                return (
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">Sale &amp; Munafa Chart</h3>
+                <div className="text-[11px] font-semibold text-slate-500">
+                  Total Sale: <strong className="text-slate-800">{formatRs(chartData.totalSale)}</strong> • Munafa:{' '}
+                  <strong className={chartData.totalMunafa >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
+                    {formatRs(chartData.totalMunafa)}
+                  </strong>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { id: 'today', label: 'Aaj' },
+                    { id: 'yesterday', label: 'Kal' },
+                    { id: 'daybefore', label: 'Parson' },
+                    { id: 'week', label: '7 Din' },
+                    { id: 'custom', label: 'Custom' },
+                  ] as const
+                ).map((cf) => (
                   <button
-                    key={b.key}
+                    key={cf.id}
                     type="button"
-                    onClick={() => setActiveBarIdx(selected ? null : idx)}
-                    onMouseEnter={() => setActiveBarIdx(idx)}
-                    className="group flex h-full flex-col items-center justify-end gap-1"
+                    onClick={() => {
+                      setChartFilter(cf.id)
+                      setActiveBarIdx(null)
+                    }}
+                    className={`h-7 rounded-full px-2.5 text-[10.5px] font-bold transition ${
+                      chartFilter === cf.id
+                        ? 'bg-[#146356] text-white'
+                        : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
                   >
-                    <span className="tabular-nums text-[9.5px] font-bold text-slate-600">
-                      {b.sale > 0 ? formatCompactRs(b.sale) : '0'}
-                    </span>
-                    <div
-                      style={{ height: `${pct}%` }}
-                      className={`w-full max-w-[36px] rounded-t-xl transition ${
-                        selected
-                          ? 'bg-gradient-to-t from-[#0D4F43] to-[#27A691]'
-                          : 'bg-gradient-to-t from-[#146356]/80 to-[#4AB6A2]/75 group-hover:from-[#0D4F43] group-hover:to-[#27A691]'
-                      }`}
-                    />
-                    <span className="truncate text-[10px] font-semibold text-slate-500">
-                      {b.label}
-                    </span>
+                    {cf.label}
                   </button>
-                )
-              })}
+                ))}
+              </div>
+            </div>
+
+            {chartFilter === 'custom' && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2">
+                <span className="text-[10.5px] font-bold text-slate-500">From:</span>
+                <input
+                  type="date"
+                  value={chartCustomFrom}
+                  onChange={(e) => {
+                    setChartCustomFrom(e.target.value)
+                    setActiveBarIdx(null)
+                  }}
+                  className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold"
+                />
+                <span className="text-[10.5px] font-bold text-slate-500">To:</span>
+                <input
+                  type="date"
+                  value={chartCustomTo}
+                  onChange={(e) => {
+                    setChartCustomTo(e.target.value)
+                    setActiveBarIdx(null)
+                  }}
+                  className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold"
+                />
+              </div>
+            )}
+
+            {activeBar && (
+              <div className="inline-flex flex-wrap items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-extrabold text-[#146356]">
+                <span>{activeBar.fullDate}:</span>
+                <span>Sale {formatRs(activeBar.sale)}</span>
+                <span>• Munafa {formatRs(activeBar.munafa)}</span>
+                <span>• {activeBar.bills} Bills</span>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <div
+                className="grid h-44 items-end gap-2 pt-5"
+                style={{
+                  gridTemplateColumns: `repeat(${Math.max(1, chartData.buckets.length)}, minmax(${chartData.buckets.length > 7 ? '42px' : '0px'}, 1fr))`,
+                }}
+              >
+                {chartData.buckets.map((b, idx) => {
+                  const pct = Math.max(b.sale > 0 ? 8 : 2, Math.round((b.sale / chartData.maxSale) * 100))
+                  const selected = activeBarIdx === idx
+                  return (
+                    <button
+                      key={b.key}
+                      type="button"
+                      onClick={() => setActiveBarIdx(selected ? null : idx)}
+                      onMouseEnter={() => setActiveBarIdx(idx)}
+                      className="group flex h-full flex-col items-center justify-end gap-1"
+                    >
+                      <span className="tabular-nums text-[9.5px] font-bold text-slate-600">
+                        {b.sale > 0 ? formatCompactRs(b.sale) : '0'}
+                      </span>
+                      <div
+                        style={{ height: `${pct}%` }}
+                        className={`w-full max-w-[44px] rounded-t-xl transition ${
+                          selected
+                            ? 'bg-gradient-to-t from-[#0D4F43] to-[#27A691]'
+                            : 'bg-gradient-to-t from-[#146356]/80 to-[#4AB6A2]/75 group-hover:from-[#0D4F43] group-hover:to-[#27A691]'
+                        }`}
+                      />
+                      <span className="truncate text-[10px] font-semibold text-slate-500">
+                        {b.label}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </section>
         </div>
@@ -935,41 +1072,241 @@ export function DashboardTab({
         </div>
       )}
 
-      {/* Salesman Item-Wise Detail Modal */}
+      {/* Salesman Open Area Modal (Full Target + Receipts-First History + Per-Bill Commission) */}
       {salesmanDrilldown && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4"
-          onClick={() => setSelectedSalesman(null)}
+          onClick={() => {
+            setSelectedSalesman(null)
+            setExpandedBillId(null)
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+            className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
           >
+            {/* Header */}
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  {salesmanDrilldown.name} — Items &amp; Munafa
+                  {salesmanDrilldown.name} — Hisab &amp; Target
                 </h3>
                 <p className="text-[11px] text-slate-500">
                   {salesmanDrilldown.bills.length} Bills ({rangeTitle})
                 </p>
               </div>
-              <button type="button" onClick={() => setSelectedSalesman(null)}>
-                <X className="h-5 w-5 text-slate-400" />
+              <button
+                type="button"
+                aria-label="Close salesman modal"
+                onClick={() => {
+                  setSelectedSalesman(null)
+                  setExpandedBillId(null)
+                }}
+                className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-500"
+              >
+                <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="flex-1 divide-y divide-slate-100 overflow-y-auto px-5 py-2 text-xs">
-              {salesmanDrilldown.rows.map((row) => (
-                <div key={row.name} className="flex items-center justify-between py-2.5">
-                  <div>
-                    <div className="font-bold text-slate-900">{row.name}</div>
-                    <div className="text-[10.5px] text-slate-500">{row.qty} pcs • Sale {formatRs(row.sale)}</div>
-                  </div>
-                  <div className={`tabular-nums font-extrabold ${row.hasCost ? (row.profit >= 0 ? 'text-emerald-700' : 'text-rose-700') : 'text-slate-400'}`}>
-                    {row.hasCost ? `Munafa: ${formatRs(row.profit)}` : 'Rate set nahi'}
+
+            {/* Full Target & Earnings Summary */}
+            <div className="space-y-3 border-b border-slate-100 bg-[#F6F4EE] px-5 py-3.5">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-xl bg-white p-2.5">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Kul Sale</div>
+                  <div className="tabular-nums text-sm font-extrabold text-slate-900">
+                    {formatRs(salesmanDrilldown.totalSale)}
                   </div>
                 </div>
-              ))}
+                <div className="rounded-xl bg-white p-2.5">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Kul Munafa</div>
+                  <div className={`tabular-nums text-sm font-extrabold ${salesmanDrilldown.totalProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                    {formatRs(salesmanDrilldown.totalProfit)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-emerald-600 p-2.5 text-white">
+                  <div className="text-[10px] font-bold uppercase text-emerald-100">Commission</div>
+                  <div className="tabular-nums text-sm font-extrabold">
+                    {formatRs(salesmanDrilldown.totalCommission)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Full 150k Target Progress */}
+              <div className="rounded-xl border border-emerald-200 bg-white p-3">
+                <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-extrabold">
+                  <span className="inline-flex items-center gap-1 text-[#146356]">
+                    <Target className="h-3.5 w-3.5" />
+                    Poora Target ({rangeTitle})
+                  </span>
+                  <span className="tabular-nums text-slate-900">
+                    {formatRs(salesmanDrilldown.totalSale)} / Rs. 150,000 ({salesmanDrilldown.target.progressPct}%)
+                  </span>
+                </div>
+                <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    style={{ width: `${salesmanDrilldown.target.progressPct}%` }}
+                    className={`h-full rounded-full ${salesmanDrilldown.target.achieved ? 'bg-emerald-600' : 'bg-[#146356]'}`}
+                  />
+                </div>
+                <div className="mt-1.5 text-[11px] font-bold text-slate-600">
+                  {salesmanDrilldown.target.achieved
+                    ? `★ Target Poora! Bonus Unlocked: ${formatRs(salesmanDrilldown.target.bonus)}`
+                    : `Target se Baqi: ${formatRs(Math.max(0, 150000 - salesmanDrilldown.totalSale))}`}
+                </div>
+              </div>
+
+              {/* Tabs: Bills History | Items Summary */}
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-white p-1">
+                <button
+                  type="button"
+                  onClick={() => setDrillTab('bills')}
+                  className={`h-9 rounded-lg text-xs font-extrabold transition ${
+                    drillTab === 'bills' ? 'bg-[#146356] text-white' : 'text-slate-600'
+                  }`}
+                >
+                  Bills History ({salesmanDrilldown.bills.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrillTab('items')}
+                  className={`h-9 rounded-lg text-xs font-extrabold transition ${
+                    drillTab === 'items' ? 'bg-[#146356] text-white' : 'text-slate-600'
+                  }`}
+                >
+                  Items Summary ({salesmanDrilldown.rows.length})
+                </button>
+              </div>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto px-4 py-3 text-xs">
+              {drillTab === 'bills' ? (
+                salesmanDrilldown.bills.length === 0 ? (
+                  <p className="py-8 text-center text-slate-500">Is tareekh mein koi bill nahi mila.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {salesmanDrilldown.bills.map(({ receipt: r, profit, commission }) => {
+                      const expanded = expandedBillId === r.id
+                      const dt = formatDateTime(r.createdAt)
+                      return (
+                        <div
+                          key={r.id}
+                          className={`overflow-hidden rounded-2xl border transition ${
+                            expanded ? 'border-[#146356] bg-emerald-50/30' : 'border-slate-200 bg-white'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setExpandedBillId(expanded ? null : r.id)}
+                            className="flex w-full items-center justify-between gap-2 p-3 text-left"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-xs font-extrabold text-slate-900">
+                                  {r.invoiceNumber}
+                                </span>
+                                {(r.remainingBalance ?? 0) > 0 && (
+                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[9.5px] font-bold text-amber-900">
+                                    Udhaar
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-0.5 truncate text-[10.5px] text-slate-500">
+                                {dt.date} • {dt.time}
+                                {r.customerName ? ` • ${r.customerName}` : ''}
+                              </div>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <div className="tabular-nums text-sm font-extrabold text-slate-900">
+                                {formatRs(r.total)}
+                              </div>
+                              <div className="tabular-nums text-[10.5px] font-extrabold text-[#146356]">
+                                Comm: {formatRs(commission)}
+                              </div>
+                            </div>
+                          </button>
+
+                          {expanded && (
+                            <div className="space-y-2 border-t border-emerald-200 bg-white p-3">
+                              <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2 text-center">
+                                <div>
+                                  <div className="text-[9.5px] font-bold text-slate-500">Bill Sale</div>
+                                  <div className="tabular-nums font-extrabold text-slate-900">{formatRs(r.total)}</div>
+                                </div>
+                                <div>
+                                  <div className="text-[9.5px] font-bold text-slate-500">Bill Munafa</div>
+                                  <div className={`tabular-nums font-extrabold ${profit >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                                    {formatRs(profit)}
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="text-[9.5px] font-bold text-slate-500">Is Bill ki Comm.</div>
+                                  <div className="tabular-nums font-extrabold text-[#146356]">
+                                    {formatRs(commission)}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="divide-y divide-slate-100">
+                                {(r.items || []).map((it) => {
+                                  const hasCost = typeof it.purchaseCost === 'number'
+                                  const itemProfit = hasCost ? (it.price - (it.purchaseCost || 0)) * it.qty : 0
+                                  return (
+                                    <div key={it.id} className="flex items-center justify-between py-1.5">
+                                      <div>
+                                        <div className="font-bold text-slate-900">
+                                          {it.name} <span className="text-slate-500">(×{it.qty})</span>
+                                        </div>
+                                        <div className="text-[10px] text-slate-500">
+                                          Sale: {formatRs(it.price * it.qty)}
+                                          {hasCost ? ` • Kharid: ${formatRs((it.purchaseCost || 0) * it.qty)}` : ''}
+                                        </div>
+                                      </div>
+                                      <span className={`tabular-nums font-bold ${hasCost ? (itemProfit >= 0 ? 'text-emerald-700' : 'text-rose-700') : 'text-slate-400'}`}>
+                                        {hasCost ? formatRs(itemProfit) : '—'}
+                                      </span>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+
+                              {onPreviewReceipt && (
+                                <button
+                                  type="button"
+                                  onClick={() => onPreviewReceipt(r)}
+                                  className="h-9 w-full rounded-xl border border-[#146356]/30 bg-emerald-50 text-xs font-extrabold text-[#146356] hover:bg-emerald-100"
+                                >
+                                  Full Receipt Preview Kholen
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {salesmanDrilldown.rows.map((row) => (
+                    <div key={row.name} className="flex items-center justify-between py-2.5">
+                      <div>
+                        <div className="font-bold text-slate-900">{row.name}</div>
+                        <div className="text-[10.5px] text-slate-500">
+                          {row.qty} pcs • Sale {formatRs(row.sale)}
+                        </div>
+                      </div>
+                      <div
+                        className={`tabular-nums font-extrabold ${
+                          row.hasCost ? (row.profit >= 0 ? 'text-emerald-700' : 'text-rose-700') : 'text-slate-400'
+                        }`}
+                      >
+                        {row.hasCost ? `Munafa: ${formatRs(row.profit)}` : 'Rate set nahi'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
