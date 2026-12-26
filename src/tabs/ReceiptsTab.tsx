@@ -233,7 +233,7 @@ export function ReceiptsTab({
               <span>
                 {staffEarnings.targetAchieved
                   ? `+${formatRs(staffEarnings.targetBonus)} Bonus!`
-                  : 'Bonus: Rs. 1,500'}
+                  : 'Starts Rs. 1,500 (+10/1k)'}
               </span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-white/80">

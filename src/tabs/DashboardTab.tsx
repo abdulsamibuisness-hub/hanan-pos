@@ -702,7 +702,7 @@ export function DashboardTab({
                         </div>
                         <div className="text-[10px] font-semibold text-slate-500">
                           Comm {formatRs(s.profitCommission)}
-                          {s.target.achieved ? ' + Bonus Rs. 1,500' : ''}
+                          {s.target.achieved ? ` + Bonus ${formatRs(s.target.bonus)}` : ''}
                         </div>
                       </div>
                     </div>
@@ -716,7 +716,7 @@ export function DashboardTab({
                         </span>
                         <span className={s.target.achieved ? 'text-emerald-700' : 'text-slate-500'}>
                           {s.target.achieved
-                            ? 'Achieved! +Rs. 1,500'
+                            ? `Achieved! +${formatRs(s.target.bonus)} (+Rs. 10/1k)`
                             : `${formatRs(s.target.remaining)} left of ${formatRs(SALES_TARGET_AMOUNT)}`}
                         </span>
                       </div>

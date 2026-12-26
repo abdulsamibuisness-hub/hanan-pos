@@ -77,9 +77,12 @@ export function calcTargetBonus(totalSales: number): {
 } {
   const safeSales = Math.max(0, Number.isFinite(totalSales) ? totalSales : 0)
   const achieved = safeSales >= SALES_TARGET_AMOUNT
+  // Once sales reach 150,000, award 1% in Rs. 1,000 slabs (Rs. 10 per Rs. 1,000):
+  // 150k = Rs. 1,500 | 151k = Rs. 1,510 | 160k = Rs. 1,600 | 200k = Rs. 2,000
+  const bonus = achieved ? Math.floor(safeSales / 1_000) * 10 : 0
   return {
     achieved,
-    bonus: achieved ? SALES_TARGET_BONUS : 0,
+    bonus,
     progressPct: Math.min(100, Math.round((safeSales / SALES_TARGET_AMOUNT) * 100)),
     remaining: Math.max(0, SALES_TARGET_AMOUNT - safeSales),
   }
