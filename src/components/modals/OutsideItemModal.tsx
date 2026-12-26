@@ -226,7 +226,7 @@ export function OutsideItemModal({
                     : 'border-slate-200 bg-slate-50 text-slate-600'
                 }`}
               >
-                Udhaar (Payable Khata)
+                Udhaar (Dena Hai)
               </button>
             </div>
           </div>

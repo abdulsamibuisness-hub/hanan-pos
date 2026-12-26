@@ -759,7 +759,7 @@ export function RegisterTab({
                   </div>
                   {clampedAdvance > 0 && remainingBalance > 0 && (
                     <div className="mt-1.5 flex items-center justify-between rounded-lg bg-[#FBEAD6] px-2.5 py-1.5 text-xs font-extrabold text-[#8E5615]">
-                      <span>Remaining Balance Due</span>
+                      <span>Baqi Raqam</span>
                       <span className="tabular-nums">{formatRs(remainingBalance)}</span>
                     </div>
                   )}

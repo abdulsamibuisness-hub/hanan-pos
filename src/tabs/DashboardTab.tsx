@@ -26,6 +26,7 @@ import {
   calcProfitCommission,
   calcTargetBonus,
 } from '../lib/modulesStore'
+import { computeScrapInventory } from '../lib/scrapHelpers'
 import type {
   CatalogItem,
   CommitteeEntry,
@@ -227,29 +228,11 @@ export function DashboardTab({
     return { total: khataDue + billDue, count: khataCustomers + billDueCount }
   }, [customerKhata, activeReceipts])
 
-  // Simple 1-liner Scrap Stock (NO Net P&L clutter on Dashboard!)
+  // Simple 1-liner Scrap Stock (same calculation as ScrapTab, zero clutter!)
   const scrapOneLiner = useMemo(() => {
-    const inByCat = new Map<string, number>()
-    for (const i of scrapIntakes) {
-      if (i.deletedAt) continue
-      for (const l of i.lines || []) {
-        inByCat.set(l.categoryId, (inByCat.get(l.categoryId) || 0) + (l.weightKg || 0))
-      }
-    }
-    const outByCat = new Map<string, number>()
-    for (const s of scrapSales) {
-      if (s.deletedAt) continue
-      for (const l of s.lines || []) {
-        outByCat.set(l.categoryId, (outByCat.get(l.categoryId) || 0) + (l.grossDispatchedKg || 0))
-      }
-    }
-    let totalKg = 0
-    let totalValue = 0
-    for (const c of scrapCategories) {
-      const w = Math.max(0, (inByCat.get(c.id) || 0) - (outByCat.get(c.id) || 0))
-      totalKg += w
-      totalValue += Math.round(w * (c.currentRatePerKg || 0))
-    }
+    const rows = computeScrapInventory(scrapCategories, scrapIntakes, scrapSales)
+    const totalKg = rows.reduce((s, r) => s + r.currentWeightKg, 0)
+    const totalValue = rows.reduce((s, r) => s + r.estCurrentValue, 0)
     return { totalKg: Number(totalKg.toFixed(1)), totalValue }
   }, [scrapCategories, scrapIntakes, scrapSales])
 

@@ -172,7 +172,7 @@ export function StaffKhataTab({
                   {!s.active && ' (Left)'}
                 </div>
                 <div className={`tabular-nums text-[10.5px] font-bold ${selected ? 'text-emerald-100' : bal >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                  {formatRs(Math.abs(bal))} {bal >= 0 ? 'Payable' : 'Adv'}
+                  {formatRs(Math.abs(bal))} {bal >= 0 ? 'Dena Hai' : 'Advance'}
                 </div>
               </button>
             )
@@ -209,7 +209,7 @@ export function StaffKhataTab({
             >
               <div className="flex items-center gap-1 text-[10px] font-bold uppercase">
                 <Wallet className="h-3 w-3" />
-                {totals.balance >= 0 ? 'Balance Payable' : 'Excess Advance'}
+                {totals.balance >= 0 ? 'Staff ko Dena Hai' : 'Zyada Advance'}
               </div>
               <div className="tabular-nums mt-1 text-base font-extrabold">
                 {formatRs(Math.abs(totals.balance))}

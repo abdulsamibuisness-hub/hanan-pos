@@ -50,25 +50,25 @@ export function OutsideKhataTab({
           Outside Market Item Khata
         </h2>
         <p className="text-xs text-slate-500">
-          Fill or update deferred purchase cost anytime • Track Brought By, Reason &amp; Payable Udhaar
+          Fill or update deferred purchase cost anytime • Track Brought By, Reason &amp; Udhaar (Dena Hai)
         </p>
       </div>
 
       <div className="grid grid-cols-3 gap-2">
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3">
-          <div className="text-[10px] font-bold uppercase text-amber-800">Unpaid Udhaar</div>
+          <div className="text-[10px] font-bold uppercase text-amber-800">Udhaar (Dena Hai)</div>
           <div className="tabular-nums mt-1 text-sm font-extrabold text-amber-950 sm:text-base">
             {formatRs(stats.unpaidUdhaar)}
           </div>
         </div>
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3">
-          <div className="text-[10px] font-bold uppercase text-rose-800">Cash Paid Out</div>
+          <div className="text-[10px] font-bold uppercase text-rose-800">Cash Diya</div>
           <div className="tabular-nums mt-1 text-sm font-extrabold text-rose-950 sm:text-base">
             {formatRs(stats.cashPaid)}
           </div>
         </div>
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3">
-          <div className="text-[10px] font-bold uppercase text-emerald-800">True Profit</div>
+          <div className="text-[10px] font-bold uppercase text-emerald-800">Munafa</div>
           <div className="tabular-nums mt-1 text-sm font-extrabold text-emerald-950 sm:text-base">
             {formatRs(stats.totalProfit)}
           </div>
@@ -80,7 +80,7 @@ export function OutsideKhataTab({
           [
             { id: 'all', label: `All (${entries.length})` },
             { id: 'pending_cost', label: `Cost Pending (${stats.pendingCosts})` },
-            { id: 'udhaar', label: 'Udhaar Payable' },
+            { id: 'udhaar', label: 'Udhaar (Dena Hai)' },
             { id: 'cash', label: 'Cash Paid' },
           ] as const
         ).map((t) => (
@@ -132,7 +132,7 @@ export function OutsideKhataTab({
                         {e.paymentMode === 'Udhaar'
                           ? e.settled
                             ? 'Udhaar Paid'
-                            : 'Udhaar Payable'
+                            : 'Udhaar (Dena Hai)'
                           : 'Cash'}
                       </span>
                       {!hasCost && (
