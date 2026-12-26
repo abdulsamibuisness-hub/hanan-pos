@@ -219,29 +219,38 @@ export function ItemsTab({
                 key={item.id}
                 className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs transition hover:border-slate-300"
               >
-                <button
-                  type="button"
-                  disabled={!canEdit}
-                  onClick={() => {
-                    if (!canEdit) return
-                    setEditingItem(item)
-                    setModalOpen(true)
-                  }}
-                  className="min-w-0 flex-1 text-left disabled:cursor-default"
-                >
+                <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-bold text-slate-900">
-                      {item.name}
-                    </span>
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => {
+                        if (!canEdit) return
+                        setEditingItem(item)
+                        setModalOpen(true)
+                      }}
+                      className="flex min-w-0 items-center gap-1.5 text-left disabled:cursor-default"
+                    >
+                      <span className="truncate text-sm font-bold text-slate-900">
+                        {item.name}
+                      </span>
+                      {canEdit && <Pencil className="h-3 w-3 shrink-0 text-slate-300" />}
+                    </button>
                     <LazyPhotoPreview
                       itemId={item.id}
                       itemName={item.name}
                       hasPhoto={item.hasPhoto}
                       allowCloud={allowCloudPhoto}
                     />
-                    {canEdit && <Pencil className="h-3 w-3 shrink-0 text-slate-300" />}
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                  <div
+                    onClick={() => {
+                      if (!canEdit) return
+                      setEditingItem(item)
+                      setModalOpen(true)
+                    }}
+                    className={`mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 ${canEdit ? 'cursor-pointer' : ''}`}
+                  >
                     <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">
                       {item.category}
                     </span>
@@ -276,7 +285,7 @@ export function ItemsTab({
                       Main Shop mein kam/0 hai, Godown mein {st.godown} pare hain — mangwa lein.
                     </div>
                   )}
-                </button>
+                </div>
 
                 <div className="flex shrink-0 items-center gap-2.5">
                   <div className="text-right">

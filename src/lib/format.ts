@@ -25,9 +25,9 @@ export function generateId(prefix = 'id'): string {
 }
 
 export function formatInvoiceNumber(prefix: string, seq: number): string {
-  const year = new Date().getFullYear()
-  const padded = String(Math.max(1, seq)).padStart(4, '0')
-  return `${prefix}-${year}-${padded}`
+  const shortPrefix = (prefix || '').trim().toUpperCase().slice(0, 2)
+  const padded = String(Math.max(1, seq)).padStart(3, '0')
+  return shortPrefix ? `${shortPrefix}-${padded}` : padded
 }
 
 export function formatDateTime(timestamp: number): { date: string; time: string; full: string } {
