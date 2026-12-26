@@ -39,7 +39,7 @@ function openDB(): Promise<IDBDatabase | null> {
   })
 }
 
-async function idbGet<T>(key: string): Promise<T | null> {
+export async function idbGet<T>(key: string): Promise<T | null> {
   const db = await openDB()
   if (!db) return null
   return new Promise((resolve) => {
@@ -55,7 +55,7 @@ async function idbGet<T>(key: string): Promise<T | null> {
   })
 }
 
-async function idbSet<T>(key: string, value: T): Promise<void> {
+export async function idbSet<T>(key: string, value: T): Promise<void> {
   const db = await openDB()
   if (!db) return
   await new Promise<void>((resolve) => {

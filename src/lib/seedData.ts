@@ -40,6 +40,8 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   defaultSalesman: 'Abdul Rehman',
   requireApprovalBeforePrint: true,
   approvalPrintTarget: 'owner-computer',
+  ownerPin: '1234',
+  defaultLowStockThreshold: 3,
   paper: {
     widthMm: 72,
     marginMm: 4,
@@ -51,6 +53,7 @@ export const DEFAULT_SETTINGS: ShopSettings = {
     openDrawer: false,
   },
   nextInvoiceSeq: 105,
+  nextComplaintSeq: 104,
   invoicePrefix: 'HCC',
 }
 

@@ -161,3 +161,19 @@
 .animate-fade-in {
   animation: fadeIn 0.16s ease-out forwards;
 }
+
+@keyframes slideRight {
+  from {
+    transform: translateX(-100%);
+    opacity: 0.92;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.animate-slide-right {
+  animation: slideRight 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+

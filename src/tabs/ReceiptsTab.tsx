@@ -17,10 +17,12 @@ import type { Receipt, ShopSettings } from '../types'
 interface ReceiptsTabProps {
   receipts: Receipt[]
   settings: ShopSettings
+  isOwner?: boolean
   isCloudSynced?: boolean
   pendingApprovalCount?: number
   onOpenApprovals?: () => void
   onReprint: (receipt: Receipt) => void
+  onApproveAndPrint?: (receipt: Receipt) => void
   onReshare: (receipt: Receipt, node: HTMLElement | null) => void
   onDeleteReceipt?: (id: string) => void
 }
@@ -30,10 +32,12 @@ type HistoryFilter = 'all' | 'today' | 'pending' | 'printed' | 'shared'
 export function ReceiptsTab({
   receipts,
   settings,
+  isOwner = false,
   isCloudSynced = false,
   pendingApprovalCount = 0,
   onOpenApprovals,
   onReprint,
+  onApproveAndPrint,
   onReshare,
   onDeleteReceipt,
 }: ReceiptsTabProps) {
@@ -41,14 +45,16 @@ export function ReceiptsTab({
   const [filter, setFilter] = useState<HistoryFilter>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
+  const activeReceipts = useMemo(() => receipts.filter((r) => !r.deletedAt), [receipts])
+
   const selectedReceipt = useMemo(
-    () => receipts.find((r) => r.id === selectedId) ?? null,
-    [receipts, selectedId],
+    () => activeReceipts.find((r) => r.id === selectedId) ?? null,
+    [activeReceipts, selectedId],
   )
 
   const todayStats = useMemo(() => {
     const now = Date.now()
-    const todayBills = receipts.filter((r) => isSameLocalDay(r.createdAt, now))
+    const todayBills = activeReceipts.filter((r) => isSameLocalDay(r.createdAt, now))
     const sales = todayBills.reduce((s, r) => s + r.total, 0)
     const count = todayBills.length
     const avg = count > 0 ? Math.round(sales / count) : 0
@@ -62,12 +68,12 @@ export function ReceiptsTab({
     }
     const bySalesman = Array.from(byMap.values()).sort((a, b) => b.sales - a.sales)
     return { sales, count, avg, bySalesman }
-  }, [receipts])
+  }, [activeReceipts])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     const now = Date.now()
-    return [...receipts]
+    return [...activeReceipts]
       .sort((a, b) => b.createdAt - a.createdAt)
       .filter((r) => {
         if (filter === 'today' && !isSameLocalDay(r.createdAt, now)) return false
@@ -84,7 +90,7 @@ export function ReceiptsTab({
           r.items.some((i) => i.name.toLowerCase().includes(q))
         )
       })
-  }, [receipts, search, filter])
+  }, [activeReceipts, search, filter])
 
   return (
     <div className="mx-auto w-full max-w-4xl px-4 pt-3 pb-24 lg:px-6 lg:py-5">
@@ -207,7 +213,7 @@ export function ReceiptsTab({
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
           {(
             [
-              { id: 'all', label: `All (${receipts.length})` },
+              { id: 'all', label: `All (${activeReceipts.length})` },
               { id: 'today', label: `Today (${todayStats.count})` },
               { id: 'pending', label: `Pending (${pendingApprovalCount})` },
               { id: 'printed', label: 'Printed' },
@@ -299,8 +305,10 @@ export function ReceiptsTab({
       <ReceiptPreviewModal
         receipt={selectedReceipt}
         settings={settings}
+        isOwner={isOwner}
         onClose={() => setSelectedId(null)}
         onReprint={onReprint}
+        onApproveAndPrint={onApproveAndPrint}
         onReshare={onReshare}
         onDelete={onDeleteReceipt}
       />

@@ -65,13 +65,17 @@ export function HeldBillsModal({
           ) : (
             <ul className="space-y-2.5">
               {heldBills.map((bill) => {
-                const dt = formatDateTime(bill.heldAt)
-                const subtotal = Math.round(bill.items.reduce((s, i) => s + i.price * i.qty, 0))
+                const dt = formatDateTime(bill.heldAt || Date.now())
+                const items = Array.isArray(bill.items) ? bill.items : []
+                const subtotal = Math.round(
+                  items.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0),
+                )
                 const total =
-                  bill.customTotal !== null
-                    ? Math.max(0, Math.min(bill.customTotal, subtotal))
+                  bill.customTotal !== null && bill.customTotal !== undefined
+                    ? Math.max(0, Number(bill.customTotal) || 0)
                     : subtotal
-                const pcs = bill.items.reduce((s, i) => s + i.qty, 0)
+                const pcs = items.reduce((s, i) => s + (Number(i.qty) || 1), 0)
+                const displayTitle = (bill.customerName || '').trim() || bill.label || 'Held Bill'
                 return (
                   <li
                     key={bill.id}
@@ -81,7 +85,7 @@ export function HeldBillsModal({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-sm font-bold text-slate-900">
-                            {bill.customerName.trim() || bill.label}
+                            {displayTitle}
                           </span>
                           <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200/70">
                             {pcs} pcs
@@ -94,14 +98,16 @@ export function HeldBillsModal({
                           </span>
                           <span className="inline-flex items-center gap-1">
                             <User className="h-3 w-3" />
-                            {bill.salesman}
+                            {bill.salesman || 'Staff'}
                           </span>
                           <span className="tabular-nums font-bold text-slate-800">
                             {formatRs(total)}
                           </span>
                         </div>
                         <p className="mt-1 line-clamp-1 text-[10.5px] text-slate-400">
-                          {bill.items.map((i) => i.name).join(', ')}
+                          {items.length > 0
+                            ? items.map((i) => i.name).join(', ')
+                            : 'No items'}
                         </p>
                       </div>
                     </div>

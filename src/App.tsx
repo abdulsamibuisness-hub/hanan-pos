@@ -3,8 +3,8 @@ import { onAuthStateChanged, type User } from 'firebase/auth'
 import type { Unsubscribe } from 'firebase/firestore'
 import {
   Cloud,
-  CloudOff,
   Coffee,
+  Menu,
   Package,
   Printer,
   ReceiptText,
@@ -14,9 +14,13 @@ import {
   UserCheck,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AuthGate } from './components/AuthGate'
+import { Sidebar } from './components/Sidebar'
 import { AccessRequestsModal } from './components/modals/AccessRequestsModal'
 import { ApprovalsModal } from './components/modals/ApprovalsModal'
 import { ChaiSlipModal } from './components/modals/ChaiSlipModal'
+import type { OutsideItemPayload } from './components/modals/OutsideItemModal'
+import { PinLockModal } from './components/modals/PinLockModal'
 import { PrintQueueModal } from './components/modals/PrintQueueModal'
 import { ReceiptPreviewModal } from './components/modals/ReceiptPreviewModal'
 import { ThermalReceipt } from './components/ThermalReceipt'
@@ -26,14 +30,14 @@ import {
   createCloudReceipt,
   deleteAccessRequest,
   deleteCloudHeldBill,
-  deleteCloudItem,
-  deleteCloudReceipt,
   deleteStaffInvite,
   normalizeStaffPermissions,
   resolveUserShopRole,
+  restoreCloudReceipt,
   saveCloudShopConfig,
   saveCloudShopLogo,
   saveStaffInvite,
+  softDeleteCloudReceipt,
   subscribeAccessRequests,
   subscribeCloudShopLogo,
   subscribeHeldBills,
@@ -62,8 +66,21 @@ import {
 import { ditherImageToMonochrome } from './lib/dithering'
 import { checkLanPrinterStatus, printRawBytesToLan, printViaLanOrFallback } from './lib/escpos'
 import { buildRasterEscPosFromNode } from './lib/escposRaster'
-import { auth, signInWithGooglePopup, signOutFirebase } from './lib/firebase'
-import { formatInvoiceNumber, generateId } from './lib/format'
+import { auth, db, signInWithGooglePopup, signOutFirebase } from './lib/firebase'
+import { formatInvoiceNumber, generateId, isSameLocalDay } from './lib/format'
+import {
+  calcProfitCommission,
+  calcTargetBonus,
+  exportCsvExcel,
+  loadAllModulesData,
+  saveComplaints,
+  saveDadaAbuEntries,
+  saveDadaAbuSettlements,
+  saveOutsideEntries,
+  saveStockMovements,
+  saveStockTransfers,
+  triggerFileDownload,
+} from './lib/modulesStore'
 import { playApprovalChime, printReceiptFromComputer } from './lib/printWindow'
 import { shareReceiptImage } from './lib/receiptExport'
 import { DEFAULT_SETTINGS } from './lib/seedData'
@@ -75,16 +92,28 @@ import {
   saveReceipts,
   saveSettings,
 } from './lib/storage'
+import { collection, deleteDoc, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore'
+import { ComplaintsTab } from './tabs/ComplaintsTab'
+import { DadaAbuTab } from './tabs/DadaAbuTab'
+import { DashboardTab } from './tabs/DashboardTab'
 import { ItemsTab } from './tabs/ItemsTab'
+import { OutsideKhataTab } from './tabs/OutsideKhataTab'
 import { ReceiptsTab } from './tabs/ReceiptsTab'
 import { RegisterTab } from './tabs/RegisterTab'
 import { SettingsTab } from './tabs/SettingsTab'
+import { TransfersTab } from './tabs/TransfersTab'
+import { TrashTab } from './tabs/TrashTab'
 import type {
   AccessRequest,
   CartItem,
   CatalogItem,
   CloudRole,
+  Complaint,
+  ComplaintStatus,
+  DadaAbuEntry,
+  DadaAbuWeekSettlement,
   HeldBill,
+  OutsideEntry,
   PaymentMethod,
   PrinterStatus,
   PrintJob,
@@ -93,6 +122,9 @@ import type {
   ShopSettings,
   StaffInvite,
   StaffPermissions,
+  StockLocationId,
+  StockMovement,
+  StockTransfer,
   TabId,
 } from './types'
 
@@ -105,11 +137,25 @@ const TABS: { id: TabId; label: string; icon: typeof ShoppingCart }[] = [
 
 export function App() {
   const [hydrated, setHydrated] = useState(false)
+  const [authReady, setAuthReady] = useState(false)
   const [activeTab, setActiveTab] = useState<TabId>('register')
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [pinUnlocked, setPinUnlocked] = useState(false)
+  const [pinModalOpen, setPinModalOpen] = useState(false)
+  const [pendingDashboardNav, setPendingDashboardNav] = useState(false)
+
   const [catalog, setCatalog] = useState<CatalogItem[]>([])
   const [receipts, setReceipts] = useState<Receipt[]>([])
   const [heldBills, setHeldBills] = useState<HeldBill[]>([])
   const [settings, setSettings] = useState<ShopSettings>(DEFAULT_SETTINGS)
+
+  // v3.0.0 Business Modules State
+  const [stockMovements, setStockMovements] = useState<StockMovement[]>([])
+  const [stockTransfers, setStockTransfers] = useState<StockTransfer[]>([])
+  const [outsideEntries, setOutsideEntries] = useState<OutsideEntry[]>([])
+  const [dadaAbuEntries, setDadaAbuEntries] = useState<DadaAbuEntry[]>([])
+  const [dadaAbuSettlements, setDadaAbuSettlements] = useState<DadaAbuWeekSettlement[]>([])
+  const [complaints, setComplaints] = useState<Complaint[]>([])
 
   // Firebase Auth & Cloud Sync State
   const [user, setUser] = useState<User | null>(null)
@@ -194,17 +240,28 @@ export function App() {
   const canDeleteCatalog = cloudRole !== 'staff' || staffPermissions.canDeleteItems
   const canShareBill = cloudRole !== 'staff' || staffPermissions.canShareReceipts
   const canEditSettings = cloudRole !== 'staff' || staffPermissions.canEditSettings
+  const canPrintChaiSlip = isOwnerCloud || (isStaff && staffPermissions.canPrintChaiSlip)
   const staffNeedsApproval = cloudRole === 'staff' && !staffPermissions.canDirectPrint
 
-  // Initial offline hydration
+  // STRICT AUTH GATE: Only hydrate offline shop data AFTER verified Active login!
   useEffect(() => {
+    if (!isCloudMember) {
+      setHydrated(false)
+      return
+    }
     let active = true
-    loadAllData().then((data) => {
+    Promise.all([loadAllData(), loadAllModulesData()]).then(([data, mod]) => {
       if (!active) return
       setCatalog(data.items)
       setReceipts(data.receipts)
       setHeldBills(data.heldBills || [])
       setSettings(data.settings)
+      setStockMovements(mod.stockMovements)
+      setStockTransfers(mod.stockTransfers)
+      setOutsideEntries(mod.outsideEntries)
+      setDadaAbuEntries(mod.dadaAbuEntries)
+      setDadaAbuSettlements(mod.dadaAbuSettlements)
+      setComplaints(mod.complaints)
       if (data.draft) {
         setCart(data.draft.items || [])
         setCustomerName(data.draft.customerName || '')
@@ -219,9 +276,9 @@ export function App() {
     return () => {
       active = false
     }
-  }, [])
+  }, [isCloudMember])
 
-  // Firebase Auth & scoped Firestore real-time listeners
+  // Firebase Auth & scoped Firestore real-time listeners (ZERO shop reads until Active!)
   useEffect(() => {
     let unsubs: Unsubscribe[] = []
     const cleanupSubs = () => {
@@ -239,6 +296,11 @@ export function App() {
         setAssignedSalesman(undefined)
         setStaffInvites([])
         setAccessRequests([])
+        setCatalog([])
+        setReceipts([])
+        setHeldBills([])
+        setPinUnlocked(false)
+        setAuthReady(true)
         return
       }
 
@@ -247,11 +309,17 @@ export function App() {
       setStaffPermissions(resolved.permissions)
       permissionsRef.current = resolved.permissions
       setAssignedSalesman(resolved.salesmanName)
+      setAuthReady(true)
 
       if (resolved.role !== 'owner' && resolved.role !== 'staff') {
-        // Send instant access request to Owner & listen for instant approval!
-        void upsertAccessRequest(currentUser).catch(() => {})
-        showToast('Approval request sent to Owner. Waiting for activation...', 'info')
+        // Clear any in-memory shop data immediately
+        setCatalog([])
+        setReceipts([])
+        setHeldBills([])
+        setPinUnlocked(false)
+        if (resolved.role === 'pending') {
+          void upsertAccessRequest(currentUser).catch(() => {})
+        }
         if (currentUser.email) {
           unsubs.push(
             subscribeMyStaffInvite(currentUser.email, (invite) => {
@@ -270,7 +338,7 @@ export function App() {
         setSalesman(resolved.salesmanName)
       }
 
-      // Live permission updates for staff phones when Owner toggles any permission switch
+      // Live permission & activation updates for staff phones
       if (!ownerFlag && currentUser.email) {
         unsubs.push(
           subscribeMyStaffInvite(currentUser.email, (invite) => {
@@ -352,9 +420,10 @@ export function App() {
         subscribeReceipts(currentUser.uid, ownerFlag, (cloudReceipts) => {
           setReceipts(cloudReceipts)
 
-          // Owner: alert with chime + toast when a new Pending Approval bill arrives from staff
           if (ownerFlag) {
-            const pendingNow = cloudReceipts.filter((r) => r.status === 'Pending Approval')
+            const pendingNow = cloudReceipts.filter(
+              (r) => !r.deletedAt && r.status === 'Pending Approval',
+            )
             let newest: Receipt | null = null
             for (const p of pendingNow) {
               if (!knownPendingIdsRef.current.has(p.id)) {
@@ -368,7 +437,6 @@ export function App() {
             }
           }
 
-          // Staff APK: auto-print once approved if Owner selected 'staff-phone' print target
           if (
             !ownerFlag &&
             Capacitor.isNativePlatform() &&
@@ -376,6 +444,7 @@ export function App() {
           ) {
             for (const r of cloudReceipts) {
               if (
+                !r.deletedAt &&
                 r.status === 'Approved' &&
                 r.createdByUid === currentUser.uid &&
                 !autoPrintedIdsRef.current.has(r.id)
@@ -394,8 +463,70 @@ export function App() {
         }),
       )
 
+      // Live module sync (fails gracefully offline/before rules deploy)
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'stock_transfers'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as StockTransfer)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            if (list.length > 0) setStockTransfers(list)
+          },
+          () => {},
+        ),
+      )
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'complaints'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as Complaint)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            if (list.length > 0) setComplaints(list)
+          },
+          () => {},
+        ),
+      )
+
       if (ownerFlag) {
         unsubs.push(subscribeStaffInvites((invites) => setStaffInvites(invites)))
+        unsubs.push(
+          onSnapshot(
+            collection(db, 'outside_udhaar'),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as OutsideEntry)
+                .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              if (list.length > 0) setOutsideEntries(list)
+            },
+            () => {},
+          ),
+        )
+        unsubs.push(
+          onSnapshot(
+            collection(db, 'dada_abu_entries'),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as DadaAbuEntry)
+                .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              setDadaAbuEntries(list)
+            },
+            () => {},
+          ),
+        )
+        unsubs.push(
+          onSnapshot(
+            collection(db, 'dada_abu_settlements'),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as DadaAbuWeekSettlement)
+                .sort((a, b) => (b.settledAt || 0) - (a.settledAt || 0))
+              if (list.length > 0) setDadaAbuSettlements(list)
+            },
+            () => {},
+          ),
+        )
         unsubs.push(
           subscribeAccessRequests((reqs) => {
             setAccessRequests(reqs)
@@ -449,6 +580,37 @@ export function App() {
     if (!hydrated) return
     void saveDraft({ items: cart, customerName, paymentMethod, salesman, customTotal })
   }, [cart, customerName, paymentMethod, salesman, customTotal, hydrated])
+
+  // Persist v3.0.0 module data in IndexedDB (keeps localStorage lean & fast)
+  useEffect(() => {
+    if (!hydrated) return
+    void saveStockMovements(stockMovements)
+  }, [stockMovements, hydrated])
+
+  useEffect(() => {
+    if (!hydrated) return
+    void saveStockTransfers(stockTransfers)
+  }, [stockTransfers, hydrated])
+
+  useEffect(() => {
+    if (!hydrated) return
+    void saveOutsideEntries(outsideEntries)
+  }, [outsideEntries, hydrated])
+
+  useEffect(() => {
+    if (!hydrated) return
+    void saveDadaAbuEntries(dadaAbuEntries)
+  }, [dadaAbuEntries, hydrated])
+
+  useEffect(() => {
+    if (!hydrated) return
+    void saveDadaAbuSettlements(dadaAbuSettlements)
+  }, [dadaAbuSettlements, hydrated])
+
+  useEffect(() => {
+    if (!hydrated) return
+    void saveComplaints(complaints)
+  }, [complaints, hydrated])
 
   // Keep valid salesman selected; lock strictly to assignedSalesman for staff
   useEffect(() => {
@@ -861,14 +1023,40 @@ export function App() {
         {
           id: generateId('cart'),
           itemId: item.id,
+          barcode: item.barcode || item.sku,
           name: item.name,
           price: item.price,
+          purchaseCost: item.purchaseCost,
           qty: 1,
           warranty: item.warranty,
           showWarranty: false,
         },
       ])
       showToast(`Added ${item.name}`, 'success')
+    },
+    [showToast],
+  )
+
+  const handleAddOutsideItem = useCallback(
+    (payload: OutsideItemPayload) => {
+      setCart((prev) => [
+        ...prev,
+        {
+          id: generateId('cart'),
+          name: payload.name,
+          price: payload.salePrice,
+          purchaseCost: payload.purchaseCost,
+          qty: payload.qty,
+          isOutsideItem: true,
+          outsideShopkeeper: payload.shopkeeper,
+          outsidePaymentMode: payload.paymentMode,
+          showWarranty: false,
+        },
+      ])
+      showToast(
+        `Added Outside Item: ${payload.name} (${payload.paymentMode})`,
+        'success',
+      )
     },
     [showToast],
   )
@@ -1067,6 +1255,18 @@ export function App() {
       const total = customTotal !== null ? Math.max(0, Math.round(customTotal)) : subtotal
       const discount = total < subtotal ? Math.max(0, subtotal - total) : 0
       const receiptSubtotal = total > subtotal ? total : subtotal
+
+      // True profit calculation across catalog & outside items
+      let grossProfit = 0
+      let hasAnyCost = false
+      for (const i of cart) {
+        if (typeof i.purchaseCost === 'number' && Number.isFinite(i.purchaseCost)) {
+          hasAnyCost = true
+          grossProfit += (i.price - i.purchaseCost) * i.qty
+        }
+      }
+      const profit = hasAnyCost ? Math.round(grossProfit - discount) : undefined
+
       return {
         id: generateId('rcp'),
         invoiceNumber: nextInvoiceNumber,
@@ -1083,6 +1283,8 @@ export function App() {
         subtotal: receiptSubtotal,
         discount,
         total,
+        profit,
+        stockDeducted: true,
         status,
         paperWidthMm: settings.paper.widthMm,
         marginMm: settings.paper.marginMm,
@@ -1098,6 +1300,78 @@ export function App() {
       if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
         void createCloudReceipt(receipt, userRef.current.uid).catch(() => {})
       }
+
+      // 1. Auto stock deduction from Main Shop for non-outside tracked items
+      const newMovements: StockMovement[] = []
+      const qtyByItemId = new Map<string, number>()
+      for (const it of receipt.items) {
+        if (it.isOutsideItem || !it.itemId) continue
+        qtyByItemId.set(it.itemId, (qtyByItemId.get(it.itemId) ?? 0) + it.qty)
+      }
+      if (qtyByItemId.size > 0) {
+        setCatalog((prev) =>
+          prev.map((catItem) => {
+            const soldQty = qtyByItemId.get(catItem.id)
+            if (!soldQty || !catItem.stockByLocation) return catItem
+            const updated: CatalogItem = {
+              ...catItem,
+              stockByLocation: {
+                ...catItem.stockByLocation,
+                main: Math.max(0, (catItem.stockByLocation.main || 0) - soldQty),
+              },
+              updatedAt: Date.now(),
+            }
+            newMovements.push({
+              id: generateId('mov'),
+              itemId: catItem.id,
+              itemName: catItem.name,
+              location: 'main',
+              delta: -soldQty,
+              reason: 'sale',
+              refId: receipt.invoiceNumber,
+              actorName: receipt.salesman,
+              createdAt: Date.now(),
+            })
+            if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+              void updateDoc(doc(db, 'items', catItem.id), {
+                stockByLocation: updated.stockByLocation,
+                updatedAt: updated.updatedAt,
+              }).catch(() => {})
+            }
+            return updated
+          }),
+        )
+        if (newMovements.length > 0) {
+          setStockMovements((prev) => [...newMovements, ...prev].slice(0, 500))
+        }
+      }
+
+      // 2. Log Outside / Market Items to Outside Khata (Cash or Udhaar Payable)
+      const newOutside: OutsideEntry[] = []
+      for (const it of receipt.items) {
+        if (!it.isOutsideItem) continue
+        const entry: OutsideEntry = {
+          id: generateId('out'),
+          shopkeeper: it.outsideShopkeeper || 'Market Cash',
+          itemName: it.name,
+          salePrice: it.price,
+          purchaseCost: it.purchaseCost || 0,
+          qty: it.qty,
+          paymentMode: it.outsidePaymentMode || 'Cash',
+          receiptId: receipt.id,
+          invoiceNumber: receipt.invoiceNumber,
+          settled: (it.outsidePaymentMode || 'Cash') === 'Cash',
+          createdAt: Date.now(),
+        }
+        newOutside.push(entry)
+        if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+          void setDoc(doc(db, 'outside_udhaar', entry.id), entry).catch(() => {})
+        }
+      }
+      if (newOutside.length > 0) {
+        setOutsideEntries((prev) => [...newOutside, ...prev])
+      }
+
       if (clearAfter) {
         setCart([])
         setCustomerName('')
@@ -1146,7 +1420,7 @@ export function App() {
   }, [enqueuePrintJob])
 
   const pendingReceipts = useMemo(
-    () => receipts.filter((r) => r.status === 'Pending Approval'),
+    () => receipts.filter((r) => !r.deletedAt && r.status === 'Pending Approval'),
     [receipts],
   )
 
@@ -1256,16 +1530,30 @@ export function App() {
   const handleDeleteReceipt = useCallback(
     (id: string) => {
       if (cloudRole === 'staff') {
-        showToast('Only the Owner can delete receipts.', 'info')
+        showToast('Only the Owner can cancel/delete receipts.', 'info')
         return
       }
-      setReceipts((prev) => prev.filter((r) => r.id !== id))
+      const deletedBy = userRef.current?.displayName || 'Owner'
+      setReceipts((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, deletedAt: Date.now(), deletedBy } : r)),
+      )
       if (userRef.current && roleRef.current === 'owner') {
-        void deleteCloudReceipt(id).catch(() => {})
+        void softDeleteCloudReceipt(id, deletedBy).catch(() => {})
       }
-      showToast('Receipt removed from history.', 'info')
+      showToast('Bill moved to Cancelled / Trash.', 'info')
     },
     [cloudRole, showToast],
+  )
+
+  const handleRestoreReceipt = useCallback(
+    (id: string) => {
+      setReceipts((prev) => prev.map((r) => (r.id === id ? { ...r, deletedAt: null } : r)))
+      if (userRef.current && roleRef.current === 'owner') {
+        void restoreCloudReceipt(id).catch(() => {})
+      }
+      showToast('Bill restored from Trash!', 'success')
+    },
+    [showToast],
   )
 
   // Catalog Actions (Owner or staff granted specific catalog permissions)
@@ -1292,14 +1580,61 @@ export function App() {
     [catalog, canAddCatalog, canEditCatalog, showToast],
   )
 
+  const handleRapidScanItem = useCallback(
+    (item: CatalogItem, openingDelta: number, location: StockLocationId) => {
+      if (!canAddCatalog && !canEditCatalog) {
+        showToast('Owner has not allowed inventory editing.', 'info')
+        return
+      }
+      const exists = catalog.some((i) => i.id === item.id)
+      setCatalog((prev) => {
+        const found = prev.some((i) => i.id === item.id)
+        return found ? prev.map((i) => (i.id === item.id ? item : i)) : [item, ...prev]
+      })
+      if (openingDelta > 0) {
+        const mov: StockMovement = {
+          id: generateId('mov'),
+          itemId: item.id,
+          itemName: item.name,
+          location,
+          delta: openingDelta,
+          reason: 'opening',
+          actorName: salesman || 'Owner',
+          createdAt: Date.now(),
+        }
+        setStockMovements((prev) => [mov, ...prev].slice(0, 500))
+      }
+      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+        void upsertCloudItem(item, userRef.current.uid, exists).catch(() => {})
+      }
+    },
+    [catalog, canAddCatalog, canEditCatalog, salesman, showToast],
+  )
+
   const handleBulkSaveCatalogItems = useCallback(
-    (newItems: CatalogItem[]) => {
+    (newItems: CatalogItem[], location?: StockLocationId) => {
       if (!canAddCatalog) {
         showToast('Owner has not allowed adding catalog items for this account.', 'info')
         return
       }
       if (newItems.length === 0) return
       setCatalog((prev) => [...newItems, ...prev])
+      if (location) {
+        const movs: StockMovement[] = newItems
+          .filter((i) => (i.stockByLocation?.[location] || 0) > 0)
+          .map((i) => ({
+            id: generateId('mov'),
+            itemId: i.id,
+            itemName: i.name,
+            location,
+            delta: i.stockByLocation?.[location] || 0,
+            reason: 'opening',
+            note: 'CSV Import',
+            actorName: salesman || 'Owner',
+            createdAt: Date.now(),
+          }))
+        if (movs.length > 0) setStockMovements((prev) => [...movs, ...prev].slice(0, 500))
+      }
       if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
         const uid = userRef.current.uid
         for (const item of newItems) {
@@ -1307,11 +1642,11 @@ export function App() {
         }
       }
       showToast(
-        `Saved ${newItems.length} item${newItems.length > 1 ? 's' : ''} to Items Catalog!`,
+        `Saved ${newItems.length} item${newItems.length > 1 ? 's' : ''} to Inventory!`,
         'success',
       )
     },
-    [canAddCatalog, showToast],
+    [canAddCatalog, salesman, showToast],
   )
 
   const handleDeleteCatalogItem = useCallback(
@@ -1320,14 +1655,294 @@ export function App() {
         showToast('Owner has not allowed deleting catalog items for this account.', 'info')
         return
       }
-      setCatalog((prev) => prev.filter((i) => i.id !== id))
-      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
-        void deleteCloudItem(id).catch(() => {})
+      const deletedBy = userRef.current?.displayName || 'Owner'
+      let target: CatalogItem | undefined
+      setCatalog((prev) =>
+        prev.map((i) => {
+          if (i.id !== id) return i
+          target = { ...i, deletedAt: Date.now(), deletedBy }
+          return target
+        }),
+      )
+      if (target && userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+        void updateDoc(doc(db, 'items', target.id), {
+          deletedAt: target.deletedAt,
+          deletedBy: target.deletedBy,
+          updatedAt: target.updatedAt,
+        }).catch(() => {})
       }
-      showToast('Item deleted from catalog.', 'info')
+      showToast('Product moved to Trash.', 'info')
     },
     [canDeleteCatalog, showToast],
   )
+
+  const handleRestoreCatalogItem = useCallback(
+    (id: string) => {
+      let target: CatalogItem | undefined
+      setCatalog((prev) =>
+        prev.map((i) => {
+          if (i.id !== id) return i
+          target = { ...i, deletedAt: null }
+          return target
+        }),
+      )
+      if (target && userRef.current && roleRef.current === 'owner') {
+        void upsertCloudItem(target, userRef.current.uid, true).catch(() => {})
+      }
+      showToast('Product restored from Trash!', 'success')
+    },
+    [showToast],
+  )
+
+  // --- v3.0.0 Module Handlers ---
+  const handleExecuteTransfer = useCallback(
+    (transfer: StockTransfer) => {
+      let updatedItem: CatalogItem | undefined
+      setCatalog((prev) =>
+        prev.map((item) => {
+          if (item.id !== transfer.itemId) return item
+          const st = item.stockByLocation || { main: 0, godown: 0, branch2: 0 }
+          updatedItem = {
+            ...item,
+            stockByLocation: {
+              ...st,
+              [transfer.from]: Math.max(0, (st[transfer.from] || 0) - transfer.qty),
+              [transfer.to]: (st[transfer.to] || 0) + transfer.qty,
+            },
+            updatedAt: Date.now(),
+          }
+          return updatedItem
+        }),
+      )
+      setStockTransfers((prev) => [transfer, ...prev])
+      const movOut: StockMovement = {
+        id: generateId('mov'),
+        itemId: transfer.itemId,
+        itemName: transfer.itemName,
+        location: transfer.from,
+        delta: -transfer.qty,
+        reason: 'transfer-out',
+        refId: transfer.id,
+        actorName: transfer.actorName,
+        createdAt: transfer.createdAt,
+      }
+      const movIn: StockMovement = {
+        id: generateId('mov'),
+        itemId: transfer.itemId,
+        itemName: transfer.itemName,
+        location: transfer.to,
+        delta: transfer.qty,
+        reason: 'transfer-in',
+        refId: transfer.id,
+        actorName: transfer.actorName,
+        createdAt: transfer.createdAt,
+      }
+      setStockMovements((prev) => [movIn, movOut, ...prev].slice(0, 500))
+      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+        void setDoc(doc(db, 'stock_transfers', transfer.id), transfer).catch(() => {})
+        if (updatedItem) {
+          void updateDoc(doc(db, 'items', updatedItem.id), {
+            stockByLocation: updatedItem.stockByLocation,
+            updatedAt: updatedItem.updatedAt,
+          }).catch(() => {})
+        }
+      }
+      showToast(`Transferred ${transfer.qty} pcs of ${transfer.itemName}!`, 'success')
+    },
+    [showToast],
+  )
+
+  const handleToggleOutsideSettled = useCallback(
+    (id: string, settled: boolean) => {
+      const settledAt = settled ? Date.now() : undefined
+      setOutsideEntries((prev) =>
+        prev.map((e) => (e.id === id ? { ...e, settled, settledAt } : e)),
+      )
+      if (userRef.current && roleRef.current === 'owner') {
+        void updateDoc(doc(db, 'outside_udhaar', id), {
+          settled,
+          settledAt: settledAt ?? null,
+        }).catch(() => {})
+      }
+      showToast(settled ? 'Marked Outside Udhaar as Paid.' : 'Reopened Udhaar.', 'info')
+    },
+    [showToast],
+  )
+
+  const handleAddDadaAbuEntry = useCallback(
+    (entry: DadaAbuEntry) => {
+      setDadaAbuEntries((prev) => [entry, ...prev])
+      if (userRef.current && roleRef.current === 'owner') {
+        void setDoc(doc(db, 'dada_abu_entries', entry.id), entry).catch(() => {})
+      }
+      showToast('Added Dada Abu Khata entry.', 'success')
+    },
+    [showToast],
+  )
+
+  const handleUpdateDadaAbuRate = useCallback((id: string, rate: number | null) => {
+    setDadaAbuEntries((prev) => prev.map((e) => (e.id === id ? { ...e, rate } : e)))
+    if (userRef.current && roleRef.current === 'owner') {
+      void updateDoc(doc(db, 'dada_abu_entries', id), { rate }).catch(() => {})
+    }
+  }, [])
+
+  const handleDeleteDadaAbuEntry = useCallback(
+    (id: string) => {
+      setDadaAbuEntries((prev) => prev.filter((e) => e.id !== id))
+      if (userRef.current && roleRef.current === 'owner') {
+        void deleteDoc(doc(db, 'dada_abu_entries', id)).catch(() => {})
+      }
+      showToast('Entry removed from current week.', 'info')
+    },
+    [showToast],
+  )
+
+  const handleSettleDadaAbuWeek = useCallback(
+    (settlement: DadaAbuWeekSettlement) => {
+      const settledIds = settlement.entriesSnapshot.map((e) => e.id)
+      setDadaAbuSettlements((prev) => [settlement, ...prev])
+      setDadaAbuEntries([])
+      if (userRef.current && roleRef.current === 'owner') {
+        void setDoc(doc(db, 'dada_abu_settlements', settlement.id), settlement).catch(() => {})
+        for (const eid of settledIds) {
+          void deleteDoc(doc(db, 'dada_abu_entries', eid)).catch(() => {})
+        }
+      }
+      showToast('Week settled & archived! Current balance reset to Rs. 0.', 'success')
+    },
+    [showToast],
+  )
+
+  const handleAddComplaint = useCallback(
+    (c: Complaint) => {
+      setComplaints((prev) => [c, ...prev])
+      setSettings((prev) => ({ ...prev, nextComplaintSeq: (prev.nextComplaintSeq || 104) + 1 }))
+      if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+        void setDoc(doc(db, 'complaints', c.id), c).catch(() => {})
+      }
+      showToast(`Complaint ${c.number} saved & sent to printer!`, 'success')
+    },
+    [showToast],
+  )
+
+  const handleAdvanceComplaintStatus = useCallback(
+    (id: string, nextStatus: ComplaintStatus, sentNote?: string) => {
+      const now = Date.now()
+      let updated: Complaint | undefined
+      setComplaints((prev) =>
+        prev.map((c) => {
+          if (c.id !== id) return c
+          updated = {
+            ...c,
+            status: nextStatus,
+            updatedAt: now,
+            sentDate: nextStatus === 'sent_company' ? now : c.sentDate,
+            sentNote: sentNote ?? c.sentNote,
+          }
+          return updated
+        }),
+      )
+      if (updated && userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
+        void setDoc(doc(db, 'complaints', id), updated).catch(() => {})
+      }
+      showToast('Complaint status updated.', 'success')
+    },
+    [showToast],
+  )
+
+  // 1-Click Full Backup (JSON + Excel CSV)
+  const handleExportBackupJson = useCallback(() => {
+    const stamp = new Date().toISOString().slice(0, 10)
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      shop: settings.shopName,
+      catalog,
+      receipts,
+      heldBills,
+      stockMovements,
+      stockTransfers,
+      outsideEntries,
+      dadaAbuEntries,
+      dadaAbuSettlements,
+      complaints,
+      chaiSlips,
+      settings: { ...settings, originalLogoUrl: '(excluded)', ditheredLogoUrl: '' },
+    }
+    triggerFileDownload(
+      `hanan-pos-backup-${stamp}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json',
+    )
+    showToast('Full JSON Backup downloaded!', 'success')
+  }, [
+    settings,
+    catalog,
+    receipts,
+    heldBills,
+    stockMovements,
+    stockTransfers,
+    outsideEntries,
+    dadaAbuEntries,
+    dadaAbuSettlements,
+    complaints,
+    chaiSlips,
+    showToast,
+  ])
+
+  const handleExportBackupExcel = useCallback(() => {
+    const stamp = new Date().toISOString().slice(0, 10)
+    exportCsvExcel(
+      `hanan-pos-sales-backup-${stamp}.csv`,
+      ['Invoice', 'Date', 'Customer', 'Salesman', 'Payment', 'Subtotal', 'Discount', 'Total', 'Profit', 'Status', 'Deleted'],
+      receipts.map((r) => [
+        r.invoiceNumber,
+        new Date(r.createdAt).toLocaleString(),
+        r.customerName || '',
+        r.salesman,
+        r.paymentMethod,
+        r.subtotal,
+        r.discount,
+        r.total,
+        r.profit ?? '',
+        r.status,
+        r.deletedAt ? 'Yes' : 'No',
+      ]),
+    )
+    showToast('Excel CSV Sales Backup downloaded!', 'success')
+  }, [receipts, showToast])
+
+  // Personal Staff Commission & 150k Target (ONLY their own stats!)
+  const staffEarnings = useMemo(() => {
+    if (!isStaff) return null
+    const myName = (assignedSalesman || salesman || '').toLowerCase()
+    const now = Date.now()
+    const monthStart = new Date()
+    monthStart.setDate(1)
+    monthStart.setHours(0, 0, 0, 0)
+    const monthStartMs = monthStart.getTime()
+
+    const myBills = receipts.filter(
+      (r) => !r.deletedAt && (r.salesman || '').toLowerCase() === myName,
+    )
+    const todayProfit = myBills
+      .filter((r) => isSameLocalDay(r.createdAt, now))
+      .reduce((sum, r) => sum + (typeof r.profit === 'number' ? r.profit : 0), 0)
+    const monthSales = myBills
+      .filter((r) => r.createdAt >= monthStartMs)
+      .reduce((sum, r) => sum + r.total, 0)
+
+    const todayCommission = calcProfitCommission(todayProfit)
+    const target = calcTargetBonus(monthSales)
+    return {
+      todayCommission,
+      monthSales,
+      targetPct: target.progressPct,
+      targetAchieved: target.achieved,
+      targetBonus: target.bonus,
+      totalEarning: todayCommission + target.bonus,
+    }
+  }, [isStaff, assignedSalesman, salesman, receipts])
 
   const handleTestPrint = useCallback(() => {
     const dummyReceipt: Receipt = {
@@ -1429,18 +2044,75 @@ export function App() {
     showToast("Today's chai tally cleared.", 'info')
   }, [showToast])
 
+  const handleNavigateTab = useCallback(
+    (tab: TabId) => {
+      if (tab === 'dashboard') {
+        if (!isOwnerCloud) {
+          showToast('Owner Dashboard is Owner-only.', 'info')
+          return
+        }
+        if (!pinUnlocked) {
+          setPendingDashboardNav(true)
+          setPinModalOpen(true)
+          return
+        }
+      }
+      setActiveTab(tab)
+    },
+    [isOwnerCloud, pinUnlocked, showToast],
+  )
+
+  const openComplaintsCount = useMemo(
+    () => complaints.filter((c) => !c.deletedAt && c.status !== 'delivered').length,
+    [complaints],
+  )
+
+  const trashCount = useMemo(
+    () =>
+      receipts.filter((r) => Boolean(r.deletedAt)).length +
+      catalog.filter((i) => Boolean(i.deletedAt)).length,
+    [receipts, catalog],
+  )
+
+  const nextComplaintNumber = `CMP-${settings.nextComplaintSeq || 104}`
+
+  // STRICT AUTH & ACTIVATION GATE — Zero shop data displayed before Active sign-in!
+  if (!authReady || !user || !isCloudMember) {
+    return (
+      <>
+        <Toast toast={toast} onDismiss={() => setToast(null)} />
+        <AuthGate
+          authReady={authReady}
+          user={user}
+          cloudRole={cloudRole}
+          needsExternalBrowser={needsExternalBrowser}
+          onSignIn={() => void handleSignIn()}
+          onSignOut={() => void handleSignOut()}
+        />
+      </>
+    )
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F4EE] text-[#1C211E]">
       <Toast toast={toast} onDismiss={() => setToast(null)} />
 
       {/* Top App Header */}
       <header className="sticky top-0 z-30 border-b border-[#E8E4DA] bg-[#F6F4EE]/95 backdrop-blur-md pt-safe">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-4 lg:h-16 lg:px-5">
-          <div className="flex min-w-0 items-center gap-2.5">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-4 lg:h-16 lg:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open menu sidebar"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E5E2D9] bg-white text-[#1C211E] transition hover:bg-[#FBEAD6] active:scale-95"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
             <img
               src={settings.originalLogoUrl}
               alt="Hanan Crockery Centre"
-              className="h-10 w-10 shrink-0 rounded-xl border border-[#E5E2D9] bg-white object-contain p-0.5 shadow-2xs"
+              className="hidden h-9 w-9 shrink-0 rounded-xl border border-[#E5E2D9] bg-white object-contain p-0.5 shadow-2xs sm:block"
             />
             <div className="min-w-0">
               <h1 className="truncate text-sm font-extrabold leading-tight tracking-tight text-[#1C211E] sm:text-[15px]">
@@ -1452,30 +2124,10 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('settings')}
-                  className={`inline-flex shrink-0 items-center gap-1 font-semibold ${
-                    isCloudMember
-                      ? 'text-[#146356]'
-                      : cloudRole === 'pending'
-                        ? 'text-amber-700'
-                        : 'text-[#5A625D]'
-                  }`}
+                  className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#146356]"
                 >
-                  {isCloudMember ? (
-                    <>
-                      <Cloud className="h-2.5 w-2.5" />
-                      {isOwnerCloud ? 'Synced (Owner)' : 'Synced (Staff)'}
-                    </>
-                  ) : cloudRole === 'pending' ? (
-                    <>
-                      <CloudOff className="h-2.5 w-2.5" />
-                      Pending
-                    </>
-                  ) : (
-                    <>
-                      <CloudOff className="h-2.5 w-2.5" />
-                      Offline
-                    </>
-                  )}
+                  <Cloud className="h-2.5 w-2.5" />
+                  {isOwnerCloud ? 'Synced (Owner)' : 'Synced (Staff)'}
                 </button>
               </div>
             </div>
@@ -1489,7 +2141,7 @@ export function App() {
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setActiveTab(id)}
+                  onClick={() => handleNavigateTab(id)}
                   className={`relative flex h-10 items-center gap-2 rounded-full px-4 text-xs font-bold transition ${
                     active
                       ? 'bg-[#FBEAD6] text-[#8E5615] shadow-2xs ring-1 ring-[#ECCDA5]'
@@ -1508,18 +2160,20 @@ export function App() {
             })}
           </nav>
 
-          {/* Right Header Actions: Chai Slip + Owner Approvals + Live Printer Status + Print Queue */}
+          {/* Right Header Actions: Chai Slip (permission-gated) + Requests + Approve + Printer + Queue */}
           <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setChaiOpen(true)}
-              aria-label="Open chai slip printer"
-              title="Chai Slip (چائے کی پرچی)"
-              className="flex h-9 items-center gap-1 rounded-xl border border-[#ECCDA5] bg-[#FBEAD6] px-2.5 text-[11px] font-bold text-[#8E5615] transition hover:bg-[#F5DDC0] active:scale-95"
-            >
-              <Coffee className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Chai</span>
-            </button>
+            {canPrintChaiSlip && (
+              <button
+                type="button"
+                onClick={() => setChaiOpen(true)}
+                aria-label="Open chai slip printer"
+                title="Chai Slip (چائے کی پرچی)"
+                className="flex h-9 items-center gap-1 rounded-xl border border-[#ECCDA5] bg-[#FBEAD6] px-2.5 text-[11px] font-bold text-[#8E5615] transition hover:bg-[#F5DDC0] active:scale-95"
+              >
+                <Coffee className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Chai</span>
+              </button>
+            )}
 
             {isOwnerCloud && accessRequests.length > 0 && (
               <button
@@ -1624,7 +2278,7 @@ export function App() {
       <main className="flex-1">
         {!hydrated ? (
           <div className="flex h-64 items-center justify-center text-sm font-medium text-slate-500">
-            Loading offline store...
+            Loading shop workspace...
           </div>
         ) : activeTab === 'register' ? (
           <RegisterTab
@@ -1638,9 +2292,12 @@ export function App() {
             heldBills={heldBills}
             requiresApproval={staffNeedsApproval}
             isStaff={isStaff}
+            allowCloudPhoto={isCloudMember}
+            staffEarnings={staffEarnings}
             settings={settings}
             onAddCatalogItem={handleAddCatalogItem}
             onAddCartItems={handleAddCartItems}
+            onAddOutsideItem={handleAddOutsideItem}
             canSaveToCatalog={canAddCatalog}
             canShare={canShareBill}
             onQuickAddItem={handleQuickAddItem}
@@ -1664,7 +2321,10 @@ export function App() {
             canAdd={canAddCatalog}
             canEdit={canEditCatalog}
             canDelete={canDeleteCatalog}
+            allowCloudPhoto={isCloudMember}
+            defaultLowThreshold={settings.defaultLowStockThreshold || 3}
             onSaveItem={handleSaveCatalogItem}
+            onRapidScanItem={handleRapidScanItem}
             onBulkSaveItems={handleBulkSaveCatalogItems}
             onDeleteItem={handleDeleteCatalogItem}
             onQuickAddToCart={handleAddCatalogItem}
@@ -1673,12 +2333,65 @@ export function App() {
           <ReceiptsTab
             receipts={receipts}
             settings={settings}
+            isOwner={isOwnerCloud}
             isCloudSynced={isCloudMember}
             pendingApprovalCount={pendingReceipts.length}
             onOpenApprovals={isOwnerCloud ? () => setApprovalsOpen(true) : undefined}
             onReprint={handleReprint}
+            onApproveAndPrint={isOwnerCloud ? (r) => void handleApproveAndPrint(r) : undefined}
             onReshare={handleReshare}
-            onDeleteReceipt={cloudRole === 'staff' ? undefined : handleDeleteReceipt}
+            onDeleteReceipt={isOwnerCloud ? handleDeleteReceipt : undefined}
+          />
+        ) : activeTab === 'dashboard' && isOwnerCloud && pinUnlocked ? (
+          <DashboardTab
+            receipts={receipts}
+            catalog={catalog}
+            outsideEntries={outsideEntries}
+            dadaAbuEntries={dadaAbuEntries}
+            complaints={complaints}
+            defaultLowThreshold={settings.defaultLowStockThreshold || 3}
+            onNavigateTab={handleNavigateTab}
+            onLockDashboard={() => {
+              setPinUnlocked(false)
+              setActiveTab('register')
+              showToast('Dashboard locked.', 'info')
+            }}
+          />
+        ) : activeTab === 'transfers' ? (
+          <TransfersTab
+            catalog={catalog}
+            transfers={stockTransfers}
+            actorName={salesman || user.displayName || 'Owner'}
+            onExecuteTransfer={handleExecuteTransfer}
+          />
+        ) : activeTab === 'dada_abu' && isOwnerCloud ? (
+          <DadaAbuTab
+            entries={dadaAbuEntries}
+            settlements={dadaAbuSettlements}
+            onAddEntry={handleAddDadaAbuEntry}
+            onUpdateRate={handleUpdateDadaAbuRate}
+            onDeleteEntry={handleDeleteDadaAbuEntry}
+            onSettleWeek={handleSettleDadaAbuWeek}
+          />
+        ) : activeTab === 'complaints' ? (
+          <ComplaintsTab
+            complaints={complaints}
+            nextNumber={nextComplaintNumber}
+            settings={settings}
+            onAddComplaint={handleAddComplaint}
+            onAdvanceStatus={handleAdvanceComplaintStatus}
+          />
+        ) : activeTab === 'outside_khata' && isOwnerCloud ? (
+          <OutsideKhataTab
+            entries={outsideEntries}
+            onToggleSettled={handleToggleOutsideSettled}
+          />
+        ) : activeTab === 'trash' && isOwnerCloud ? (
+          <TrashTab
+            receipts={receipts}
+            catalog={catalog}
+            onRestoreReceipt={handleRestoreReceipt}
+            onRestoreItem={handleRestoreCatalogItem}
           />
         ) : (
           <SettingsTab
@@ -1699,6 +2412,8 @@ export function App() {
             onSignOut={handleSignOut}
             onSyncSeedToCloud={handleSyncSeedToCloud}
             onOpenAccessRequests={() => setAccessRequestsOpen(true)}
+            onExportBackupJson={isOwnerCloud ? handleExportBackupJson : undefined}
+            onExportBackupExcel={isOwnerCloud ? handleExportBackupExcel : undefined}
             onAddStaffInvite={handleAddStaffInvite}
             onToggleStaffInvite={handleToggleStaffInvite}
             onUpdateStaffPermissions={handleUpdateStaffPermissions}
@@ -1711,7 +2426,7 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile Bottom 4-Tab Navigation — matching screenshot 4 */}
+      {/* Mobile Bottom 4-Tab Navigation */}
       <nav
         aria-label="Bottom tab navigation"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E8E4DA] bg-white/98 backdrop-blur-md pb-safe lg:hidden"
@@ -1723,7 +2438,7 @@ export function App() {
               <button
                 key={id}
                 type="button"
-                onClick={() => setActiveTab(id)}
+                onClick={() => handleNavigateTab(id)}
                 className={`relative flex h-full flex-col items-center justify-center gap-0.5 transition active:scale-95 ${
                   active ? 'text-[#A0641B]' : 'text-[#4C5550] hover:text-[#1C211E]'
                 }`}
@@ -1758,6 +2473,51 @@ export function App() {
           })}
         </div>
       </nav>
+
+      {/* Collapsible Sidebar Menu */}
+      <Sidebar
+        open={sidebarOpen}
+        activeTab={activeTab}
+        isOwner={isOwnerCloud}
+        pinUnlocked={pinUnlocked}
+        userName={user.displayName || salesman || 'Shop User'}
+        userEmail={user.email || ''}
+        shopShortName={settings.shortName}
+        logoUrl={settings.originalLogoUrl}
+        badges={{
+          cartPcs: totalCartPcs,
+          pendingApprovals: isOwnerCloud ? pendingReceipts.length : 0,
+          pendingComplaints: openComplaintsCount,
+          trashCount: isOwnerCloud ? trashCount : 0,
+        }}
+        onClose={() => setSidebarOpen(false)}
+        onSelectTab={handleNavigateTab}
+        onLockDashboard={() => {
+          setPinUnlocked(false)
+          if (activeTab === 'dashboard') setActiveTab('register')
+          showToast('Dashboard locked.', 'info')
+        }}
+        onSignOut={() => void handleSignOut()}
+      />
+
+      {/* Owner PIN Lock Modal */}
+      <PinLockModal
+        open={pinModalOpen}
+        expectedPin={settings.ownerPin || '1234'}
+        onClose={() => {
+          setPinModalOpen(false)
+          setPendingDashboardNav(false)
+        }}
+        onUnlock={() => {
+          setPinUnlocked(true)
+          setPinModalOpen(false)
+          if (pendingDashboardNav) {
+            setPendingDashboardNav(false)
+            setActiveTab('dashboard')
+          }
+          showToast('Owner Dashboard unlocked.', 'success')
+        }}
+      />
 
       {/* Global Print Queue Modal */}
       <PrintQueueModal
@@ -1794,22 +2554,26 @@ export function App() {
         onPreview={(r) => setApprovalPreviewReceipt(r)}
       />
 
-      {/* Chai Slip Printer Modal */}
-      <ChaiSlipModal
-        open={chaiOpen}
-        slips={chaiSlips}
-        settings={settings}
-        onClose={() => setChaiOpen(false)}
-        onPrintChaiSlip={(cups, note, node) => void handlePrintChaiSlip(cups, note, node)}
-        onDeleteSlip={handleDeleteChaiSlip}
-        onResetToday={handleResetTodayChai}
-      />
+      {/* Chai Slip Printer Modal (permission-gated) */}
+      {canPrintChaiSlip && (
+        <ChaiSlipModal
+          open={chaiOpen}
+          slips={chaiSlips}
+          settings={settings}
+          onClose={() => setChaiOpen(false)}
+          onPrintChaiSlip={(cups, note, node) => void handlePrintChaiSlip(cups, note, node)}
+          onDeleteSlip={handleDeleteChaiSlip}
+          onResetToday={handleResetTodayChai}
+        />
+      )}
 
       {/* Thermal Receipt Preview triggered from Approvals */}
       <ReceiptPreviewModal
         receipt={approvalPreviewReceipt}
         settings={settings}
+        isOwner={isOwnerCloud}
         onClose={() => setApprovalPreviewReceipt(null)}
+        onApproveAndPrint={isOwnerCloud ? (r) => void handleApproveAndPrint(r) : undefined}
         onReprint={(r) => {
           if (Capacitor.isNativePlatform()) {
             handleReprint(r)

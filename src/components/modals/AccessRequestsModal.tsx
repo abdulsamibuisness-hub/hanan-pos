@@ -24,6 +24,7 @@ const PERMISSION_OPTIONS: {
   { key: 'canDeleteItems', label: 'Delete Items', hint: 'Delete from catalog' },
   { key: 'canShareReceipts', label: 'Share Bill', hint: 'WhatsApp share' },
   { key: 'canEditSettings', label: 'Edit Settings', hint: 'Shop, logo, printer settings' },
+  { key: 'canPrintChaiSlip', label: 'Chai ki Parchi', hint: 'Print tea slip (Owner default)' },
 ]
 
 export function AccessRequestsModal({

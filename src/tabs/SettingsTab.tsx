@@ -1,7 +1,10 @@
 import type { User } from 'firebase/auth'
 import {
   Check,
+  Download,
+  FileSpreadsheet,
   Image as ImageIcon,
+  KeyRound,
   Lock,
   Monitor,
   Printer,
@@ -47,6 +50,8 @@ interface SettingsTabProps {
   onSignOut: () => void
   onSyncSeedToCloud: () => void
   onOpenAccessRequests?: () => void
+  onExportBackupJson?: () => void
+  onExportBackupExcel?: () => void
   onAddStaffInvite: (email: string, salesmanName: string, permissions: StaffPermissions) => void
   onToggleStaffInvite: (invite: StaffInvite, active: boolean) => void
   onUpdateStaffPermissions: (invite: StaffInvite, permissions: StaffPermissions) => void
@@ -87,6 +92,8 @@ export function SettingsTab({
   onSignOut,
   onSyncSeedToCloud,
   onOpenAccessRequests,
+  onExportBackupJson,
+  onExportBackupExcel,
   onAddStaffInvite,
   onToggleStaffInvite,
   onUpdateStaffPermissions,
@@ -704,17 +711,20 @@ export function SettingsTab({
         </div>
         </fieldset>
 
-        <button
-          type="button"
-          onClick={onTestPrint}
-          className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-bold text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.98]"
-        >
-          <Printer className="h-4 w-4" />
-          Test Print ({settings.printer.ip}:{settings.printer.port})
-        </button>
+        {!isStaff && (
+          <button
+            type="button"
+            onClick={onTestPrint}
+            className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-bold text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.98]"
+          >
+            <Printer className="h-4 w-4" />
+            Test Print ({settings.printer.ip}:{settings.printer.port})
+          </button>
+        )}
       </section>
 
-      {/* 5. Computer / USB Printer (PC Browser) */}
+      {/* 5. Computer / USB Printer (Owner only — blocked for staff) */}
+      {!isStaff && (
       <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs">
         <div className="mb-3 flex items-center gap-2.5">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
@@ -755,6 +765,66 @@ export function SettingsTab({
           Test Print (Computer Printer)
         </button>
       </section>
+      )}
+
+      {/* 5b. Owner PIN Lock & 1-Click Full Backup */}
+      {!isStaff && (
+      <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-800">
+            <KeyRound className="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Owner PIN &amp; Full Backup</h3>
+            <p className="text-[11px] text-slate-500">
+              Lock Dashboard/Profit views &amp; download complete offline backups
+            </p>
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="owner-pin-input" className="mb-1 block text-xs font-semibold text-slate-600">
+            Dashboard / Profit PIN (4–6 digits)
+          </label>
+          <input
+            id="owner-pin-input"
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            value={settings.ownerPin || '1234'}
+            onChange={(e) => {
+              const cleaned = e.target.value.replace(/[^\d]/g, '').slice(0, 6)
+              onUpdateSettings({ ownerPin: cleaned || '1234' })
+            }}
+            placeholder="1234"
+            className="h-11 w-40 rounded-xl border border-slate-200 bg-slate-50 px-3.5 font-mono text-sm font-bold tracking-widest text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {onExportBackupJson && (
+            <button
+              type="button"
+              onClick={onExportBackupJson}
+              className="flex h-11 items-center justify-center gap-2 rounded-2xl bg-slate-900 px-4 text-xs font-bold text-white transition hover:bg-slate-800 active:scale-[0.98]"
+            >
+              <Download className="h-4 w-4" />
+              1-Click Backup (JSON)
+            </button>
+          )}
+          {onExportBackupExcel && (
+            <button
+              type="button"
+              onClick={onExportBackupExcel}
+              className="flex h-11 items-center justify-center gap-2 rounded-2xl bg-[#146356] px-4 text-xs font-bold text-white transition hover:bg-[#0F4E44] active:scale-[0.98]"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              1-Click Backup (Excel CSV)
+            </button>
+          )}
+        </div>
+      </section>
+      )}
 
       {/* 6. Staff Management — Owner only (completely hidden from staff accounts) */}
       {!isStaff && (

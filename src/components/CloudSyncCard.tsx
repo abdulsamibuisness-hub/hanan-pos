@@ -51,6 +51,7 @@ const PERMISSION_META: {
   { key: 'canDeleteItems', label: 'Delete Items', hint: 'Catalog se delete' },
   { key: 'canShareReceipts', label: 'Share Bill', hint: 'WhatsApp share' },
   { key: 'canEditSettings', label: 'Edit Settings', hint: 'Shop, logo, printer settings' },
+  { key: 'canPrintChaiSlip', label: 'Chai ki Parchi', hint: 'Print tea slip (Owner default)' },
 ]
 
 export function CloudSyncCard({

@@ -35,6 +35,7 @@ export const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
   canDeleteItems: false,
   canShareReceipts: true,
   canEditSettings: false,
+  canPrintChaiSlip: false,
 }
 
 export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
@@ -44,6 +45,7 @@ export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
   canDeleteItems: true,
   canShareReceipts: true,
   canEditSettings: true,
+  canPrintChaiSlip: true,
 }
 
 export function normalizeStaffPermissions(
@@ -56,6 +58,7 @@ export function normalizeStaffPermissions(
     canDeleteItems: raw?.canDeleteItems === true,
     canShareReceipts: raw?.canShareReceipts !== false,
     canEditSettings: raw?.canEditSettings === true,
+    canPrintChaiSlip: raw?.canPrintChaiSlip === true,
   }
 }
 
@@ -87,6 +90,11 @@ export async function resolveUserShopRole(
           salesmanName: data.salesmanName,
           permissions: normalizeStaffPermissions(data.permissions),
         }
+      }
+      return {
+        role: 'deactivated',
+        salesmanName: data.salesmanName,
+        permissions: DEFAULT_STAFF_PERMISSIONS,
       }
     }
     return { role: 'pending', permissions: DEFAULT_STAFF_PERMISSIONS }
@@ -180,40 +188,48 @@ export async function upsertCloudItem(
 ): Promise<void> {
   const path = `items/${item.id}`
   const ref = doc(db, 'items', item.id)
+  const buildFields = (createdByUid: string) =>
+    cleanUndefined({
+      id: item.id,
+      barcode: item.barcode ? item.barcode.slice(0, 80) : undefined,
+      name: item.name.slice(0, 200),
+      category: (item.category || 'General').slice(0, 80),
+      sku: (item.sku || item.barcode || 'SKU').slice(0, 64),
+      price: Math.min(100000000, Math.max(0, Math.round(item.price || 0))),
+      purchaseCost:
+        typeof item.purchaseCost === 'number' && Number.isFinite(item.purchaseCost)
+          ? Math.min(100000000, Math.max(0, Math.round(item.purchaseCost)))
+          : undefined,
+      warranty: item.warranty ? item.warranty.slice(0, 160) : undefined,
+      stockByLocation: item.stockByLocation
+        ? {
+            main: Math.round(Number(item.stockByLocation.main) || 0),
+            godown: Math.round(Number(item.stockByLocation.godown) || 0),
+            branch2: Math.round(Number(item.stockByLocation.branch2) || 0),
+          }
+        : undefined,
+      lowStockThreshold:
+        typeof item.lowStockThreshold === 'number' && Number.isFinite(item.lowStockThreshold)
+          ? Math.max(0, Math.round(item.lowStockThreshold))
+          : undefined,
+      hasPhoto: item.hasPhoto ? true : undefined,
+      photoUpdatedAt: item.photoUpdatedAt ? Math.round(item.photoUpdatedAt) : undefined,
+      deletedAt: item.deletedAt ? Math.round(item.deletedAt) : null,
+      deletedBy: item.deletedBy ? item.deletedBy.slice(0, 80) : undefined,
+      createdByUid,
+      updatedAt: Date.now(),
+    })
+
   try {
     if (isUpdate) {
       const existing = await getDoc(ref)
       if (existing.exists()) {
         const current = existing.data()
-        await setDoc(
-          ref,
-          cleanUndefined({
-            id: item.id,
-            name: item.name.slice(0, 200),
-            category: (item.category || 'General').slice(0, 80),
-            sku: (item.sku || 'SKU').slice(0, 64),
-            price: Math.max(0, Math.round(item.price || 0)),
-            warranty: item.warranty ? item.warranty.slice(0, 160) : undefined,
-            createdByUid: current.createdByUid || actorUid,
-            updatedAt: Date.now(),
-          }),
-        )
+        await setDoc(ref, buildFields(current.createdByUid || actorUid))
         return
       }
     }
-    await setDoc(
-      ref,
-      cleanUndefined({
-        id: item.id,
-        name: item.name.slice(0, 200),
-        category: (item.category || 'General').slice(0, 80),
-        sku: (item.sku || 'SKU').slice(0, 64),
-        price: Math.max(0, Math.round(item.price || 0)),
-        warranty: item.warranty ? item.warranty.slice(0, 160) : undefined,
-        createdByUid: actorUid,
-        updatedAt: Date.now(),
-      }),
-    )
+    await setDoc(ref, buildFields(actorUid))
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path)
   }
@@ -417,21 +433,36 @@ export async function createCloudReceipt(receipt: Receipt, uid: string): Promise
           cleanUndefined({
             id: i.id,
             itemId: i.itemId,
+            barcode: i.barcode ? i.barcode.slice(0, 80) : undefined,
             name: i.name.slice(0, 200),
             price: Math.max(0, Math.round(i.price)),
+            purchaseCost:
+              typeof i.purchaseCost === 'number' && Number.isFinite(i.purchaseCost)
+                ? Math.max(0, Math.round(i.purchaseCost))
+                : undefined,
             qty: Math.max(1, Math.round(i.qty)),
             showWarranty: i.showWarranty ? true : undefined,
             warranty:
               i.showWarranty && i.warranty?.trim() ? i.warranty.trim().slice(0, 160) : undefined,
+            isOutsideItem: i.isOutsideItem ? true : undefined,
+            outsideShopkeeper: i.outsideShopkeeper ? i.outsideShopkeeper.slice(0, 80) : undefined,
+            outsidePaymentMode: i.outsidePaymentMode,
           }),
         ),
         subtotal,
         discount,
         total,
+        profit:
+          typeof receipt.profit === 'number' && Number.isFinite(receipt.profit)
+            ? Math.round(receipt.profit)
+            : undefined,
+        stockDeducted: receipt.stockDeducted ? true : undefined,
         status: receipt.status,
         paperWidthMm: receipt.paperWidthMm,
         marginMm: Math.min(20, Math.max(0, Math.round(receipt.marginMm))),
         note: receipt.note ? receipt.note.slice(0, 500) : undefined,
+        deletedAt: receipt.deletedAt ? Math.round(receipt.deletedAt) : null,
+        deletedBy: receipt.deletedBy ? receipt.deletedBy.slice(0, 80) : undefined,
       }),
     )
   } catch (err) {
@@ -448,6 +479,27 @@ export async function updateCloudReceiptStatus(
     await updateDoc(doc(db, 'receipts', receiptId), { status })
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path)
+  }
+}
+
+export async function softDeleteCloudReceipt(receiptId: string, deletedBy: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'receipts', receiptId), {
+      deletedAt: Date.now(),
+      deletedBy: deletedBy.slice(0, 80),
+    })
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `receipts/${receiptId}`)
+  }
+}
+
+export async function restoreCloudReceipt(receiptId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'receipts', receiptId), {
+      deletedAt: null,
+    })
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `receipts/${receiptId}`)
   }
 }
 
@@ -489,29 +541,40 @@ export function subscribeHeldBills(
 export async function upsertCloudHeldBill(bill: HeldBill, uid: string): Promise<void> {
   const path = `heldBills/${bill.id}`
   try {
+    const cleanCustomer = (bill.customerName || '').trim()
     await setDoc(
       doc(db, 'heldBills', bill.id),
       cleanUndefined({
         id: bill.id,
         ownerId: uid,
-        label: (bill.label || 'Held Bill').slice(0, 120),
-        customerName: bill.customerName ? bill.customerName.slice(0, 120) : undefined,
-        items: bill.items.slice(0, 200).map((i) =>
+        label: (bill.label || cleanCustomer || 'Held Bill').slice(0, 120),
+        customerName: cleanCustomer ? cleanCustomer.slice(0, 120) : undefined,
+        items: (bill.items || []).slice(0, 200).map((i) =>
           cleanUndefined({
             id: i.id,
             itemId: i.itemId,
+            barcode: i.barcode ? i.barcode.slice(0, 80) : undefined,
             name: i.name.slice(0, 200),
-            price: Math.max(0, Math.round(i.price)),
-            qty: Math.max(1, Math.round(i.qty)),
+            price: Math.max(0, Math.round(Number(i.price) || 0)),
+            purchaseCost:
+              typeof i.purchaseCost === 'number' && Number.isFinite(i.purchaseCost)
+                ? Math.max(0, Math.round(i.purchaseCost))
+                : undefined,
+            qty: Math.max(1, Math.round(Number(i.qty) || 1)),
             showWarranty: i.showWarranty ? true : undefined,
             warranty: i.warranty ? i.warranty.slice(0, 160) : undefined,
+            isOutsideItem: i.isOutsideItem ? true : undefined,
+            outsideShopkeeper: i.outsideShopkeeper ? i.outsideShopkeeper.slice(0, 80) : undefined,
+            outsidePaymentMode: i.outsidePaymentMode,
           }),
         ),
         paymentMethod: bill.paymentMethod,
         salesman: (bill.salesman || 'Staff').slice(0, 80),
         customTotal:
-          bill.customTotal === null ? null : Math.max(0, Math.round(bill.customTotal)),
-        heldAt: Math.round(bill.heldAt),
+          bill.customTotal === null || bill.customTotal === undefined
+            ? null
+            : Math.max(0, Math.round(Number(bill.customTotal) || 0)),
+        heldAt: Math.round(bill.heldAt || Date.now()),
       }),
     )
   } catch (err) {

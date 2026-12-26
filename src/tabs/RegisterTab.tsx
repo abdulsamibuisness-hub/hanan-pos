@@ -15,14 +15,18 @@ import {
   Share2,
   ShieldCheck,
   ShoppingBag,
+  Store,
+  Target,
   Trash2,
   UserRound,
   X,
 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
+import { LazyPhotoPreview } from '../components/LazyPhotoPreview'
 import { ThermalReceipt } from '../components/ThermalReceipt'
 import { BulkAddModal } from '../components/modals/BulkAddModal'
 import { HeldBillsModal } from '../components/modals/HeldBillsModal'
+import { OutsideItemModal, type OutsideItemPayload } from '../components/modals/OutsideItemModal'
 import { QuickItemModal } from '../components/modals/QuickItemModal'
 import { formatAmountPlain, formatRs, sanitizeNumberInput } from '../lib/format'
 import type {
@@ -33,6 +37,15 @@ import type {
   Receipt,
   ShopSettings,
 } from '../types'
+
+interface StaffPersonalEarnings {
+  todayCommission: number
+  monthSales: number
+  targetPct: number
+  targetAchieved: boolean
+  targetBonus: number
+  totalEarning: number
+}
 
 interface RegisterTabProps {
   catalog: CatalogItem[]
@@ -45,12 +58,15 @@ interface RegisterTabProps {
   heldBills: HeldBill[]
   requiresApproval?: boolean
   isStaff?: boolean
+  allowCloudPhoto?: boolean
+  staffEarnings?: StaffPersonalEarnings | null
   settings: ShopSettings
   onAddCatalogItem: (item: CatalogItem) => void
   onAddCartItems: (
     items: CartItem[],
     saveOptions?: { saveToCatalog: boolean; defaultCategory: string; categoriesById: Record<string, string> },
   ) => void
+  onAddOutsideItem?: (payload: OutsideItemPayload) => void
   canSaveToCatalog?: boolean
   canShare?: boolean
   onQuickAddItem: (payload: {
@@ -91,9 +107,12 @@ export function RegisterTab({
   heldBills,
   requiresApproval = false,
   isStaff = false,
+  allowCloudPhoto = true,
+  staffEarnings = null,
   settings,
   onAddCatalogItem,
   onAddCartItems,
+  onAddOutsideItem,
   canSaveToCatalog = true,
   canShare = true,
   onQuickAddItem,
@@ -116,6 +135,7 @@ export function RegisterTab({
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [bulkOpen, setBulkOpen] = useState(false)
   const [quickOpen, setQuickOpen] = useState(false)
+  const [outsideOpen, setOutsideOpen] = useState(false)
   const [heldOpen, setHeldOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [panelTab, setPanelTab] = useState<'bill' | 'receipt'>('bill')
@@ -126,24 +146,27 @@ export function RegisterTab({
   const desktopReceiptRef = useRef<HTMLDivElement>(null)
   const mobileReceiptRef = useRef<HTMLDivElement>(null)
 
+  const activeCatalog = useMemo(() => catalog.filter((i) => !i.deletedAt), [catalog])
+
   const categories = useMemo(
-    () => ['All', ...Array.from(new Set(catalog.map((i) => i.category)))],
-    [catalog],
+    () => ['All', ...Array.from(new Set(activeCatalog.map((i) => i.category)))],
+    [activeCatalog],
   )
 
   const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return catalog.filter((item) => {
+    return activeCatalog.filter((item) => {
       const catMatch = selectedCategory === 'All' || item.category === selectedCategory
       if (!catMatch) return false
       if (!q) return true
       return (
         item.name.toLowerCase().includes(q) ||
         item.category.toLowerCase().includes(q) ||
-        item.sku.toLowerCase().includes(q)
+        item.sku.toLowerCase().includes(q) ||
+        (item.barcode || '').toLowerCase().includes(q)
       )
     })
-  }, [catalog, search, selectedCategory])
+  }, [activeCatalog, search, selectedCategory])
 
   // Count how many separate lines exist per catalog item
   const countByItemId = useMemo(() => {
@@ -763,38 +786,91 @@ export function RegisterTab({
     <div className="mx-auto w-full max-w-7xl lg:grid lg:h-[calc(100vh-64px)] lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-5 lg:px-5 lg:py-4 xl:grid-cols-[minmax(0,1fr)_430px]">
       {/* Left Column: Catalog matching Screenshot 4 */}
       <div className="flex min-h-0 min-w-0 flex-col px-4 pt-3 pb-36 lg:p-0">
+        {/* Staff Personal Commission & 150k Target Summary (ONLY their own stats!) */}
+        {isStaff && staffEarnings && (
+          <div className="mb-3 rounded-2xl border border-[#C5DDD4] bg-[#E2EFEA]/85 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#50665E]">
+                  My Commission Today
+                </div>
+                <div className="tabular-nums text-sm font-extrabold text-[#146356]">
+                  {formatRs(staffEarnings.todayCommission)}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#50665E]">
+                  Total Earning
+                </div>
+                <div className="tabular-nums text-sm font-extrabold text-[#1C211E]">
+                  {formatRs(staffEarnings.totalEarning)}
+                </div>
+              </div>
+            </div>
+            <div className="mt-2">
+              <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-[#2C423B]">
+                <span className="inline-flex items-center gap-1">
+                  <Target className="h-3 w-3 text-[#146356]" />
+                  150k Target: {formatRs(staffEarnings.monthSales)} ({staffEarnings.targetPct}%)
+                </span>
+                <span>
+                  {staffEarnings.targetAchieved
+                    ? `+${formatRs(staffEarnings.targetBonus)} Bonus!`
+                    : 'Bonus: Rs. 1,500'}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/80">
+                <div
+                  style={{ width: `${staffEarnings.targetPct}%` }}
+                  className={`h-full rounded-full ${
+                    staffEarnings.targetAchieved ? 'bg-emerald-600' : 'bg-[#146356]'
+                  }`}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Quick Peach Toolbar Pills + Search Pill */}
         <div className="space-y-3">
-          <div className="flex items-center gap-2">
+          <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => setBulkOpen(true)}
-              className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-[#FBEAD6] px-3 text-xs font-bold text-[#1C211E] transition hover:bg-[#F5DDC0] active:scale-[0.98]"
+              className="flex h-10 items-center justify-center gap-1 rounded-2xl bg-[#FBEAD6] px-2 text-[11px] font-bold text-[#1C211E] transition hover:bg-[#F5DDC0] active:scale-[0.98]"
             >
-              <ListPlus className="h-4 w-4 shrink-0" />
-              Add List
+              <ListPlus className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">List</span>
             </button>
             <button
               type="button"
               onClick={() => setQuickOpen(true)}
-              className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-[#FBEAD6] px-3 text-xs font-bold text-[#1C211E] transition hover:bg-[#F5DDC0] active:scale-[0.98]"
+              className="flex h-10 items-center justify-center gap-1 rounded-2xl bg-[#FBEAD6] px-2 text-[11px] font-bold text-[#1C211E] transition hover:bg-[#F5DDC0] active:scale-[0.98]"
             >
-              <PlusCircle className="h-4 w-4 shrink-0" />
-              Quick
+              <PlusCircle className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Quick</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setOutsideOpen(true)}
+              className="flex h-10 items-center justify-center gap-1 rounded-2xl border border-amber-300 bg-amber-50 px-2 text-[11px] font-bold text-amber-900 transition hover:bg-amber-100 active:scale-[0.98]"
+            >
+              <Store className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Outside</span>
             </button>
             <button
               type="button"
               onClick={() => setHeldOpen(true)}
-              className={`relative flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-2xl px-3.5 text-xs font-bold transition active:scale-[0.98] ${
+              className={`relative flex h-10 items-center justify-center gap-1 rounded-2xl px-2 text-[11px] font-bold transition active:scale-[0.98] ${
                 heldBills.length > 0
                   ? 'bg-[#146356] text-white'
                   : 'bg-[#FBEAD6] text-[#1C211E] hover:bg-[#F5DDC0]'
               }`}
             >
-              <PauseCircle className="h-4 w-4 shrink-0" />
+              <PauseCircle className="h-3.5 w-3.5 shrink-0" />
               <span>Held</span>
               {heldBills.length > 0 && (
-                <span className="tabular-nums flex h-5 min-w-[20px] items-center justify-center rounded-full bg-white px-1 text-[10px] font-extrabold text-[#146356]">
+                <span className="tabular-nums flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-white px-1 text-[9.5px] font-extrabold text-[#146356]">
                   {heldBills.length}
                 </span>
               )}
@@ -894,11 +970,18 @@ export function RegisterTab({
               {filteredCatalog.map((item) => {
                 const linesCount = countByItemId.get(item.id) ?? 0
                 return (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onAddCatalogItem(item)}
-                    className={`relative flex min-h-[96px] flex-col justify-between rounded-2xl bg-white p-4 text-left shadow-[0_1px_3px_rgba(28,33,30,0.04)] transition active:scale-[0.97] ${
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onAddCatalogItem(item)
+                      }
+                    }}
+                    className={`relative flex min-h-[96px] cursor-pointer flex-col justify-between rounded-2xl bg-white p-4 text-left shadow-[0_1px_3px_rgba(28,33,30,0.04)] transition active:scale-[0.97] ${
                       linesCount > 0
                         ? 'ring-2 ring-[#146356]/50'
                         : 'ring-1 ring-[#ECE9E0] hover:ring-[#CFCBC0]'
@@ -908,16 +991,24 @@ export function RegisterTab({
                       <div className="line-clamp-2 text-[14.5px] font-semibold leading-snug text-[#1C211E]">
                         {item.name}
                       </div>
-                      {linesCount > 0 && (
-                        <span className="tabular-nums flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[#FBEAD6] px-1.5 text-[10.5px] font-extrabold text-[#8E5615]">
-                          ×{linesCount}
-                        </span>
-                      )}
+                      <div className="flex shrink-0 items-center gap-1">
+                        <LazyPhotoPreview
+                          itemId={item.id}
+                          itemName={item.name}
+                          hasPhoto={item.hasPhoto}
+                          allowCloud={allowCloudPhoto}
+                        />
+                        {linesCount > 0 && (
+                          <span className="tabular-nums flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#FBEAD6] px-1.5 text-[10.5px] font-extrabold text-[#8E5615]">
+                            ×{linesCount}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="tabular-nums mt-3 font-mono text-[13.5px] font-semibold text-[#146356]">
                       Rs. {formatAmountPlain(item.price)}
                     </div>
-                  </button>
+                  </div>
                 )
               })}
             </div>
@@ -926,11 +1017,18 @@ export function RegisterTab({
               {filteredCatalog.map((item) => {
                 const linesCount = countByItemId.get(item.id) ?? 0
                 return (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onAddCatalogItem(item)}
-                    className={`flex w-full items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3.5 text-left transition active:scale-[0.99] ${
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onAddCatalogItem(item)
+                      }
+                    }}
+                    className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3.5 text-left transition active:scale-[0.99] ${
                       linesCount > 0 ? 'ring-2 ring-[#146356]/50' : 'ring-1 ring-[#ECE9E0]'
                     }`}
                   >
@@ -939,6 +1037,12 @@ export function RegisterTab({
                         <span className="truncate text-sm font-semibold text-[#1C211E]">
                           {item.name}
                         </span>
+                        <LazyPhotoPreview
+                          itemId={item.id}
+                          itemName={item.name}
+                          hasPhoto={item.hasPhoto}
+                          allowCloud={allowCloudPhoto}
+                        />
                         {linesCount > 0 && (
                           <span className="tabular-nums shrink-0 rounded-full bg-[#FBEAD6] px-2 py-0.5 text-[10px] font-extrabold text-[#8E5615]">
                             ×{linesCount}
@@ -946,13 +1050,13 @@ export function RegisterTab({
                         )}
                       </div>
                       <div className="mt-0.5 text-[11px] text-[#6E7771]">
-                        {item.category} • {item.sku}
+                        {item.category} • {item.barcode || item.sku}
                       </div>
                     </div>
                     <span className="tabular-nums shrink-0 font-mono text-sm font-semibold text-[#146356]">
                       Rs. {formatAmountPlain(item.price)}
                     </span>
-                  </button>
+                  </div>
                 )
               })}
             </div>
@@ -1021,7 +1125,7 @@ export function RegisterTab({
       {/* Modals */}
       <BulkAddModal
         open={bulkOpen}
-        catalog={catalog}
+        catalog={activeCatalog}
         canSaveToCatalog={canSaveToCatalog}
         onClose={() => setBulkOpen(false)}
         onAddItems={(items, saveOptions) => {
@@ -1033,6 +1137,14 @@ export function RegisterTab({
         open={quickOpen}
         onClose={() => setQuickOpen(false)}
         onSubmit={onQuickAddItem}
+      />
+      <OutsideItemModal
+        open={outsideOpen}
+        onClose={() => setOutsideOpen(false)}
+        onSubmit={(payload) => {
+          onAddOutsideItem?.(payload)
+          if (window.innerWidth < 1024) setDrawerOpen(true)
+        }}
       />
       <HeldBillsModal
         open={heldOpen}

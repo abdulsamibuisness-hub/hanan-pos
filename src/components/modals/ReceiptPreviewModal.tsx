@@ -10,8 +10,10 @@ import { ThermalReceipt } from '../ThermalReceipt'
 interface ReceiptPreviewModalProps {
   receipt: Receipt | null
   settings: ShopSettings
+  isOwner?: boolean
   onClose: () => void
   onReprint: (receipt: Receipt) => void
+  onApproveAndPrint?: (receipt: Receipt) => void
   onReshare: (receipt: Receipt, node: HTMLElement | null) => void
   onDelete?: (id: string) => void
 }
@@ -19,8 +21,10 @@ interface ReceiptPreviewModalProps {
 export function ReceiptPreviewModal({
   receipt,
   settings,
+  isOwner = false,
   onClose,
   onReprint,
+  onApproveAndPrint,
   onReshare,
   onDelete,
 }: ReceiptPreviewModalProps) {
@@ -28,6 +32,7 @@ export function ReceiptPreviewModal({
 
   if (!receipt) return null
   const dt = formatDateTime(receipt.createdAt)
+  const isPending = receipt.status === 'Pending Approval'
 
   const handleDownloadEscPos = () => {
     const bytes = buildEscPosReceipt(receipt, settings)
@@ -79,14 +84,36 @@ export function ReceiptPreviewModal({
 
         <div className="space-y-2 rounded-b-3xl border-t border-slate-200 bg-white p-4 pb-safe">
           <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => onReprint(receipt)}
-              className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-bold text-white transition hover:bg-slate-800 active:scale-[0.98]"
-            >
-              <Printer className="h-4 w-4" />
-              Reprint (LAN)
-            </button>
+            {isPending && isOwner && onApproveAndPrint ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onApproveAndPrint(receipt)
+                  onClose()
+                }}
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-emerald-600 text-sm font-extrabold text-white transition hover:bg-emerald-700 active:scale-[0.98]"
+              >
+                <Printer className="h-4 w-4" />
+                Approve &amp; Print
+              </button>
+            ) : isPending && !isOwner ? (
+              <button
+                type="button"
+                disabled
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-amber-100 text-xs font-bold text-amber-800"
+              >
+                Waiting for Owner
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onReprint(receipt)}
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-slate-900 text-sm font-bold text-white transition hover:bg-slate-800 active:scale-[0.98]"
+              >
+                <Printer className="h-4 w-4" />
+                Reprint (LAN)
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onReshare(receipt, receiptRef.current)}
