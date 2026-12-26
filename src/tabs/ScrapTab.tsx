@@ -78,18 +78,25 @@ export function ScrapTab({
   const [buySource, setBuySource] = useState<MoneySource>('upar_galla')
   const [buyCustomer, setBuyCustomer] = useState('')
 
-  // Tab 2: Becho (Simple 4-Step One-Handed Market Sale Form)
+  // Tab 2: Becho — Multi-row left-to-right sheet (all metals + per-metal kata together)
+  type BechoRowDraft = {
+    rowId: string
+    categoryId: string
+    grossKg: string
+    kataKg: string
+    varianceKg: string
+    ratePerKg: number
+    totalAmount: number
+    priceMode: 'rate' | 'total'
+    kataNote: string
+    isExtra?: boolean
+  }
+  type PayoutMode = 'trip' | 'shop' | 'baqi'
+
   const [dealerName, setDealerName] = useState('Gujranwala Kabariya')
-  const [saleLines, setSaleLines] = useState<ScrapDealerSaleLine[]>([])
-  const [curCatId, setCurCatId] = useState(categories[0]?.id || '')
-  const [curGross, setCurGross] = useState('')
-  const [curKata, setCurKata] = useState('0')
-  const [curKataNote, setCurKataNote] = useState('')
+  const [showAllRows, setShowAllRows] = useState(true)
   const [showVariance, setShowVariance] = useState(false)
-  const [curVariance, setCurVariance] = useState('0')
-  const [curRate, setCurRate] = useState<number>(0)
-  const [curTotal, setCurTotal] = useState<number>(0)
-  const [curPriceMode, setCurPriceMode] = useState<'rate' | 'total'>('rate')
+  const [bechoRows, setBechoRows] = useState<BechoRowDraft[]>([])
 
   const defaultOpenTrip = useMemo(
     () =>
@@ -98,16 +105,10 @@ export function ScrapTab({
       null,
     [openTrips, initialLinkTripId],
   )
+  const [payoutMode, setPayoutMode] = useState<PayoutMode>(defaultOpenTrip ? 'trip' : 'baqi')
   const [linkedTripId, setLinkedTripId] = useState<string>(defaultOpenTrip?.id || '')
-  const [maalAmt, setMaalAmt] = useState<number>(0)
-  const [maalNote, setMaalNote] = useState('')
-  const [shopCashAmt, setShopCashAmt] = useState<number>(0)
   const [shopCashSrc, setShopCashSrc] = useState<MoneySource>('upar_galla')
   const [shopCashTrx, setShopCashTrx] = useState('')
-  const [showExtraCosts, setShowExtraCosts] = useState(false)
-  const [biltyExpAmt, setBiltyExpAmt] = useState<number>(0)
-  const [extraSentAmt, setExtraSentAmt] = useState<number>(0)
-  const [extraSentSrc, setExtraSentSrc] = useState<MoneySource>('upar_galla')
 
   // Tab 3: Hisab (Simple Stacked Mobile Cards)
   const [hisabFilter, setHisabFilter] = useState<HisabFilter>('becha')
@@ -126,30 +127,70 @@ export function ScrapTab({
     [categories, intakes, sales],
   )
 
-  const selectedRow = useMemo(
-    () => inventory.find((r) => r.category.id === curCatId) || inventory[0] || null,
-    [inventory, curCatId],
-  )
+  const inventoryById = useMemo(() => {
+    const m = new Map<string, (typeof inventory)[number]>()
+    for (const r of inventory) m.set(r.category.id, r)
+    return m
+  }, [inventory])
 
-  // Keep Step 2 & 3 defaults synced when selecting a scrap category
+  const buildFreshBechoRows = () =>
+    categories.map((c) => {
+      const rate = draftRates[c.id] !== undefined ? draftRates[c.id] : c.currentRatePerKg
+      return {
+        rowId: `base_${c.id}`,
+        categoryId: c.id,
+        grossKg: '',
+        kataKg: '',
+        varianceKg: '',
+        ratePerKg: rate,
+        totalAmount: 0,
+        priceMode: 'rate' as const,
+        kataNote: '',
+        isExtra: false,
+      }
+    })
+
+  // Initialize Becho multi-row sheet when categories change or first opened
   useEffect(() => {
-    if (!selectedRow) return
-    setCurGross(selectedRow.currentWeightKg > 0 ? String(selectedRow.currentWeightKg) : '')
-    const savedRate = draftRates[selectedRow.category.id] ?? selectedRow.category.currentRatePerKg
-    setCurRate(savedRate)
-    setCurTotal(Math.round(selectedRow.currentWeightKg * savedRate))
-    setCurKata('0')
-    setCurVariance('0')
-    setCurPriceMode('rate')
-  }, [curCatId]) // eslint-disable-line react-hooks/exhaustive-deps
+    setBechoRows((prev) => {
+      if (prev.length === 0) return buildFreshBechoRows()
+      const existingBaseIds = new Set(prev.filter((r) => !r.isExtra).map((r) => r.categoryId))
+      const missing = categories
+        .filter((c) => !existingBaseIds.has(c.id))
+        .map((c) => ({
+          rowId: `base_${c.id}`,
+          categoryId: c.id,
+          grossKg: '',
+          kataKg: '',
+          varianceKg: '',
+          ratePerKg: draftRates[c.id] !== undefined ? draftRates[c.id] : c.currentRatePerKg,
+          totalAmount: 0,
+          priceMode: 'rate' as const,
+          kataNote: '',
+          isExtra: false,
+        }))
+      return missing.length > 0 ? [...prev, ...missing] : prev
+    })
+  }, [categories]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-link trip if opened from Maal Trips
   useEffect(() => {
     if (initialLinkTripId) {
       setLinkedTripId(initialLinkTripId)
+      setPayoutMode('trip')
       setTab('becho')
     }
   }, [initialLinkTripId])
+
+  // Keep payoutMode valid if openTrips changes
+  useEffect(() => {
+    if (payoutMode === 'trip' && openTrips.length === 0) {
+      setPayoutMode('baqi')
+      setLinkedTripId('')
+    } else if (payoutMode === 'trip' && !linkedTripId && openTrips.length > 0) {
+      setLinkedTripId((defaultOpenTrip || openTrips[0]).id)
+    }
+  }, [openTrips, payoutMode, linkedTripId, defaultOpenTrip])
 
   const getEffectiveRate = (cat: ScrapCategory) =>
     draftRates[cat.id] !== undefined ? draftRates[cat.id] : cat.currentRatePerKg
@@ -182,6 +223,13 @@ export function ScrapTab({
         : c,
     )
     onSaveCategories(next)
+    setBechoRows((prev) =>
+      prev.map((row) => {
+        if ((Number(row.grossKg) || 0) > 0) return row
+        const updated = next.find((c) => c.id === row.categoryId)
+        return updated ? { ...row, ratePerKg: updated.currentRatePerKg } : row
+      }),
+    )
     setDraftRates({})
     onToast('Aaj ke Rates save ho gaye!', 'success')
   }
@@ -247,115 +295,198 @@ export function ScrapTab({
     onToast(`Scrap kharida: ${w} kg ${buyCat.name} (${formatRs(amt)})`, 'success')
   }
 
-  // Current live line calculation in Tab 2 (Becho)
-  const curGrossNum = Math.max(0, Number(curGross) || 0)
-  const curKataNum = Math.max(0, Number(curKata) || 0)
-  const curVarNum = showVariance ? Math.max(0, Number(curVariance) || 0) : 0
-  const curPaidKg = Math.max(0, Number((curGrossNum - curKataNum - curVarNum).toFixed(3)))
-  const curDealAmount =
-    curPriceMode === 'total' ? Math.round(curTotal) : Math.round(curPaidKg * curRate)
-  const curCostBasis = selectedRow ? Math.round(curGrossNum * selectedRow.avgCostPerKg) : 0
+  // Multi-row Becho row update helpers
+  const updateBechoRow = (rowId: string, patch: Partial<BechoRowDraft>) => {
+    setBechoRows((prev) =>
+      prev.map((row) => {
+        if (row.rowId !== rowId) return row
+        const next: BechoRowDraft = { ...row, ...patch }
+        const gross = Math.max(0, Number(next.grossKg) || 0)
+        const kata = Math.max(0, Number(next.kataKg) || 0)
+        const variance = showVariance ? Math.max(0, Number(next.varianceKg) || 0) : 0
+        const paidKg = Math.max(0, Number((gross - kata - variance).toFixed(3)))
+        if (next.priceMode === 'rate') {
+          next.totalAmount = gross > 0 ? Math.round(paidKg * Math.max(0, next.ratePerKg || 0)) : 0
+        } else if (patch.grossKg !== undefined || patch.kataKg !== undefined || patch.varianceKg !== undefined) {
+          if (paidKg > 0 && next.totalAmount > 0) {
+            next.ratePerKg = Math.round(next.totalAmount / paidKg)
+          }
+        }
+        return next
+      }),
+    )
+  }
 
-  const buildCurrentLine = (): ScrapDealerSaleLine | null => {
-    if (!selectedRow || curGrossNum <= 0) return null
+  const handleAddExtraBechoRow = () => {
+    const firstCat = categories[0]
+    if (!firstCat) return
+    setBechoRows((prev) => [
+      ...prev,
+      {
+        rowId: generateId('brow'),
+        categoryId: firstCat.id,
+        grossKg: '',
+        kataKg: '',
+        varianceKg: '',
+        ratePerKg: getEffectiveRate(firstCat),
+        totalAmount: 0,
+        priceMode: 'rate',
+        kataNote: '',
+        isExtra: true,
+      },
+    ])
+  }
+
+  const handleFillStockWeights = () => {
+    setBechoRows((prev) =>
+      prev.map((row) => {
+        if (row.isExtra) return row
+        const inv = inventoryById.get(row.categoryId)
+        if (!inv || inv.currentWeightKg <= 0) return row
+        const kata = Math.max(0, Number(row.kataKg) || 0)
+        const variance = showVariance ? Math.max(0, Number(row.varianceKg) || 0) : 0
+        const paidKg = Math.max(0, Number((inv.currentWeightKg - kata - variance).toFixed(3)))
+        const rate = row.ratePerKg > 0 ? row.ratePerKg : getEffectiveRate(inv.category)
+        return {
+          ...row,
+          grossKg: String(inv.currentWeightKg),
+          ratePerKg: rate,
+          priceMode: 'rate',
+          totalAmount: Math.round(paidKg * rate),
+        }
+      }),
+    )
+    onToast('Stock ke wazan bhar diye gaye!', 'info')
+  }
+
+  const visibleBechoRows = useMemo(() => {
+    if (showAllRows) return bechoRows
+    return bechoRows.filter((row) => {
+      if (row.isExtra) return true
+      if ((Number(row.grossKg) || 0) > 0) return true
+      const inv = inventoryById.get(row.categoryId)
+      return (inv?.currentWeightKg || 0) > 0
+    })
+  }, [bechoRows, showAllRows, inventoryById])
+
+  const computedBecho = useMemo(() => {
+    let totalGrossKg = 0
+    let totalKataKg = 0
+    let totalVarianceKg = 0
+    let totalPaidKg = 0
+    let totalDealAmount = 0
+    let totalCostBasis = 0
+    const activeLines: ScrapDealerSaleLine[] = []
+
+    for (const row of bechoRows) {
+      const inv = inventoryById.get(row.categoryId)
+      if (!inv) continue
+      const gross = Math.max(0, Number(row.grossKg) || 0)
+      if (gross <= 0) continue
+      const kata = Math.max(0, Number(row.kataKg) || 0)
+      const variance = showVariance ? Math.max(0, Number(row.varianceKg) || 0) : 0
+      const paidKg = Math.max(0, Number((gross - kata - variance).toFixed(3)))
+      const dealAmount =
+        row.priceMode === 'total'
+          ? Math.round(Math.max(0, row.totalAmount || 0))
+          : Math.round(paidKg * Math.max(0, row.ratePerKg || 0))
+      const costBasis = Math.round(gross * inv.avgCostPerKg)
+
+      totalGrossKg += gross
+      totalKataKg += kata
+      totalVarianceKg += variance
+      totalPaidKg += paidKg
+      totalDealAmount += dealAmount
+      totalCostBasis += costBasis
+
+      activeLines.push({
+        id: generateId('sdl'),
+        categoryId: inv.category.id,
+        categoryName: inv.category.name,
+        grossDispatchedKg: gross,
+        kaatWeightKg: kata,
+        kaatReason: row.kataNote.trim() || undefined,
+        scaleVarianceKg: variance,
+        netPaidWeightKg: paidKg,
+        ratePerKg: paidKg > 0 ? Math.round(dealAmount / paidKg) : row.ratePerKg,
+        dealAmount,
+        costBasis,
+      })
+    }
+
     return {
-      id: generateId('sdl'),
-      categoryId: selectedRow.category.id,
-      categoryName: selectedRow.category.name,
-      grossDispatchedKg: curGrossNum,
-      kaatWeightKg: curKataNum,
-      kaatReason: curKataNote.trim() || undefined,
-      scaleVarianceKg: curVarNum,
-      netPaidWeightKg: curPaidKg,
-      ratePerKg: curPaidKg > 0 ? Math.round(curDealAmount / curPaidKg) : curRate,
-      dealAmount: curDealAmount,
-      costBasis: curCostBasis,
+      activeLines,
+      totalGrossKg: Number(totalGrossKg.toFixed(3)),
+      totalKataKg: Number(totalKataKg.toFixed(3)),
+      totalVarianceKg: Number(totalVarianceKg.toFixed(3)),
+      totalPaidKg: Number(totalPaidKg.toFixed(3)),
+      totalDealAmount,
+      totalCostBasis,
+      munafa: totalDealAmount - totalCostBasis,
     }
-  }
-
-  const handleAddAnotherItem = () => {
-    const line = buildCurrentLine()
-    if (!line) {
-      onToast('Pehle Wazan (kg) likhein.', 'error')
-      return
-    }
-    setSaleLines((prev) => [...prev, line])
-    setCurGross('')
-    setCurKata('0')
-    setCurKataNote('')
-    setCurVariance('0')
-    setCurTotal(0)
-    onToast(`${line.categoryName} add ho gaya — ab agla item chunein!`, 'success')
-  }
-
-  // Combined preview for Step 3 & Step 4 (saved extra lines + currently typed line)
-  const previewTotalDeal =
-    saleLines.reduce((s, l) => s + l.dealAmount, 0) + (curGrossNum > 0 ? curDealAmount : 0)
-  const previewTotalCost =
-    saleLines.reduce((s, l) => s + (l.costBasis || 0), 0) + (curGrossNum > 0 ? curCostBasis : 0)
-  const previewMunafa = previewTotalDeal - previewTotalCost
-
-  const effectiveBilty = linkedTripId ? 0 : Math.max(0, biltyExpAmt)
-  const effectiveExtra = linkedTripId ? 0 : Math.max(0, extraSentAmt)
-  const dealerBaqi = Math.max(0, previewTotalDeal - maalAmt - effectiveBilty - shopCashAmt)
+  }, [bechoRows, inventoryById, showVariance])
 
   const handleSaveSale = (e: React.FormEvent) => {
     e.preventDefault()
-    const currentLine = buildCurrentLine()
-    const finalLines = [...saleLines, ...(currentLine ? [currentLine] : [])]
-    if (finalLines.length === 0) {
-      onToast('Kam az kam ek cheez aur uska wazan likhein.', 'error')
+    if (computedBecho.activeLines.length === 0) {
+      onToast('Kam az kam ek cheez ka Diya (kg) wazan likhein.', 'error')
       return
     }
-    const totalGrossKg = Number(finalLines.reduce((s, l) => s + l.grossDispatchedKg, 0).toFixed(3))
-    const totalKaatKg = Number(finalLines.reduce((s, l) => s + l.kaatWeightKg, 0).toFixed(3))
-    const totalVarianceKg = Number(finalLines.reduce((s, l) => s + l.scaleVarianceKg, 0).toFixed(3))
-    const totalDealAmount = finalLines.reduce((s, l) => s + l.dealAmount, 0)
-    const totalCostBasis = finalLines.reduce((s, l) => s + (l.costBasis || 0), 0)
-    const baqi = Math.max(0, totalDealAmount - maalAmt - effectiveBilty - shopCashAmt)
+    const {
+      activeLines,
+      totalGrossKg,
+      totalKaatKg,
+      totalVarianceKg,
+      totalDealAmount,
+      totalCostBasis,
+    } = {
+      activeLines: computedBecho.activeLines,
+      totalGrossKg: computedBecho.totalGrossKg,
+      totalKaatKg: computedBecho.totalKataKg,
+      totalVarianceKg: computedBecho.totalVarianceKg,
+      totalDealAmount: computedBecho.totalDealAmount,
+      totalCostBasis: computedBecho.totalCostBasis,
+    }
+
+    const useTrip = payoutMode === 'trip' && Boolean(linkedTripId)
+    const useShop = payoutMode === 'shop'
 
     const sale: ScrapDealerSale = {
       id: generateId('ssl'),
       dateKey: todayKey,
       dealerName: dealerName.trim() || 'Gujranwala Kabariya',
-      lines: finalLines,
+      lines: activeLines,
       totalGrossKg,
       totalKaatKg,
       totalVarianceKg,
       totalDealAmount,
       totalCostBasis,
       netProfit: totalDealAmount - totalCostBasis,
-      linkedTripId: linkedTripId || null,
-      maalPurchaseAmount: Math.round(maalAmt),
-      maalPartyNote: maalNote.trim() || undefined,
-      tripExpenseAmount: Math.round(effectiveBilty),
-      cashReceivedAmount: Math.round(shopCashAmt),
-      cashReceivedSource: shopCashAmt > 0 ? shopCashSrc : undefined,
-      cashReceivedTrxId: shopCashAmt > 0 && shopCashTrx.trim() ? shopCashTrx.trim() : undefined,
-      dealerDueAmount: baqi,
-      extraPaidAmount: Math.round(effectiveExtra),
-      extraPaidSource: effectiveExtra > 0 ? extraSentSrc : undefined,
+      linkedTripId: useTrip ? linkedTripId : null,
+      maalPurchaseAmount: useTrip ? totalDealAmount : 0,
+      tripExpenseAmount: 0,
+      cashReceivedAmount: useShop ? totalDealAmount : 0,
+      cashReceivedSource: useShop ? shopCashSrc : undefined,
+      cashReceivedTrxId:
+        useShop && shopCashTrx.trim() && shopCashSrc !== 'upar_galla' && shopCashSrc !== 'neeche_daraz'
+          ? shopCashTrx.trim()
+          : undefined,
+      dealerDueAmount: !useTrip && !useShop ? totalDealAmount : 0,
+      extraPaidAmount: 0,
       settlementLines: [],
       handledBy: actorName || 'Owner',
       createdAt: Date.now(),
     }
     onAddDealerSale(sale)
-    setSaleLines([])
-    setCurGross('')
-    setCurKata('0')
-    setCurKataNote('')
-    setCurVariance('0')
-    setCurTotal(0)
-    setMaalAmt(0)
-    setMaalNote('')
-    setShopCashAmt(0)
+    setBechoRows(buildFreshBechoRows())
     setShopCashTrx('')
-    setBiltyExpAmt(0)
-    setExtraSentAmt(0)
     onClearInitialLinkTrip?.()
     setTab('hisab')
     setHisabFilter('becha')
-    onToast(`Sale save ho gayi! Total Mile: ${formatRs(totalDealAmount)}`, 'success')
+    onToast(
+      `Sale save ho gayi! ${activeLines.length} cheezein • Kul Bika: ${formatRs(totalDealAmount)}`,
+      'success',
+    )
   }
 
   // Date filter range for Hisab
@@ -636,354 +767,466 @@ export function ScrapTab({
         </div>
       )}
 
-      {/* ================= TAB 2: BECHO (4-STEP MARKET SALE FORM) ================= */}
+      {/* ================= TAB 2: BECHO (MULTI-ROW LEFT-TO-RIGHT SHEET) ================= */}
       {tab === 'becho' && (
-        <form onSubmit={handleSaveSale} className="mx-auto max-w-2xl space-y-4">
-          {/* Step 1: Cheez Chunein */}
-          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
-            <div className="text-xs font-extrabold uppercase tracking-wide text-[#146356]">
-              1. Cheez Chunein
+        <form onSubmit={handleSaveSale} className="space-y-4">
+          {/* Top Bar: Dealer Name + Quick Controls */}
+          <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+            <div className="min-w-[200px] flex-1">
+              <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                Kabariye ka Naam
+              </label>
+              <input
+                value={dealerName}
+                onChange={(e) => setDealerName(e.target.value)}
+                placeholder="Gujranwala Kabariya"
+                className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold focus:border-[#146356] focus:bg-white focus:outline-none"
+              />
             </div>
-            <div className="flex flex-wrap gap-2">
-              {inventory.map((r) => {
-                const active = selectedRow?.category.id === r.category.id
-                return (
-                  <button
-                    key={r.category.id}
-                    type="button"
-                    onClick={() => setCurCatId(r.category.id)}
-                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-bold transition ${
-                      active
-                        ? 'border-[#146356] bg-[#146356] text-white'
-                        : 'border-slate-200 bg-slate-50 text-slate-800'
-                    }`}
-                  >
-                    {r.category.name}{' '}
-                    <span className={active ? 'text-emerald-100' : 'text-slate-500'}>
-                      ({r.currentWeightKg} kg)
-                    </span>
-                  </button>
-                )
-              })}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAllRows((v) => !v)}
+                className={`min-h-[42px] rounded-xl border px-3 text-xs font-bold transition ${
+                  showAllRows
+                    ? 'border-slate-200 bg-slate-50 text-slate-700'
+                    : 'border-[#146356] bg-emerald-50 text-[#146356]'
+                }`}
+              >
+                {showAllRows ? 'Sirf Stock Wale Dikhao' : `Sab Qismein (${bechoRows.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={handleFillStockWeights}
+                className="min-h-[42px] rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-extrabold text-[#146356] hover:bg-emerald-100"
+              >
+                Stock se Bhar Dein
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowVariance((v) => !v)}
+                className={`flex min-h-[42px] items-center gap-1 rounded-xl border px-3 text-xs font-bold transition ${
+                  showVariance
+                    ? 'border-amber-400 bg-amber-50 text-amber-900'
+                    : 'border-slate-200 bg-white text-slate-600'
+                }`}
+              >
+                {showVariance ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                Kante ka Farq?
+              </button>
             </div>
-            {saleLines.length > 0 && (
-              <div className="space-y-1.5 rounded-xl bg-slate-50 p-2.5">
-                <div className="text-[10.5px] font-bold uppercase text-slate-500">
-                  Is Deal Mein Shamil ({saleLines.length})
-                </div>
-                {saleLines.map((l) => (
-                  <div key={l.id} className="flex items-center justify-between text-xs font-bold">
-                    <span>
-                      {l.categoryName}: Diya {l.grossDispatchedKg} kg • Paise Wale {l.netPaidWeightKg} kg
-                    </span>
-                    <div className="flex items-center gap-2 text-[#146356]">
-                      <span>{formatRs(l.dealAmount)}</span>
-                      <button
-                        type="button"
-                        onClick={() => setSaleLines((p) => p.filter((x) => x.id !== l.id))}
-                        aria-label="Remove line"
-                      >
-                        <Trash2 className="h-4 w-4 text-rose-500" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
 
-          {/* Step 2: Wazan (kg) */}
-          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold uppercase tracking-wide text-[#146356]">
-                2. Wazan (kg)
+          {/* Left-to-Right Multi-Row Entry Sheet */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-3.5 py-2">
+              <span className="text-[11px] font-extrabold text-[#146356]">
+                Saari Cheezein Ek Sath Likhein (Har cheez ki apni Kata alag)
               </span>
-              {selectedRow && (
-                <span className="text-[11px] font-bold text-slate-500">
-                  Hamare Paas: {selectedRow.currentWeightKg} kg
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Total Diya (kg)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  inputMode="decimal"
-                  value={curGross}
-                  onChange={(e) => {
-                    const g = e.target.value
-                    setCurGross(g)
-                    const paid = Math.max(0, (Number(g) || 0) - curKataNum - curVarNum)
-                    if (curPriceMode === 'rate') setCurTotal(Math.round(paid * curRate))
-                  }}
-                  placeholder="0"
-                  className="tabular-nums min-h-[46px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-base font-extrabold focus:border-[#146356] focus:bg-white focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Ganda / Handle Kata (kg)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  inputMode="decimal"
-                  value={curKata}
-                  onChange={(e) => {
-                    const k = e.target.value
-                    setCurKata(k)
-                    const paid = Math.max(0, curGrossNum - (Number(k) || 0) - curVarNum)
-                    if (curPriceMode === 'rate') setCurTotal(Math.round(paid * curRate))
-                  }}
-                  placeholder="0"
-                  className="tabular-nums min-h-[46px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-base font-extrabold focus:border-[#146356] focus:bg-white focus:outline-none"
-                />
-              </div>
-            </div>
-            {curKataNum > 0 && (
-              <input
-                value={curKataNote}
-                onChange={(e) => setCurKataNote(e.target.value)}
-                placeholder="Kata ki wajah (optional, e.g., handle/plastic)"
-                className="min-h-[40px] w-full rounded-xl border border-slate-200 px-3 text-xs"
-              />
-            )}
-
-            <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-4 py-3 text-emerald-950">
-              <span className="text-xs font-extrabold">Paise Milenge</span>
-              <span className="tabular-nums text-lg font-extrabold">{curPaidKg} kg</span>
+              <span className="text-[10.5px] font-semibold text-slate-500">
+                ← Left / Right scroll (phone) →
+              </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowVariance((v) => !v)}
-              className="flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-slate-800"
-            >
-              {showVariance ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-              + Kante ka farq? (Optional)
-            </button>
-            {showVariance && (
-              <input
-                type="number"
-                step="0.01"
-                value={curVariance}
-                onChange={(e) => setCurVariance(e.target.value)}
-                placeholder="Kante ka farq (kg)"
-                className="min-h-[42px] w-full rounded-xl border border-slate-200 px-3 text-sm font-bold"
-              />
-            )}
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[10.5px] font-extrabold uppercase tracking-wide text-slate-600">
+                    <th className="sticky left-0 z-10 min-w-[148px] bg-slate-50 px-3 py-2.5 shadow-[1px_0_0_#e2e8f0]">
+                      Cheez
+                    </th>
+                    <th className="w-[100px] px-2 py-2.5">Diya (kg)</th>
+                    <th className="w-[100px] px-2 py-2.5 text-rose-700">Ganda Kata (kg)</th>
+                    {showVariance && (
+                      <th className="w-[90px] px-2 py-2.5 text-amber-700">Kanta (kg)</th>
+                    )}
+                    <th className="w-[90px] px-2 py-2.5 text-right text-emerald-800">Paise Wale</th>
+                    <th className="w-[125px] px-2 py-2.5">Rate (/kg)</th>
+                    <th className="w-[145px] px-2 py-2.5">Total (Rs.)</th>
+                    <th className="min-w-[130px] px-2 py-2.5">Kata Wajah</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleBechoRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={showVariance ? 8 : 7} className="px-4 py-8 text-center text-xs text-slate-500">
+                        Koi stock wala item nahi. &quot;Sab Qismein&quot; daba kar saari qismein dekhein.
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleBechoRows.map((row) => {
+                      const inv = inventoryById.get(row.categoryId)
+                      if (!inv) return null
+                      const gross = Math.max(0, Number(row.grossKg) || 0)
+                      const kata = Math.max(0, Number(row.kataKg) || 0)
+                      const variance = showVariance ? Math.max(0, Number(row.varianceKg) || 0) : 0
+                      const paidKg = Math.max(0, Number((gross - kata - variance).toFixed(3)))
+                      const dealAmt =
+                        row.priceMode === 'total'
+                          ? Math.round(Math.max(0, row.totalAmount || 0))
+                          : Math.round(paidKg * Math.max(0, row.ratePerKg || 0))
+                      const hasEntry = gross > 0
+
+                      return (
+                        <tr
+                          key={row.rowId}
+                          className={`transition ${hasEntry ? 'bg-emerald-50/40' : 'bg-white hover:bg-slate-50/60'}`}
+                        >
+                          {/* Sticky Cheez Column */}
+                          <td
+                            className={`sticky left-0 z-10 px-3 py-2 shadow-[1px_0_0_#e2e8f0] ${
+                              hasEntry ? 'bg-emerald-50' : 'bg-white'
+                            }`}
+                          >
+                            {row.isExtra ? (
+                              <div className="flex items-center gap-1">
+                                <select
+                                  value={row.categoryId}
+                                  onChange={(e) => {
+                                    const cid = e.target.value
+                                    const nextInv = inventoryById.get(cid)
+                                    updateBechoRow(row.rowId, {
+                                      categoryId: cid,
+                                      ratePerKg: nextInv ? getEffectiveRate(nextInv.category) : row.ratePerKg,
+                                      priceMode: 'rate',
+                                    })
+                                  }}
+                                  className="h-9 min-w-[100px] flex-1 rounded-lg border border-slate-200 bg-white px-1.5 text-xs font-bold"
+                                >
+                                  {categories.map((c) => (
+                                    <option key={c.id} value={c.id}>{c.name}</option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  aria-label="Remove row"
+                                  onClick={() => setBechoRows((prev) => prev.filter((r) => r.rowId !== row.rowId))}
+                                  className="rounded-lg p-1 text-rose-500 hover:bg-rose-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <div>
+                                <div className="text-xs font-extrabold text-slate-900">
+                                  {inv.category.name}
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1.5">
+                                  <span className="text-[10px] font-semibold text-slate-500">
+                                    Paas: {inv.currentWeightKg} kg
+                                  </span>
+                                  {inv.currentWeightKg > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateBechoRow(row.rowId, {
+                                          grossKg: String(inv.currentWeightKg),
+                                          priceMode: 'rate',
+                                        })
+                                      }
+                                      className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#146356] hover:bg-emerald-200"
+                                    >
+                                      All
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Diya (kg) */}
+                          <td className="px-2 py-2">
+                            <input
+                              type="number"
+                              step="0.01"
+                              inputMode="decimal"
+                              placeholder="0"
+                              value={row.grossKg}
+                              onChange={(e) => updateBechoRow(row.rowId, { grossKg: e.target.value })}
+                              aria-label={`${inv.category.name} Diya kg`}
+                              className="tabular-nums h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm font-extrabold text-slate-900 focus:border-[#146356] focus:outline-none"
+                            />
+                          </td>
+
+                          {/* Ganda Kata (kg) */}
+                          <td className="px-2 py-2">
+                            <input
+                              type="number"
+                              step="0.01"
+                              inputMode="decimal"
+                              placeholder="0"
+                              value={row.kataKg}
+                              onChange={(e) => updateBechoRow(row.rowId, { kataKg: e.target.value })}
+                              aria-label={`${inv.category.name} Kata kg`}
+                              className={`tabular-nums h-10 w-full rounded-lg border px-2.5 text-sm font-extrabold focus:outline-none ${
+                                kata > 0
+                                  ? 'border-rose-300 bg-rose-50 text-rose-800 focus:border-rose-500'
+                                  : 'border-slate-200 bg-white text-slate-800 focus:border-rose-400'
+                              }`}
+                            />
+                          </td>
+
+                          {/* Optional Kanta (kg) */}
+                          {showVariance && (
+                            <td className="px-2 py-2">
+                              <input
+                                type="number"
+                                step="0.01"
+                                inputMode="decimal"
+                                placeholder="0"
+                                value={row.varianceKg}
+                                onChange={(e) => updateBechoRow(row.rowId, { varianceKg: e.target.value })}
+                                aria-label={`${inv.category.name} Kanta kg`}
+                                className="tabular-nums h-10 w-full rounded-lg border border-amber-200 bg-white px-2 text-sm font-bold text-amber-900 focus:border-amber-500 focus:outline-none"
+                              />
+                            </td>
+                          )}
+
+                          {/* Paise Wale (auto) */}
+                          <td className="px-2 py-2 text-right">
+                            <span
+                              className={`tabular-nums inline-block rounded-lg px-2 py-1 text-xs font-extrabold ${
+                                hasEntry ? 'bg-emerald-100 text-emerald-900' : 'text-slate-400'
+                              }`}
+                            >
+                              {hasEntry ? `${paidKg} kg` : '—'}
+                            </span>
+                          </td>
+
+                          {/* Rate (/kg) */}
+                          <td className="px-2 py-2">
+                            <CurrencyInput
+                              ariaLabel={`${inv.category.name} Rate`}
+                              value={row.ratePerKg || ''}
+                              onValueChange={(num) =>
+                                updateBechoRow(row.rowId, { ratePerKg: num, priceMode: 'rate' })
+                              }
+                              className="h-10"
+                              inputClassName="text-xs px-2"
+                            />
+                          </td>
+
+                          {/* Total (Rs.) */}
+                          <td className="px-2 py-2">
+                            <CurrencyInput
+                              ariaLabel={`${inv.category.name} Total Rs`}
+                              value={dealAmt || ''}
+                              onValueChange={(num) => {
+                                const nextRate = paidKg > 0 ? Math.round(num / paidKg) : row.ratePerKg
+                                updateBechoRow(row.rowId, {
+                                  totalAmount: num,
+                                  ratePerKg: nextRate,
+                                  priceMode: 'total',
+                                })
+                              }}
+                              className="h-10"
+                              inputClassName={`text-xs px-2 ${hasEntry ? 'text-[#146356]' : ''}`}
+                            />
+                          </td>
+
+                          {/* Optional Kata Wajah */}
+                          <td className="px-2 py-2">
+                            <input
+                              value={row.kataNote}
+                              onChange={(e) => updateBechoRow(row.rowId, { kataNote: e.target.value })}
+                              placeholder="handle / plastic"
+                              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:border-[#146356] focus:outline-none"
+                            />
+                          </td>
+                        </tr>
+                      )
+                    })
+                  )}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-extrabold text-slate-900">
+                    <td className="sticky left-0 z-10 bg-slate-50 px-3 py-3 shadow-[1px_0_0_#e2e8f0]">
+                      Kul ({computedBecho.activeLines.length} cheezein)
+                    </td>
+                    <td className="tabular-nums px-2 py-3">{computedBecho.totalGrossKg} kg</td>
+                    <td className="tabular-nums px-2 py-3 text-rose-700">
+                      {computedBecho.totalKataKg} kg
+                    </td>
+                    {showVariance && (
+                      <td className="tabular-nums px-2 py-3 text-amber-800">
+                        {computedBecho.totalVarianceKg} kg
+                      </td>
+                    )}
+                    <td className="tabular-nums px-2 py-3 text-right text-emerald-800">
+                      {computedBecho.totalPaidKg} kg
+                    </td>
+                    <td className="px-2 py-3 text-[10.5px] font-semibold text-slate-400">
+                      Total Bika →
+                    </td>
+                    <td className="tabular-nums px-2 py-3 text-sm text-[#146356]">
+                      {formatRs(computedBecho.totalDealAmount)}
+                    </td>
+                    <td className="px-2 py-3" />
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <div className="border-t border-slate-100 bg-white px-3.5 py-2.5">
+              <button
+                type="button"
+                onClick={handleAddExtraBechoRow}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-dashed border-[#146356] bg-emerald-50/50 px-3.5 text-xs font-extrabold text-[#146356] hover:bg-emerald-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Aur Line Add Karein
+              </button>
+            </div>
           </div>
 
-          {/* Step 3: Kitne Paise Mile? */}
-          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
-            <div className="text-xs font-extrabold uppercase tracking-wide text-[#146356]">
-              3. Kitne Paise Mile?
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Rate (Rs./kg)</label>
-                <CurrencyInput
-                  value={curRate}
-                  onValueChange={(num) => {
-                    setCurPriceMode('rate')
-                    setCurRate(num)
-                    setCurTotal(Math.round(curPaidKg * num))
-                  }}
-                  className="min-h-[46px]"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Total Raqam Mile
-                </label>
-                <CurrencyInput
-                  value={curTotal}
-                  onValueChange={(num) => {
-                    setCurPriceMode('total')
-                    setCurTotal(num)
-                    if (curPaidKg > 0) setCurRate(Math.round(num / curPaidKg))
-                  }}
-                  className="min-h-[46px]"
-                />
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleAddAnotherItem}
-              className="min-h-[42px] w-full rounded-xl border border-dashed border-[#146356] bg-emerald-50/40 text-xs font-extrabold text-[#146356]"
-            >
-              + Ek Aur Cheez Add Karein
-            </button>
-
-            <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center text-xs">
-              <div>
-                <div className="text-[10px] font-bold text-slate-500">Hamne liya tha</div>
-                <div className="tabular-nums font-extrabold text-slate-900">
-                  {formatRs(previewTotalCost)}
+          {/* Simple End Summary: ONLY Total Sold + Clean Destination (Maal/Return sirf Trips mein!) */}
+          <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-xl bg-[#146356] p-3 text-white">
+                <div className="text-[10px] font-bold uppercase text-emerald-100">
+                  Kul Kitne ka Bika
+                </div>
+                <div className="tabular-nums mt-0.5 text-lg font-extrabold">
+                  {formatRs(computedBecho.totalDealAmount)}
                 </div>
               </div>
-              <div>
-                <div className="text-[10px] font-bold text-slate-500">Total Mile</div>
-                <div className="tabular-nums font-extrabold text-slate-900">
-                  {formatRs(previewTotalDeal)}
+              <div className="rounded-xl bg-slate-50 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-500">
+                  Diya / Paise Wale
+                </div>
+                <div className="tabular-nums mt-0.5 text-sm font-extrabold text-slate-900">
+                  {computedBecho.totalGrossKg} / {computedBecho.totalPaidKg} kg
                 </div>
               </div>
-              <div>
-                <div className="text-[10px] font-bold text-slate-500">
-                  {previewMunafa >= 0 ? 'Munafa' : 'Nuqsan'}
+              <div className="rounded-xl bg-rose-50/70 p-3">
+                <div className="text-[10px] font-bold uppercase text-rose-700">
+                  Total Ganda Kata
+                </div>
+                <div className="tabular-nums mt-0.5 text-sm font-extrabold text-rose-800">
+                  {computedBecho.totalKataKg} kg
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-500">
+                  {computedBecho.munafa >= 0 ? 'Munafa' : 'Nuqsan'}
                 </div>
                 <div
-                  className={`tabular-nums font-extrabold ${
-                    previewMunafa >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  className={`tabular-nums mt-0.5 text-sm font-extrabold ${
+                    computedBecho.munafa >= 0 ? 'text-emerald-700' : 'text-rose-700'
                   }`}
                 >
-                  {formatRs(Math.abs(previewMunafa))}
+                  {formatRs(Math.abs(computedBecho.munafa))}
+                </div>
+                <div className="text-[9.5px] font-semibold text-slate-400">
+                  Hamne liya: {formatRs(computedBecho.totalCostBasis)}
                 </div>
               </div>
             </div>
-          </div>
 
-          {/* Step 4: Paise Kahan Gaye? */}
-          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
-            <div className="text-xs font-extrabold uppercase tracking-wide text-[#146356]">
-              4. Paise Kahan Gaye?
-            </div>
+            {/* Clean Single Choice — Maal kharidna/wapis sirf Maal Trips mein! */}
+            <div className="space-y-2.5 border-t border-slate-100 pt-3">
+              <div className="text-[11px] font-bold text-slate-600">
+                Paisa Kahan Gaya? (Maal kharidari aur wapis cash sirf{' '}
+                <button
+                  type="button"
+                  onClick={onOpenMaalTrips}
+                  className="font-extrabold text-[#146356] underline"
+                >
+                  Maal Trips
+                </button>{' '}
+                mein darj hoga)
+              </div>
+              <div className={`grid gap-2 ${openTrips.length > 0 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'}`}>
+                {openTrips.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayoutMode('trip')
+                      if (!linkedTripId) setLinkedTripId((defaultOpenTrip || openTrips[0]).id)
+                    }}
+                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-extrabold transition ${
+                      payoutMode === 'trip'
+                        ? 'border-[#146356] bg-[#146356] text-white'
+                        : 'border-emerald-200 bg-emerald-50 text-[#146356]'
+                    }`}
+                  >
+                    Isi Maal Trip mein Daalein
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPayoutMode('shop')}
+                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-extrabold transition ${
+                    payoutMode === 'shop'
+                      ? 'border-[#146356] bg-[#146356] text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  Dukaan / Bank mein Aaya
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPayoutMode('baqi')}
+                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-extrabold transition ${
+                    payoutMode === 'baqi'
+                      ? 'border-amber-500 bg-amber-500 text-white'
+                      : 'border-amber-200 bg-amber-50 text-amber-900'
+                  }`}
+                >
+                  Kabariye ke Paas Baqi
+                </button>
+              </div>
 
-            <input
-              value={dealerName}
-              onChange={(e) => setDealerName(e.target.value)}
-              placeholder="Kabariye ka naam"
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 px-3 text-sm font-bold"
-            />
-
-            {openTrips.length > 0 && (
-              <div className="space-y-1.5 rounded-xl border border-emerald-300 bg-emerald-50 p-3">
-                <label className="block text-xs font-extrabold text-emerald-950">
-                  Isi Gujranwala Trip mein Daalein
-                </label>
+              {payoutMode === 'trip' && openTrips.length > 0 && (
                 <select
                   value={linkedTripId}
                   onChange={(e) => setLinkedTripId(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-emerald-200 bg-white px-3 text-xs font-bold"
+                  className="min-h-[44px] w-full rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950"
                 >
-                  <option value="">Koi Trip Open Nahi / Alag Sale</option>
                   {openTrips.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.city} — {t.dateKey} ({t.whoWent})
                     </option>
                   ))}
                 </select>
-              </div>
-            )}
+              )}
 
-            <div className="space-y-2.5">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Maal Kharidne / Trip mein Lage (Rs.)
-                </label>
-                <CurrencyInput value={maalAmt || ''} onValueChange={(num) => setMaalAmt(num)} className="min-h-[46px]" />
-                <input
-                  value={maalNote}
-                  onChange={(e) => setMaalNote(e.target.value)}
-                  placeholder="Party ya bill note (optional)"
-                  className="mt-1.5 min-h-[38px] w-full rounded-xl border border-slate-200 px-3 text-xs"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">
-                    Dukaan / Bank mein Wapis Aaye
-                  </label>
-                  <CurrencyInput
-                    value={shopCashAmt || ''}
-                    onValueChange={(num) => setShopCashAmt(num)}
-                    className="min-h-[46px]"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">Kahan Aaye?</label>
+              {payoutMode === 'shop' && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <select
                     value={shopCashSrc}
                     onChange={(e) => setShopCashSrc(e.target.value as MoneySource)}
-                    className="min-h-[46px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold"
                   >
                     {MONEY_SOURCES.map((m) => (
                       <option key={m.id} value={m.id}>
-                        {m.shortLabel}
+                        {m.label}
                       </option>
                     ))}
                   </select>
+                  {shopCashSrc !== 'upar_galla' && shopCashSrc !== 'neeche_daraz' && (
+                    <input
+                      value={shopCashTrx}
+                      onChange={(e) => setShopCashTrx(e.target.value)}
+                      placeholder="Trx ID (optional)"
+                      className="min-h-[44px] w-full rounded-xl border border-slate-200 px-3 text-xs"
+                    />
+                  )}
                 </div>
-              </div>
-              {shopCashAmt > 0 && shopCashSrc !== 'upar_galla' && shopCashSrc !== 'neeche_daraz' && (
-                <input
-                  value={shopCashTrx}
-                  onChange={(e) => setShopCashTrx(e.target.value)}
-                  placeholder="Trx ID (optional)"
-                  className="min-h-[40px] w-full rounded-xl border border-slate-200 px-3 text-xs"
-                />
               )}
             </div>
 
-            {!linkedTripId && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setShowExtraCosts((v) => !v)}
-                  className="flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-slate-800"
-                >
-                  {showExtraCosts ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                  + Kiraya / Bilty mein lagaye? / Extra bheje?
-                </button>
-                {showExtraCosts && (
-                  <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-slate-50 p-3">
-                    <div>
-                      <label className="mb-1 block text-[10.5px] font-bold text-slate-600">
-                        Kiraya / Bilty
-                      </label>
-                      <CurrencyInput value={biltyExpAmt || ''} onValueChange={(num) => setBiltyExpAmt(num)} className="min-h-[42px]" />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[10.5px] font-bold text-slate-600">
-                        Extra Bheje (Maal ke liye)
-                      </label>
-                      <CurrencyInput value={extraSentAmt || ''} onValueChange={(num) => setExtraSentAmt(num)} className="min-h-[42px]" />
-                      <select
-                        value={extraSentSrc}
-                        onChange={(e) => setExtraSentSrc(e.target.value as MoneySource)}
-                        className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-bold"
-                      >
-                        {MONEY_SOURCES.map((m) => (
-                          <option key={m.id} value={m.id}>{m.shortLabel}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-
-            {dealerBaqi > 0 && (
-              <div className="flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-extrabold text-amber-950">
-                <span>Abhi Kabariye ke Paas Baqi</span>
-                <span className="tabular-nums text-sm">{formatRs(dealerBaqi)}</span>
-              </div>
-            )}
+            <button
+              type="submit"
+              disabled={computedBecho.activeLines.length === 0}
+              className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#146356] text-sm font-extrabold text-white shadow-md transition active:scale-[0.98] disabled:opacity-45"
+            >
+              <Check className="h-5 w-5" />
+              {computedBecho.totalDealAmount > 0
+                ? `Sale Save Karein — ${formatRs(computedBecho.totalDealAmount)}`
+                : 'Sale Save Karein'}
+            </button>
           </div>
-
-          <button
-            type="submit"
-            className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#146356] text-sm font-extrabold text-white shadow-md active:scale-[0.98]"
-          >
-            <Check className="h-5 w-5" />
-            Sale Save Karein
-          </button>
         </form>
       )}
 
