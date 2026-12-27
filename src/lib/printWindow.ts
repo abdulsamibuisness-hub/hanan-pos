@@ -261,7 +261,13 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
             ((receipt.remainingBalance ?? 0) > 0 &&
               (receipt.paidAmount ?? receipt.advancePaid ?? 0) === 0)
             ? 'CREDIT'
-            : receipt.paymentMethod,
+            : receipt.paymentMethod === 'Transfer' && receipt.transferChannel
+              ? receipt.transferChannel === 'bank'
+                ? 'Meezan Bank'
+                : receipt.transferChannel === 'jazzcash'
+                  ? 'JazzCash'
+                  : 'EasyPaisa'
+              : receipt.paymentMethod,
         )}</div>
       </div>
     </div>

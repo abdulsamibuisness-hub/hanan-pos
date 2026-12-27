@@ -118,6 +118,7 @@ export interface Receipt {
   remainingBalance?: number
   paidAmount?: number
   paymentBreakdown?: PaymentEntry[]
+  transferChannel?: AccountChannel
   scrapItems?: ScrapLineItem[]
   scrapCredit?: number
   cashRefundToCustomer?: number
@@ -149,6 +150,7 @@ export interface HeldBill {
   customerName?: string
   items: CartItem[]
   paymentMethod: PaymentMethod
+  transferChannel?: AccountChannel
   salesman: string
   customTotal?: number | null
   advancePaid?: number | null

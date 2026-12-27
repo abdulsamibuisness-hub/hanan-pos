@@ -170,6 +170,7 @@ import { TransfersTab } from './tabs/TransfersTab'
 import { TrashTab } from './tabs/TrashTab'
 import type {
   AccessRequest,
+  AccountChannel,
   AccountEntry,
   ActivityLogEntry,
   AttendanceRecord,
@@ -289,6 +290,7 @@ export function App() {
   const [cart, setCart] = useState<CartItem[]>([])
   const [customerName, setCustomerName] = useState<string>('')
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash')
+  const [transferChannel, setTransferChannel] = useState<AccountChannel>('bank')
   const [salesman, setSalesman] = useState<string>(DEFAULT_SETTINGS.defaultSalesman)
   const [customTotal, setCustomTotal] = useState<number | null>(null)
   const [advancePaid, setAdvancePaid] = useState<number | null>(null)
@@ -1983,6 +1985,7 @@ export function App() {
       customerName: customerName.trim(),
       items: cart.map((i) => ({ ...i })),
       paymentMethod,
+      transferChannel: paymentMethod === 'Transfer' ? transferChannel : undefined,
       salesman,
       customTotal,
       advancePaid,
@@ -1997,7 +2000,7 @@ export function App() {
     setCustomTotal(null)
     setAdvancePaid(null)
     showToast(`Bill parked in Held Bills (${newHeld.label})`, 'success')
-  }, [cart, heldBills.length, customerName, paymentMethod, salesman, customTotal, advancePaid, isCloudMember, showToast])
+  }, [cart, heldBills.length, customerName, paymentMethod, transferChannel, salesman, customTotal, advancePaid, isCloudMember, showToast])
 
   const handleResumeHeldBill = useCallback(
     (bill: HeldBill) => {
@@ -2011,6 +2014,7 @@ export function App() {
             customerName: customerName.trim(),
             items: cart.map((i) => ({ ...i })),
             paymentMethod,
+            transferChannel: paymentMethod === 'Transfer' ? transferChannel : undefined,
             salesman,
             customTotal,
             advancePaid,
@@ -2029,6 +2033,7 @@ export function App() {
       setCart(bill.items.map((i) => ({ ...i })))
       setCustomerName(bill.customerName || '')
       setPaymentMethod(bill.paymentMethod || 'Cash')
+      setTransferChannel(bill.transferChannel || 'bank')
       setSalesman(bill.salesman || settings.defaultSalesman)
       setCustomTotal(bill.customTotal ?? null)
       setAdvancePaid(bill.advancePaid ?? null)
@@ -2039,7 +2044,7 @@ export function App() {
         'success',
       )
     },
-    [cart, customerName, paymentMethod, salesman, customTotal, advancePaid, settings.defaultSalesman, isCloudMember, showToast],
+    [cart, customerName, paymentMethod, transferChannel, salesman, customTotal, advancePaid, settings.defaultSalesman, isCloudMember, showToast],
   )
 
   const handleDeleteHeldBill = useCallback(
@@ -2088,14 +2093,32 @@ export function App() {
       }
       const profit = hasAnyCost ? Math.round(grossProfit - discount) : undefined
 
+      const now = Date.now()
+      const receiptId = generateId('rcp')
+      const activeTransferChannel = paymentMethod === 'Transfer' ? transferChannel : undefined
+      const autoBreakdown: PaymentEntry[] | undefined =
+        activeTransferChannel && paidAmount > 0
+          ? [
+              {
+                id: `${receiptId}_tr`,
+                source: activeTransferChannel,
+                amount: paidAmount,
+                at: now,
+                note: adv > 0 ? 'Advance (Biyana)' : undefined,
+              },
+            ]
+          : undefined
+
       return {
-        id: generateId('rcp'),
+        id: receiptId,
         invoiceNumber: nextInvoiceNumber,
-        createdAt: Date.now(),
+        createdAt: now,
         createdByUid: userRef.current?.uid,
         customerName: customerName.trim() || undefined,
         salesman: salesman || settings.salesmen[0] || 'Staff',
         paymentMethod,
+        transferChannel: activeTransferChannel,
+        paymentBreakdown: autoBreakdown,
         items: cart.map((i) => ({
           ...i,
           warranty: i.showWarranty && i.warranty?.trim() ? i.warranty.trim() : undefined,
@@ -2130,6 +2153,7 @@ export function App() {
       customerName,
       salesman,
       paymentMethod,
+      transferChannel,
       settings,
     ],
   )
@@ -4603,6 +4627,7 @@ export function App() {
             customerName={customerName}
             customerPhone={customerPhone}
             paymentMethod={paymentMethod}
+            transferChannel={transferChannel}
             isUdhaar={isUdhaar}
             salesman={salesman}
             customTotal={customTotal}
@@ -4638,6 +4663,7 @@ export function App() {
             onChangeCustomerName={setCustomerName}
             onChangeCustomerPhone={setCustomerPhone}
             onChangePaymentMethod={setPaymentMethod}
+            onChangeTransferChannel={setTransferChannel}
             onChangeIsUdhaar={setIsUdhaar}
             onChangeSalesman={setSalesman}
             onChangeCustomTotal={setCustomTotal}

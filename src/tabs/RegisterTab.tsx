@@ -33,9 +33,10 @@ import { HeldBillsModal } from '../components/modals/HeldBillsModal'
 import { OutsideItemModal, type OutsideItemPayload } from '../components/modals/OutsideItemModal'
 import { QuickItemModal } from '../components/modals/QuickItemModal'
 import { ScrapBillModal } from '../components/modals/ScrapBillModal'
-import { MONEY_SOURCES } from '../lib/financeHelpers'
+import { ACCOUNT_CHANNELS, MONEY_SOURCES } from '../lib/financeHelpers'
 import { formatAmountPlain, formatRs, getPktDateKey, sanitizeNumberInput } from '../lib/format'
 import type {
+  AccountChannel,
   CartItem,
   CatalogItem,
   CustomerKhataEntry,
@@ -75,6 +76,7 @@ interface RegisterTabProps {
   customerName: string
   customerPhone?: string
   paymentMethod: PaymentMethod
+  transferChannel?: AccountChannel
   isUdhaar?: boolean
   salesman: string
   customTotal: number | null
@@ -120,6 +122,7 @@ interface RegisterTabProps {
   onChangeCustomerName: (name: string) => void
   onChangeCustomerPhone?: (phone: string) => void
   onChangePaymentMethod: (method: PaymentMethod) => void
+  onChangeTransferChannel?: (channel: AccountChannel) => void
   onChangeIsUdhaar?: (val: boolean) => void
   onChangeSalesman: (name: string) => void
   onChangeCustomTotal: (total: number | null) => void
@@ -143,6 +146,7 @@ export function RegisterTab({
   customerName,
   customerPhone = '',
   paymentMethod,
+  transferChannel = 'bank',
   isUdhaar = false,
   salesman,
   customTotal,
@@ -172,6 +176,7 @@ export function RegisterTab({
   onChangeCustomerName,
   onChangeCustomerPhone,
   onChangePaymentMethod,
+  onChangeTransferChannel,
   onChangeIsUdhaar,
   onChangeSalesman,
   onChangeCustomTotal,
@@ -365,6 +370,7 @@ export function RegisterTab({
       customerName: customerName.trim() || undefined,
       salesman: salesman || settings.salesmen[0] || 'Staff',
       paymentMethod,
+      transferChannel: paymentMethod === 'Transfer' ? transferChannel : undefined,
       items: cart,
       subtotal: receiptSubtotal,
       discount,
@@ -386,6 +392,7 @@ export function RegisterTab({
       customerName,
       salesman,
       paymentMethod,
+      transferChannel,
       cart,
       receiptSubtotal,
       discount,
@@ -778,6 +785,32 @@ export function RegisterTab({
                 Udhaar
               </button>
             </div>
+
+            {!isUdhaar && paymentMethod === 'Transfer' && (
+              <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-sky-200 bg-sky-50/80 p-1.5">
+                {ACCOUNT_CHANNELS.map((ch) => {
+                  const selected = transferChannel === ch.id
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => onChangeTransferChannel?.(ch.id)}
+                      className={`h-9 rounded-lg text-[11.5px] font-extrabold transition active:scale-[0.97] ${
+                        selected
+                          ? ch.id === 'jazzcash'
+                            ? 'bg-rose-600 text-white shadow-xs'
+                            : ch.id === 'easypaisa'
+                              ? 'bg-emerald-600 text-white shadow-xs'
+                              : 'bg-sky-600 text-white shadow-xs'
+                          : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {ch.label}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
 
             {/* Discount & Paid row */}
             <div className="grid grid-cols-2 gap-2.5">
@@ -1320,7 +1353,7 @@ export function RegisterTab({
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#146356] px-4 py-2.5 text-white shadow-sm">
         <div className="flex items-center gap-3">
           <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/15">
-            <FileSpreadsheet className="h-4 w-4 text-white" />
+            <ReceiptText className="h-4.5 w-4.5 text-white" />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-sm font-extrabold tracking-tight">Sale Invoice</h1>
@@ -1675,6 +1708,31 @@ export function RegisterTab({
             >
               Udhaar
             </button>
+            {!isUdhaar && paymentMethod === 'Transfer' && (
+              <div className="ml-1 flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50/90 p-0.5">
+                {ACCOUNT_CHANNELS.map((ch) => {
+                  const selected = transferChannel === ch.id
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => onChangeTransferChannel?.(ch.id)}
+                      className={`h-7 rounded-md px-2.5 text-[11px] font-extrabold transition ${
+                        selected
+                          ? ch.id === 'jazzcash'
+                            ? 'bg-rose-600 text-white shadow-2xs'
+                            : ch.id === 'easypaisa'
+                              ? 'bg-emerald-600 text-white shadow-2xs'
+                              : 'bg-sky-600 text-white shadow-2xs'
+                          : 'bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {ch.label}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -18,13 +18,13 @@ import type {
 export const MONEY_SOURCES: { id: MoneySource; label: string; shortLabel: string; isCash: boolean }[] = [
   { id: 'upar_galla', label: 'Upar Galla (Main Counter)', shortLabel: 'Upar Galla', isCash: true },
   { id: 'neeche_daraz', label: 'Neeche Daraz / Safe', shortLabel: 'Neeche Daraz', isCash: true },
-  { id: 'bank', label: 'Bank Account', shortLabel: 'Bank', isCash: false },
+  { id: 'bank', label: 'Meezan Bank', shortLabel: 'Meezan', isCash: false },
   { id: 'jazzcash', label: 'JazzCash', shortLabel: 'JazzCash', isCash: false },
   { id: 'easypaisa', label: 'EasyPaisa', shortLabel: 'EasyPaisa', isCash: false },
 ]
 
 export const ACCOUNT_CHANNELS: { id: AccountChannel; label: string; color: string }[] = [
-  { id: 'bank', label: 'Bank Account', color: 'sky' },
+  { id: 'bank', label: 'Meezan Bank', color: 'sky' },
   { id: 'jazzcash', label: 'JazzCash', color: 'rose' },
   { id: 'easypaisa', label: 'EasyPaisa', color: 'emerald' },
 ]
@@ -32,13 +32,13 @@ export const ACCOUNT_CHANNELS: { id: AccountChannel; label: string; color: strin
 export const MONEY_SOURCE_LABEL: Record<MoneySource, string> = {
   upar_galla: 'Upar Galla',
   neeche_daraz: 'Neeche Daraz',
-  bank: 'Bank Account',
+  bank: 'Meezan Bank',
   jazzcash: 'JazzCash',
   easypaisa: 'EasyPaisa',
 }
 
 export const ACCOUNT_CHANNEL_LABEL: Record<AccountChannel, string> = {
-  bank: 'Bank Account',
+  bank: 'Meezan Bank',
   jazzcash: 'JazzCash',
   easypaisa: 'EasyPaisa',
 }
