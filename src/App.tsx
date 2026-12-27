@@ -2066,6 +2066,81 @@ export function App() {
     [cart, customerName, paymentMethod, transferChannel, salesman, customTotal, advancePaid, settings.defaultSalesman, isCloudMember, showToast],
   )
 
+  const handleCopyBillToRegister = useCallback(
+    (receipt: Receipt) => {
+      if (isAttendanceOnlyStaff) return
+      let parkedPrevious = false
+      if (cart.length > 0) {
+        parkedPrevious = true
+        const autoParked: HeldBill = {
+          id: generateId('held'),
+          ownerId: userRef.current?.uid,
+          label: customerName.trim() || `Auto-Held Bill`,
+          customerName: customerName.trim(),
+          items: cart.map((i) => ({ ...i })),
+          paymentMethod,
+          transferChannel: paymentMethod === 'Transfer' ? transferChannel : undefined,
+          salesman,
+          customTotal,
+          advancePaid,
+          heldAt: Date.now(),
+        }
+        setHeldBills((prev) => [autoParked, ...prev])
+        if (userRef.current && isCloudMember) {
+          void upsertCloudHeldBill(autoParked, userRef.current.uid).catch(() => {})
+        }
+      }
+      const copiedItems: CartItem[] = (receipt.items || []).map((i) => ({
+        ...i,
+        id: generateId('cart'),
+      }))
+      const copiedScrap: ScrapLineItem[] = (receipt.scrapItems || []).map((s) => ({
+        ...s,
+        id: generateId('sc'),
+      }))
+      const subtotal = Math.round(copiedItems.reduce((s, i) => s + i.price * i.qty, 0))
+      const hasCustom = receipt.discount > 0 || receipt.total !== subtotal
+
+      setCart(copiedItems)
+      setCustomerName(receipt.customerName || '')
+      setCustomerPhone('')
+      setPaymentMethod(receipt.paymentMethod || 'Cash')
+      setTransferChannel(receipt.transferChannel || 'bank')
+      setIsUdhaar(receipt.note === 'Udhaar')
+      setSalesman(
+        roleRef.current === 'staff'
+          ? assignedSalesman || salesman || settings.defaultSalesman
+          : receipt.salesman || settings.defaultSalesman,
+      )
+      setCustomTotal(hasCustom ? receipt.total : null)
+      setAdvancePaid(null)
+      setBillScrapItems(copiedScrap)
+      setCashRefundSource(receipt.cashRefundSource || 'upar_galla')
+      setActiveTab('register')
+      setRegisterFocusTick((n) => n + 1)
+      showToast(
+        parkedPrevious
+          ? `Copied ${receipt.invoiceNumber} to Invoice (previous bill Held mein save ho gaya)`
+          : `Copied ${receipt.invoiceNumber} to Invoice (${copiedItems.length} items)`,
+        'success',
+      )
+    },
+    [
+      isAttendanceOnlyStaff,
+      cart,
+      customerName,
+      paymentMethod,
+      transferChannel,
+      salesman,
+      customTotal,
+      advancePaid,
+      isCloudMember,
+      assignedSalesman,
+      settings.defaultSalesman,
+      showToast,
+    ],
+  )
+
   const handleDeleteHeldBill = useCallback(
     (id: string) => {
       setHeldBills((prev) => prev.filter((b) => b.id !== id))
@@ -4799,6 +4874,7 @@ export function App() {
             onReprint={handleReprint}
             onApproveAndPrint={isOwnerCloud ? (r) => void handleApproveAndPrint(r) : undefined}
             onEditReceipt={isOwnerCloud ? handleRequestEditReceipt : undefined}
+            onCopyBill={handleCopyBillToRegister}
             onReshare={handleReshare}
             onDeleteReceipt={isOwnerCloud ? handleDeleteReceipt : undefined}
             onSettleBalance={isOwnerCloud ? handleSettleReceiptBalance : undefined}
@@ -5268,6 +5344,7 @@ export function App() {
           }
         }}
         onReshare={handleReshare}
+        onCopyBill={handleCopyBillToRegister}
         onDelete={isOwnerCloud ? handleDeleteReceipt : undefined}
       />
 

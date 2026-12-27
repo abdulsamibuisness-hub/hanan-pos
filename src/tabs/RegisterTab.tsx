@@ -1926,7 +1926,14 @@ export function RegisterTab({
                               if (idx - 1 >= 0) {
                                 focusPriceRow(idx - 1)
                               }
-                            } else if (e.key === 'Enter' || e.key === 'Escape') {
+                            } else if (e.key === 'Enter') {
+                              e.preventDefault()
+                              if (idx + 1 < cart.length) {
+                                focusPriceRow(idx + 1)
+                              } else {
+                                invoiceSearchRef.current?.focus()
+                              }
+                            } else if (e.key === 'Escape') {
                               e.preventDefault()
                               invoiceSearchRef.current?.focus()
                             }
@@ -2179,9 +2186,9 @@ export function RegisterTab({
               </div>
             ) : (
               <div className="text-[10.5px] font-medium text-[#6A736E]">
-                Fast keys: <span className="font-bold text-[#146356]">Tab</span> (Price ↑↓ • Enter
-                → Search) • <span className="font-bold text-[#146356]">F9</span> (Cash → Tab/Enter
-                Print)
+                Fast keys: <span className="font-bold text-[#146356]">Tab</span> (Price ↑↓/Enter →
+                Next) • <span className="font-bold text-[#146356]">Esc</span> (Search) •{' '}
+                <span className="font-bold text-[#146356]">F9</span> (Cash → Print)
               </div>
             )}
           </div>

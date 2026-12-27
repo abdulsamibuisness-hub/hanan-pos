@@ -1,4 +1,4 @@
-import { CheckCircle2, Download, MessageCircle, Pencil, Printer, Share2, Trash2, X } from 'lucide-react'
+import { CheckCircle2, Copy, Download, MessageCircle, Pencil, Printer, Share2, Trash2, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { buildEscPosReceipt, downloadEscPosFile } from '../../lib/escpos'
 import { ACCOUNT_CHANNELS } from '../../lib/financeHelpers'
@@ -16,6 +16,7 @@ interface ReceiptPreviewModalProps {
   onReprint: (receipt: Receipt) => void
   onApproveAndPrint?: (receipt: Receipt) => void
   onEdit?: (receipt: Receipt) => void
+  onCopyBill?: (receipt: Receipt) => void
   onSettleBalance?: (receipt: Receipt, method: PaymentMethod, splitEntries?: PaymentEntry[]) => void
   onReshare: (receipt: Receipt, node: HTMLElement | null) => void
   onDelete?: (id: string) => void
@@ -29,6 +30,7 @@ export function ReceiptPreviewModal({
   onReprint,
   onApproveAndPrint,
   onEdit,
+  onCopyBill,
   onSettleBalance,
   onReshare,
   onDelete,
@@ -268,7 +270,20 @@ export function ReceiptPreviewModal({
               Re-share
             </button>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onCopyBill && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCopyBill(receipt)
+                  onClose()
+                }}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#C5DDD4] bg-[#E2EFEA] px-3 text-xs font-extrabold text-[#146356] transition hover:bg-[#cfe5dc]"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copy Bill
+              </button>
+            )}
             {isOwner && onEdit && (
               <button
                 type="button"
