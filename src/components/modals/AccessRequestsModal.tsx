@@ -24,7 +24,7 @@ const PERMISSION_OPTIONS: {
   { key: 'canPrintChaiSlip', label: 'Chai ki Parchi', hint: 'Print tea slip' },
   { key: 'canAccessTransfers', label: 'Stock Transfer', hint: 'Main / Godown / Branch 2' },
   { key: 'canAccessDadaAbu', label: 'Dada Abu Khata', hint: 'Weekly Khata access' },
-  { key: 'canMarkAttendance', label: 'Mark Haazri', hint: 'Attendance boy access only' },
+  { key: 'canMarkAttendance', label: 'Mark Haazri (Only)', hint: 'Sirf Haazri — Billing, Items, Receipts, Print sab band' },
   { key: 'canAddScrapExchange', label: 'Scrap Exchange', hint: 'Add scrap on bills' },
   { key: 'canShareReceipts', label: 'Share Bill', hint: 'WhatsApp share' },
   { key: 'canEditSettings', label: 'Edit Settings', hint: 'Shop name, logo, font' },

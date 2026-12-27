@@ -5,6 +5,7 @@ import {
   Cloud,
   Coffee,
   Download,
+  LogOut,
   Menu,
   Package,
   Printer,
@@ -432,6 +433,7 @@ export function App() {
   const canAccessDadaAbu = isOwnerCloud || (isStaff && staffPermissions.canAccessDadaAbu)
   const canViewOwnKhata = isOwnerCloud || (isStaff && Boolean(staffPermissions.canViewOwnKhata))
   const canMarkAttendance = isOwnerCloud || (isStaff && Boolean(staffPermissions.canMarkAttendance))
+  const isAttendanceOnlyStaff = isStaff && Boolean(staffPermissions.canMarkAttendance)
   const [selectedKhataStaffId, setSelectedKhataStaffId] = useState<string | null>(null)
   const staffNeedsApproval = cloudRole === 'staff' && !staffPermissions.canDirectPrint
   void canManageProducts
@@ -543,8 +545,15 @@ export function App() {
       }
 
       const ownerFlag = resolved.role === 'owner'
+      const isAttBoy = !ownerFlag && Boolean(resolved.permissions.canMarkAttendance)
       if (resolved.salesmanName) {
         setSalesman(resolved.salesmanName)
+      }
+      if (isAttBoy) {
+        setCatalog([])
+        setReceipts([])
+        setHeldBills([])
+        setActiveTab('staff_attendance')
       }
 
       // Live permission & activation updates for staff phones
@@ -556,11 +565,16 @@ export function App() {
               return
             }
             const nextPerms = normalizeStaffPermissions(invite.permissions)
+            const prevAtt = Boolean(permissionsRef.current.canMarkAttendance)
             setStaffPermissions(nextPerms)
             permissionsRef.current = nextPerms
             if (invite.salesmanName) {
               setAssignedSalesman(invite.salesmanName)
               setSalesman(invite.salesmanName)
+            }
+            // If Owner toggles Attendance-Only ON/OFF live, refresh cloud listeners cleanly
+            if (Boolean(nextPerms.canMarkAttendance) !== prevAtt) {
+              setAuthRefreshTick((t) => t + 1)
             }
           }),
         )
@@ -568,16 +582,18 @@ export function App() {
 
       void upsertUserProfiles(currentUser, resolved.role, resolved.salesmanName).catch(() => {})
 
-      unsubs.push(
-        subscribeItems(
-          (cloudItems) => {
-            if (cloudItems.length > 0) {
-              setCatalog(cloudItems)
-            }
-          },
-          () => showToast('Cloud catalog sync error.', 'error'),
-        ),
-      )
+      if (!isAttBoy) {
+        unsubs.push(
+          subscribeItems(
+            (cloudItems) => {
+              if (cloudItems.length > 0) {
+                setCatalog(cloudItems)
+              }
+            },
+            () => showToast('Cloud catalog sync error.', 'error'),
+          ),
+        )
+      }
 
       unsubs.push(
         subscribeShopConfig((cfg) => {
@@ -625,52 +641,54 @@ export function App() {
         }),
       )
 
-      unsubs.push(
-        subscribeReceipts(currentUser.uid, ownerFlag, (cloudReceipts) => {
-          setReceipts(cloudReceipts)
+      if (!isAttBoy) {
+        unsubs.push(
+          subscribeReceipts(currentUser.uid, ownerFlag, (cloudReceipts) => {
+            setReceipts(cloudReceipts)
 
-          if (ownerFlag) {
-            const pendingNow = cloudReceipts.filter(
-              (r) => !r.deletedAt && r.status === 'Pending Approval',
-            )
-            let newest: Receipt | null = null
-            for (const p of pendingNow) {
-              if (!knownPendingIdsRef.current.has(p.id)) {
-                newest = p
-                knownPendingIdsRef.current.add(p.id)
+            if (ownerFlag) {
+              const pendingNow = cloudReceipts.filter(
+                (r) => !r.deletedAt && r.status === 'Pending Approval',
+              )
+              let newest: Receipt | null = null
+              for (const p of pendingNow) {
+                if (!knownPendingIdsRef.current.has(p.id)) {
+                  newest = p
+                  knownPendingIdsRef.current.add(p.id)
+                }
+              }
+              if (newest) {
+                if (soundEnabledRef.current) playApprovalChime()
+                showToast(`Approval needed: ${newest.salesman} (${newest.invoiceNumber})`, 'info')
               }
             }
-            if (newest) {
-              if (soundEnabledRef.current) playApprovalChime()
-              showToast(`Approval needed: ${newest.salesman} (${newest.invoiceNumber})`, 'info')
-            }
-          }
 
-          if (
-            !ownerFlag &&
-            Capacitor.isNativePlatform() &&
-            settingsRef.current.approvalPrintTarget === 'staff-phone'
-          ) {
-            for (const r of cloudReceipts) {
-              if (
-                !r.deletedAt &&
-                r.status === 'Approved' &&
-                r.createdByUid === currentUser.uid &&
-                !autoPrintedIdsRef.current.has(r.id)
-              ) {
-                autoPrintedIdsRef.current.add(r.id)
-                enqueuePrintJobRef.current?.(r)
+            if (
+              !ownerFlag &&
+              Capacitor.isNativePlatform() &&
+              settingsRef.current.approvalPrintTarget === 'staff-phone'
+            ) {
+              for (const r of cloudReceipts) {
+                if (
+                  !r.deletedAt &&
+                  r.status === 'Approved' &&
+                  r.createdByUid === currentUser.uid &&
+                  !autoPrintedIdsRef.current.has(r.id)
+                ) {
+                  autoPrintedIdsRef.current.add(r.id)
+                  enqueuePrintJobRef.current?.(r)
+                }
               }
             }
-          }
-        }),
-      )
+          }),
+        )
 
-      unsubs.push(
-        subscribeHeldBills(currentUser.uid, ownerFlag, (cloudHeld) => {
-          setHeldBills(cloudHeld)
-        }),
-      )
+        unsubs.push(
+          subscribeHeldBills(currentUser.uid, ownerFlag, (cloudHeld) => {
+            setHeldBills(cloudHeld)
+          }),
+        )
+      }
 
       if (ownerFlag) {
         unsubs.push(subscribeStaffInvites((invites) => setStaffInvites(invites)))
@@ -1016,8 +1034,8 @@ export function App() {
       setMaalTrips([])
       setActivityLogs([])
     }
-    // Scrap category names & saved intake rates readable by all active shop members for Bill Exchange
-    if (isCloudMember) {
+    // Scrap category names & saved intake rates readable by active billing members for Bill Exchange
+    if (isCloudMember && !isAttendanceOnlyStaff) {
       modUnsubs.push(
         onSnapshot(
           collection(db, 'scrap_categories'),
@@ -1067,7 +1085,7 @@ export function App() {
     return () => {
       for (const u of modUnsubs) u()
     }
-  }, [isCloudMember, isOwnerCloud, canAccessTransfers, canAccessComplaints, canAccessDadaAbu, canMarkAttendance])
+  }, [isCloudMember, isOwnerCloud, isAttendanceOnlyStaff, canAccessTransfers, canAccessComplaints, canAccessDadaAbu, canMarkAttendance])
 
   // Auto-reconcile Scrap Exchange intakes from saved/approved receipts missing in scrap_intakes (Owner only, idempotent!)
   useEffect(() => {
@@ -4272,8 +4290,19 @@ export function App() {
     showToast("Today's chai tally cleared.", 'info')
   }, [showToast])
 
+  useEffect(() => {
+    if (isAttendanceOnlyStaff && activeTab !== 'staff_attendance') {
+      setActiveTab('staff_attendance')
+    }
+  }, [isAttendanceOnlyStaff, activeTab])
+
   const handleNavigateTab = useCallback(
     (tab: TabId) => {
+      if (isAttendanceOnlyStaff && tab !== 'staff_attendance') {
+        setActiveTab('staff_attendance')
+        showToast('Yeh account sirf Haazri ke liye hai.', 'info')
+        return
+      }
       if (tab === 'dashboard' || tab === 'reports') {
         if (!isOwnerCloud) {
           showToast(
@@ -4325,12 +4354,12 @@ export function App() {
       }
       setActiveTab(tab)
     },
-    [isOwnerCloud, pinUnlocked, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, canMarkAttendance, showToast],
+    [isAttendanceOnlyStaff, isOwnerCloud, pinUnlocked, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, canMarkAttendance, showToast],
   )
 
   // Global PC Keyboard Shortcuts (F1 = Sale/Register, F2 = Quick Expense, F3 = Items, F4 = Dashboard)
   useEffect(() => {
-    if (!isCloudMember) return
+    if (!isCloudMember || isAttendanceOnlyStaff) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F1') {
         e.preventDefault()
@@ -4350,7 +4379,7 @@ export function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isCloudMember, isOwnerCloud, handleNavigateTab])
+  }, [isCloudMember, isAttendanceOnlyStaff, isOwnerCloud, handleNavigateTab])
 
   const openComplaintsCount = useMemo(
     () => complaints.filter((c) => !c.deletedAt && c.status !== 'delivered').length,
@@ -4380,6 +4409,64 @@ export function App() {
           onSignOut={() => void handleSignOut()}
         />
       </>
+    )
+  }
+
+  // DEDICATED ATTENDANCE-ONLY PORTAL — NO Billing, Items, Receipts, Printing, Settings, or Menu!
+  if (isAttendanceOnlyStaff) {
+    return (
+      <div className="flex min-h-screen flex-col bg-[#F6F4EE] text-[#1C211E]">
+        <Toast toast={toast} onDismiss={() => setToast(null)} />
+        <header className="sticky top-0 z-30 border-b border-[#E8E4DA] bg-[#F6F4EE]/95 backdrop-blur-md pt-safe">
+          <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-3 sm:h-16 sm:px-5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <img
+                src={settings.originalLogoUrl}
+                alt={settings.shortName}
+                className="h-9 w-9 shrink-0 rounded-xl border border-[#E5E2D9] bg-white object-contain p-0.5 shadow-2xs"
+              />
+              <div className="min-w-0">
+                <h1 className="truncate text-sm font-extrabold leading-tight text-[#1C211E] sm:text-[15px]">
+                  {settings.shortName}
+                </h1>
+                <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-[#146356]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#E2EFEA] px-2 py-0.5 ring-1 ring-[#C5DDD4]">
+                    Haazri Only
+                  </span>
+                  <span className="truncate text-[#5A625D]">
+                    {assignedSalesman || user.displayName || 'Staff'}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 active:scale-95"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sign Out
+            </button>
+          </div>
+        </header>
+        <main className="flex-1 pb-6">
+          <StaffAttendanceTab
+            roster={staffRoster}
+            records={attendanceRecords}
+            lateAfterTime={settings.lateAfterTime || '10:30'}
+            actorName={user.displayName || assignedSalesman || 'Haazri Boy'}
+            isOwner={false}
+            receipts={[]}
+            staffKhataEntries={[]}
+            onChangeLateAfterTime={() => {}}
+            onSaveStaffMember={handleSaveStaffMember}
+            onMarkAttendance={handleMarkAttendance}
+            onDeleteAttendance={handleDeleteAttendanceRecord}
+            onOpenStaffKhata={undefined}
+            onToast={showToast}
+          />
+        </main>
+      </div>
     )
   }
 
