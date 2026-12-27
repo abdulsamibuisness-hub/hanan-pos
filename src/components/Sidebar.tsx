@@ -2,6 +2,7 @@ import {
   ArrowLeftRight,
   Banknote,
   BookOpen,
+  FileText,
   Landmark,
   LayoutDashboard,
   Lock,
@@ -178,6 +179,13 @@ export function Sidebar({
     {
       title: 'Reports & Owner',
       items: [
+        {
+          id: 'reports',
+          label: 'Reports & Hisab',
+          sub: 'Profit, Expense, Stock, Comm. & Target',
+          icon: FileText,
+          visible: isOwner,
+        },
         {
           id: 'maal_trips',
           label: 'Maal Trips',

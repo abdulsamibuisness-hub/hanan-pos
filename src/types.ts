@@ -4,6 +4,7 @@ export type TabId =
   | 'receipts'
   | 'settings'
   | 'dashboard'
+  | 'reports'
   | 'transfers'
   | 'dada_abu'
   | 'complaints'

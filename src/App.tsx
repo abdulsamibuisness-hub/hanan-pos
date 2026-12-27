@@ -155,6 +155,7 @@ import { ComplaintsTab } from './tabs/ComplaintsTab'
 import { CustomerKhataTab } from './tabs/CustomerKhataTab'
 import { DadaAbuTab } from './tabs/DadaAbuTab'
 import { DashboardTab } from './tabs/DashboardTab'
+import { ReportsTab } from './tabs/ReportsTab'
 import { ExpensesTab } from './tabs/ExpensesTab'
 import { GallaTab } from './tabs/GallaTab'
 import { ItemsTab } from './tabs/ItemsTab'
@@ -229,7 +230,7 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [pinUnlocked, setPinUnlocked] = useState(false)
   const [pinModalOpen, setPinModalOpen] = useState(false)
-  const [pendingDashboardNav, setPendingDashboardNav] = useState(false)
+  const [pendingPinTab, setPendingPinTab] = useState<'dashboard' | 'reports' | null>(null)
 
   const [catalog, setCatalog] = useState<CatalogItem[]>([])
   const [receipts, setReceipts] = useState<Receipt[]>([])
@@ -4273,13 +4274,16 @@ export function App() {
 
   const handleNavigateTab = useCallback(
     (tab: TabId) => {
-      if (tab === 'dashboard') {
+      if (tab === 'dashboard' || tab === 'reports') {
         if (!isOwnerCloud) {
-          showToast('Owner Dashboard is Owner-only.', 'info')
+          showToast(
+            tab === 'dashboard' ? 'Owner Dashboard is Owner-only.' : 'Reports are Owner-only.',
+            'info',
+          )
           return
         }
         if (!pinUnlocked) {
-          setPendingDashboardNav(true)
+          setPendingPinTab(tab)
           setPinModalOpen(true)
           return
         }
@@ -4749,6 +4753,17 @@ export function App() {
               showToast('Dashboard locked.', 'info')
             }}
           />
+        ) : activeTab === 'reports' && isOwnerCloud && pinUnlocked ? (
+          <ReportsTab
+            receipts={receipts}
+            catalog={catalog}
+            dailyExpenses={dailyExpenses}
+            scrapSales={scrapSales}
+            staffRoster={staffRoster}
+            staffKhataEntries={staffKhataEntries}
+            settings={settings}
+            onToast={showToast}
+          />
         ) : activeTab === 'transfers' && canAccessTransfers ? (
           <TransfersTab
             catalog={catalog}
@@ -5028,16 +5043,20 @@ export function App() {
         expectedPin={settings.ownerPin || '1234'}
         onClose={() => {
           setPinModalOpen(false)
-          setPendingDashboardNav(false)
+          setPendingPinTab(null)
         }}
         onUnlock={() => {
           setPinUnlocked(true)
           setPinModalOpen(false)
-          if (pendingDashboardNav) {
-            setPendingDashboardNav(false)
-            setActiveTab('dashboard')
+          const targetTab = pendingPinTab
+          setPendingPinTab(null)
+          if (targetTab) {
+            setActiveTab(targetTab)
           }
-          showToast('Owner Dashboard unlocked.', 'success')
+          showToast(
+            targetTab === 'reports' ? 'Reports unlocked.' : 'Owner Dashboard unlocked.',
+            'success',
+          )
         }}
       />
 
