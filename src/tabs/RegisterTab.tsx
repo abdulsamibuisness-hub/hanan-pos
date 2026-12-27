@@ -2190,89 +2190,148 @@ export function RegisterTab({
         {/* Right: 6 Colorful Summary Tiles + Action Buttons */}
         <div className="col-span-7 flex flex-col justify-between gap-2">
           <div className="grid grid-cols-6 gap-2">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-center">
-              <div className="text-[9.5px] font-bold uppercase text-slate-500">Sub Total</div>
-              <div className="tabular-nums text-xs font-black text-slate-900">
-                {formatAmountPlain(subtotal)}
-              </div>
-            </div>
-            <div className="rounded-xl border border-amber-200 bg-amber-50 px-2 py-1.5 text-center">
-              <div className="text-[9.5px] font-bold uppercase text-amber-700">Discount</div>
-              <div className="tabular-nums text-xs font-black text-amber-900">
-                {formatAmountPlain(discount)}
-              </div>
-            </div>
-            <div className="col-span-2 rounded-xl border border-emerald-300 bg-emerald-600 px-2.5 py-1 text-center text-white shadow-xs">
-              <div className="text-[9.5px] font-bold uppercase text-emerald-100">
-                Grand Total (Editable)
-              </div>
-              <div className="flex items-center justify-center gap-0.5">
-                <span className="text-[11px] font-bold text-emerald-100">Rs.</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  aria-label="Custom Grand Total"
-                  value={
-                    customTotal !== null
-                      ? customTotal > 0
-                        ? formatAmountPlain(customTotal)
-                        : ''
-                      : effectiveTotal > 0
-                        ? formatAmountPlain(effectiveTotal)
-                        : ''
-                  }
-                  placeholder="0"
-                  onChange={(e) => handleGrandTotalInput(e.target.value.replace(/[^\d]/g, ''))}
-                  className="tabular-nums w-28 bg-transparent text-center text-sm font-black text-white placeholder:text-emerald-200 focus:outline-none"
-                />
-              </div>
-            </div>
-            <div
-              className={`rounded-xl border px-2 py-1.5 text-center ${
-                remainingBalance > 0
-                  ? 'border-rose-200 bg-rose-50'
-                  : cashRefundToCustomer > 0
-                    ? 'border-amber-300 bg-amber-100'
-                    : 'border-teal-200 bg-teal-50'
-              }`}
-            >
-              <div
-                className={`text-[9.5px] font-bold uppercase ${
-                  remainingBalance > 0
-                    ? 'text-rose-700'
-                    : cashRefundToCustomer > 0
-                      ? 'text-amber-800'
-                      : 'text-teal-700'
-                }`}
-              >
-                {remainingBalance > 0
-                  ? 'Credit / Baqi'
-                  : cashRefundToCustomer > 0
-                    ? 'Cash Wapis'
-                    : 'Scrap Less'}
-              </div>
-              <div
-                className={`tabular-nums text-xs font-black ${
-                  remainingBalance > 0
-                    ? 'text-rose-900'
-                    : cashRefundToCustomer > 0
-                      ? 'text-amber-950'
-                      : 'text-teal-900'
-                }`}
-              >
-                {formatAmountPlain(
-                  remainingBalance > 0
-                    ? remainingBalance
-                    : cashRefundToCustomer > 0
-                      ? cashRefundToCustomer
-                      : scrapCredit,
-                )}
-              </div>
-            </div>
-            <div className="rounded-xl border border-sky-200 bg-sky-50 px-2 py-1.5 text-center">
-              <div className="text-[9.5px] font-bold uppercase text-sky-700">Total Pcs</div>
-              <div className="tabular-nums text-xs font-black text-sky-900">{totalPcs}</div>
-            </div>
+            {scrapCredit > 0 ? (
+              <>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1 text-center">
+                  <div className="text-[9px] font-bold uppercase text-slate-500">Bill Total</div>
+                  <div className="flex items-center justify-center gap-0.5">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label="Custom Grand Total"
+                      value={
+                        customTotal !== null
+                          ? customTotal > 0
+                            ? formatAmountPlain(customTotal)
+                            : ''
+                          : effectiveTotal > 0
+                            ? formatAmountPlain(effectiveTotal)
+                            : ''
+                      }
+                      placeholder="0"
+                      onChange={(e) => handleGrandTotalInput(e.target.value.replace(/[^\d]/g, ''))}
+                      className="tabular-nums w-full bg-transparent text-center text-xs font-black text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="rounded-xl border border-teal-200 bg-teal-50 px-2 py-1.5 text-center">
+                  <div className="text-[9px] font-bold uppercase text-teal-700">Scrap Less</div>
+                  <div className="tabular-nums text-xs font-black text-rose-700">
+                    -{formatAmountPlain(scrapCredit)}
+                  </div>
+                </div>
+                <div
+                  className={`col-span-2 rounded-xl border px-2.5 py-1.5 text-center text-white shadow-xs ${
+                    cashRefundToCustomer > 0
+                      ? 'border-amber-400 bg-amber-600'
+                      : 'border-emerald-300 bg-emerald-600'
+                  }`}
+                >
+                  <div
+                    className={`text-[9px] font-bold uppercase ${
+                      cashRefundToCustomer > 0 ? 'text-amber-100' : 'text-emerald-100'
+                    }`}
+                  >
+                    {cashRefundToCustomer > 0 ? 'Cash Wapis (Customer)' : 'Net Payable (Lena Hai)'}
+                  </div>
+                  <div className="tabular-nums text-base font-black leading-tight">
+                    {formatRs(cashRefundToCustomer > 0 ? cashRefundToCustomer : netAfterScrap)}
+                  </div>
+                </div>
+                <div
+                  className={`rounded-xl border px-2 py-1.5 text-center ${
+                    remainingBalance > 0
+                      ? 'border-rose-200 bg-rose-50'
+                      : 'border-amber-200 bg-amber-50'
+                  }`}
+                >
+                  <div
+                    className={`text-[9px] font-bold uppercase ${
+                      remainingBalance > 0 ? 'text-rose-700' : 'text-amber-700'
+                    }`}
+                  >
+                    {remainingBalance > 0 ? 'Credit / Baqi' : 'Discount'}
+                  </div>
+                  <div
+                    className={`tabular-nums text-xs font-black ${
+                      remainingBalance > 0 ? 'text-rose-900' : 'text-amber-900'
+                    }`}
+                  >
+                    {formatAmountPlain(remainingBalance > 0 ? remainingBalance : discount)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-sky-200 bg-sky-50 px-2 py-1.5 text-center">
+                  <div className="text-[9px] font-bold uppercase text-sky-700">Total Pcs</div>
+                  <div className="tabular-nums text-xs font-black text-sky-900">{totalPcs}</div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-center">
+                  <div className="text-[9.5px] font-bold uppercase text-slate-500">Sub Total</div>
+                  <div className="tabular-nums text-xs font-black text-slate-900">
+                    {formatAmountPlain(subtotal)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-2 py-1.5 text-center">
+                  <div className="text-[9.5px] font-bold uppercase text-amber-700">Discount</div>
+                  <div className="tabular-nums text-xs font-black text-amber-900">
+                    {formatAmountPlain(discount)}
+                  </div>
+                </div>
+                <div className="col-span-2 rounded-xl border border-emerald-300 bg-emerald-600 px-2.5 py-1 text-center text-white shadow-xs">
+                  <div className="text-[9.5px] font-bold uppercase text-emerald-100">
+                    Grand Total (Editable)
+                  </div>
+                  <div className="flex items-center justify-center gap-0.5">
+                    <span className="text-[11px] font-bold text-emerald-100">Rs.</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label="Custom Grand Total"
+                      value={
+                        customTotal !== null
+                          ? customTotal > 0
+                            ? formatAmountPlain(customTotal)
+                            : ''
+                          : effectiveTotal > 0
+                            ? formatAmountPlain(effectiveTotal)
+                            : ''
+                      }
+                      placeholder="0"
+                      onChange={(e) => handleGrandTotalInput(e.target.value.replace(/[^\d]/g, ''))}
+                      className="tabular-nums w-28 bg-transparent text-center text-sm font-black text-white placeholder:text-emerald-200 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div
+                  className={`rounded-xl border px-2 py-1.5 text-center ${
+                    remainingBalance > 0
+                      ? 'border-rose-200 bg-rose-50'
+                      : 'border-teal-200 bg-teal-50'
+                  }`}
+                >
+                  <div
+                    className={`text-[9.5px] font-bold uppercase ${
+                      remainingBalance > 0 ? 'text-rose-700' : 'text-teal-700'
+                    }`}
+                  >
+                    {remainingBalance > 0 ? 'Credit / Baqi' : 'Scrap Less'}
+                  </div>
+                  <div
+                    className={`tabular-nums text-xs font-black ${
+                      remainingBalance > 0 ? 'text-rose-900' : 'text-teal-900'
+                    }`}
+                  >
+                    {formatAmountPlain(remainingBalance > 0 ? remainingBalance : 0)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-sky-200 bg-sky-50 px-2 py-1.5 text-center">
+                  <div className="text-[9.5px] font-bold uppercase text-sky-700">Total Pcs</div>
+                  <div className="tabular-nums text-xs font-black text-sky-900">{totalPcs}</div>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="grid grid-cols-4 gap-2">
@@ -2838,10 +2897,14 @@ export function RegisterTab({
             </div>
             <div className="text-left">
               <div className="text-[11px] font-medium text-[#D5E9E2]">
-                {cart.length === 0 ? 'Current Bill (empty)' : `${cart.length} line(s) • ${paymentMethod}`}
+                {cart.length === 0
+                  ? 'Current Bill (empty)'
+                  : `${cart.length} line(s) • ${paymentMethod}${scrapCredit > 0 ? ` • Scrap -${formatAmountPlain(scrapCredit)}` : ''}`}
               </div>
               <div className="tabular-nums text-base font-extrabold leading-tight">
-                {formatRs(effectiveTotal)}
+                {cashRefundToCustomer > 0
+                  ? `Wapis: ${formatRs(cashRefundToCustomer)}`
+                  : formatRs(scrapCredit > 0 ? netAfterScrap : effectiveTotal)}
               </div>
             </div>
           </div>
