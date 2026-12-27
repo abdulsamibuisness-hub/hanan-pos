@@ -1,5 +1,7 @@
 import {
+  Calendar,
   ChevronRight,
+  FileSpreadsheet,
   LayoutGrid,
   List,
   ListPlus,
@@ -10,6 +12,7 @@ import {
   PlusCircle,
   Printer,
   ReceiptText,
+  RotateCcw,
   Save,
   Scale,
   Search,
@@ -22,7 +25,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { LazyPhotoPreview } from '../components/LazyPhotoPreview'
 import { ThermalReceipt } from '../components/ThermalReceipt'
 import { BulkAddModal } from '../components/modals/BulkAddModal'
@@ -31,7 +34,7 @@ import { OutsideItemModal, type OutsideItemPayload } from '../components/modals/
 import { QuickItemModal } from '../components/modals/QuickItemModal'
 import { ScrapBillModal } from '../components/modals/ScrapBillModal'
 import { MONEY_SOURCES } from '../lib/financeHelpers'
-import { formatAmountPlain, formatRs, sanitizeNumberInput } from '../lib/format'
+import { formatAmountPlain, formatRs, getPktDateKey, sanitizeNumberInput } from '../lib/format'
 import type {
   CartItem,
   CatalogItem,
@@ -196,15 +199,69 @@ export function RegisterTab({
   const [paidInput, setPaidInput] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyDays, setHistoryDays] = useState<6 | 7 | 14>(6)
+  const [desktopLayout, setDesktopLayout] = useState<'invoice' | 'cards'>(() => {
+    try {
+      return localStorage.getItem('hanan_register_desktop_layout') === 'cards' ? 'cards' : 'invoice'
+    } catch {
+      return 'invoice'
+    }
+  })
+  const [invoiceSearchOpen, setInvoiceSearchOpen] = useState(false)
+  const [highlightIdx, setHighlightIdx] = useState(0)
 
   const desktopReceiptRef = useRef<HTMLDivElement>(null)
   const mobileReceiptRef = useRef<HTMLDivElement>(null)
+  const invoiceSearchRef = useRef<HTMLInputElement>(null)
+  const invoiceSearchWrapRef = useRef<HTMLDivElement>(null)
+
+  const switchDesktopLayout = (mode: 'invoice' | 'cards') => {
+    setDesktopLayout(mode)
+    try {
+      localStorage.setItem('hanan_register_desktop_layout', mode)
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === 'i' || e.key === 'I')) {
+        e.preventDefault()
+        invoiceSearchRef.current?.focus()
+        setInvoiceSearchOpen(true)
+      }
+    }
+    const onClickOutside = (e: MouseEvent) => {
+      if (
+        invoiceSearchWrapRef.current &&
+        !invoiceSearchWrapRef.current.contains(e.target as Node)
+      ) {
+        setInvoiceSearchOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onClickOutside)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.removeEventListener('mousedown', onClickOutside)
+    }
+  }, [])
 
   const activeCatalog = useMemo(() => catalog.filter((i) => !i.deletedAt), [catalog])
   const photoMap = useMemo(() => {
     const m = new Map<string, boolean>()
     for (const i of activeCatalog) {
       if (i.hasPhoto) m.set(i.id, true)
+    }
+    return m
+  }, [activeCatalog])
+  const stockMap = useMemo(() => {
+    const m = new Map<string, { main: number; godown: number }>()
+    for (const i of activeCatalog) {
+      m.set(i.id, {
+        main: i.stockByLocation?.main ?? 0,
+        godown: i.stockByLocation?.godown ?? 0,
+      })
     }
     return m
   }, [activeCatalog])
@@ -1046,10 +1103,1129 @@ export function RegisterTab({
     </div>
   )
 
+  const todayPktDate = getPktDateKey(Date.now())
+  const invoiceDropdownItems = useMemo(
+    () => (invoiceSearchOpen ? filteredCatalog.slice(0, 12) : []),
+    [invoiceSearchOpen, filteredCatalog],
+  )
+
+  const handleSelectInvoiceItem = (item: CatalogItem) => {
+    onAddCatalogItem(item)
+    setSearch('')
+    setHighlightIdx(0)
+    setInvoiceSearchOpen(false)
+    setTimeout(() => invoiceSearchRef.current?.focus(), 20)
+  }
+
+  const handleInvoiceSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setInvoiceSearchOpen(true)
+      setHighlightIdx((prev) =>
+        invoiceDropdownItems.length === 0 ? 0 : (prev + 1) % invoiceDropdownItems.length,
+      )
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setInvoiceSearchOpen(true)
+      setHighlightIdx((prev) =>
+        invoiceDropdownItems.length === 0
+          ? 0
+          : (prev - 1 + invoiceDropdownItems.length) % invoiceDropdownItems.length,
+      )
+    } else if (e.key === 'Escape') {
+      setInvoiceSearchOpen(false)
+    } else if (e.key === 'Enter') {
+      const q = search.trim().toLowerCase()
+      if (!q) return
+      e.preventDefault()
+      const exactBarcode = activeCatalog.find(
+        (i) => (i.barcode || '').toLowerCase() === q || (i.sku || '').toLowerCase() === q,
+      )
+      const pick = exactBarcode || invoiceDropdownItems[highlightIdx] || filteredCatalog[0]
+      if (pick) {
+        handleSelectInvoiceItem(pick)
+      } else {
+        setQuickOpen(true)
+      }
+    }
+  }
+
+  const renderDesktopInvoiceWorkspace = () => (
+    <div className="hidden min-h-0 flex-1 flex-col gap-3 lg:flex">
+      {/* Staff Personal Banner (compact single strip on PC) */}
+      {isStaff && staffEarnings && (
+        <div className="shrink-0 rounded-2xl border border-[#C5DDD4] bg-[#E2EFEA]/90 px-4 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-4 text-xs">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#50665E]">
+                  Commission Today:{' '}
+                </span>
+                <span className="tabular-nums text-sm font-extrabold text-[#146356]">
+                  {formatRs(staffEarnings.todayCommission)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#50665E]">
+                  Today Sale:{' '}
+                </span>
+                <span className="tabular-nums text-sm font-extrabold text-[#1C211E]">
+                  {formatRs(staffEarnings.todaySales)} ({staffEarnings.todayBills})
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`flex items-center gap-2 rounded-xl border px-3 py-1 text-xs font-extrabold ${
+                  staffEarnings.targetAchieved
+                    ? 'border-emerald-300 bg-emerald-600 text-white'
+                    : 'border-amber-300 bg-amber-100 text-amber-950'
+                }`}
+              >
+                <Target className="h-3.5 w-3.5" />
+                {staffEarnings.targetAchieved
+                  ? `Target Complete! +${formatRs(staffEarnings.targetBonus)}`
+                  : `Baqi Target: ${formatRs(Math.max(0, 150000 - staffEarnings.todaySales))}`}
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryOpen((p) => !p)}
+                className="rounded-xl bg-white px-2.5 py-1 text-[11px] font-bold text-[#146356] ring-1 ring-[#B8D2C8] hover:bg-[#F6F4EE]"
+              >
+                {historyOpen ? 'Hide History' : 'My History'}
+              </button>
+            </div>
+          </div>
+          {historyOpen && (
+            <div className="mt-2.5 rounded-xl border border-[#C5DDD4] bg-white p-2.5">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-extrabold text-[#1C211E]">
+                  My History (PKT Days)
+                </span>
+                <div className="flex gap-1">
+                  {([6, 7, 14] as const).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setHistoryDays(d)}
+                      className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${
+                        historyDays === d
+                          ? 'bg-[#146356] text-white'
+                          : 'bg-[#F6F4EE] text-[#4C5550]'
+                      }`}
+                    >
+                      {d}d
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="max-h-40 overflow-y-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="sticky top-0 bg-white text-[9.5px] font-bold uppercase text-slate-500">
+                    <tr className="border-b border-slate-100">
+                      <th className="py-1">Date</th>
+                      <th className="py-1 text-center">Bills</th>
+                      <th className="py-1 text-right">Sales</th>
+                      <th className="py-1 text-right">Comm.</th>
+                      <th className="py-1 text-right">Earning</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {staffEarnings.history.slice(0, historyDays).map((day) => (
+                      <tr key={day.dateKey}>
+                        <td className="py-1.5 font-bold text-slate-800">{day.label}</td>
+                        <td className="tabular-nums py-1.5 text-center text-slate-600">{day.bills}</td>
+                        <td className="tabular-nums py-1.5 text-right font-semibold text-slate-800">
+                          {formatRs(day.sales)}
+                        </td>
+                        <td className="tabular-nums py-1.5 text-right font-semibold text-[#146356]">
+                          {formatRs(day.commission)}
+                        </td>
+                        <td className="tabular-nums py-1.5 text-right font-extrabold text-[#1C211E]">
+                          {formatRs(day.earning)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Top Sale Invoice Header Strip (Clean Hanan Emerald) */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#146356] px-4 py-2.5 text-white shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/15">
+            <FileSpreadsheet className="h-4 w-4 text-white" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-sm font-extrabold tracking-tight">Sale Invoice</h1>
+            <span className="rounded-lg bg-white/15 px-2 py-0.5 font-mono text-[11px] font-bold">
+              {invoiceNumber}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/90">
+              <Calendar className="h-3 w-3" />
+              {todayPktDate}
+            </span>
+            <span className="tabular-nums rounded-lg bg-[#FBEAD6] px-2 py-0.5 text-[11px] font-extrabold text-[#1C211E]">
+              {cart.length} line{cart.length === 1 ? '' : 's'} • {totalPcs} pcs
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setBulkOpen(true)}
+            className="flex h-8 items-center gap-1 rounded-lg bg-white/15 px-2.5 text-[11px] font-bold text-white transition hover:bg-white/25"
+          >
+            <ListPlus className="h-3.5 w-3.5" />
+            List
+          </button>
+          <button
+            type="button"
+            onClick={() => setOutsideOpen(true)}
+            className="flex h-8 items-center gap-1 rounded-lg bg-amber-400/95 px-2.5 text-[11px] font-extrabold text-amber-950 transition hover:bg-amber-300"
+          >
+            <Store className="h-3.5 w-3.5" />
+            Outside
+          </button>
+          <button
+            type="button"
+            onClick={() => setHeldOpen(true)}
+            className={`flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition ${
+              heldBills.length > 0
+                ? 'bg-white text-[#146356]'
+                : 'bg-white/15 text-white hover:bg-white/25'
+            }`}
+          >
+            <PauseCircle className="h-3.5 w-3.5" />
+            Held{heldBills.length > 0 ? ` (${heldBills.length})` : ''}
+          </button>
+          {scrapCategories.length > 0 && onChangeBillScrapItems && (
+            <button
+              type="button"
+              onClick={() => setScrapModalMode('exchange')}
+              className="flex h-8 items-center gap-1 rounded-lg bg-emerald-300/25 px-2.5 text-[11px] font-extrabold text-white ring-1 ring-white/30 transition hover:bg-emerald-300/35"
+            >
+              <Scale className="h-3.5 w-3.5" />
+              Scrap{billScrapItems.length > 0 ? ` (-${formatRs(scrapCredit)})` : ''}
+            </button>
+          )}
+          {!isStaff && onDirectScrapBuy && scrapCategories.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setScrapModalMode('buy')}
+              className="flex h-8 items-center gap-1 rounded-lg bg-[#0F4E44] px-2.5 text-[11px] font-bold text-white ring-1 ring-white/25 transition hover:bg-black/25"
+            >
+              <Scale className="h-3.5 w-3.5" />
+              Scrap Buy
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setPanelTab('receipt')}
+            className="flex h-8 items-center gap-1 rounded-lg bg-[#FBEAD6] px-2.5 text-[11px] font-extrabold text-[#1C211E] transition hover:bg-[#F5DDC0]"
+          >
+            <ReceiptText className="h-3.5 w-3.5" />
+            Preview
+          </button>
+          <button
+            type="button"
+            onClick={() => switchDesktopLayout('cards')}
+            title="Switch to Visual Product Cards View"
+            className="flex h-8 items-center gap-1 rounded-lg bg-white/10 px-2.5 text-[11px] font-bold text-white/95 ring-1 ring-white/25 transition hover:bg-white/20"
+          >
+            <LayoutGrid className="h-3.5 w-3.5" />
+            Cards
+          </button>
+        </div>
+      </div>
+
+      {/* Fast Entry Bar (2 Crisp Rows — Inspired by BILLTEN, Way Cleaner) */}
+      <div className="shrink-0 space-y-2.5 rounded-2xl border border-[#E5E2D9] bg-white p-3 shadow-2xs">
+        <div className="grid grid-cols-12 gap-2.5">
+          {/* Category Filter */}
+          <div className="col-span-2">
+            <label className="mb-0.5 block text-[10px] font-bold uppercase tracking-wider text-[#6A736E]">
+              Category
+            </label>
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              aria-label="Filter by category"
+              className="h-10 w-full rounded-xl border border-[#D4D1C7] bg-[#F6F4EE]/70 px-2.5 text-xs font-semibold text-[#1C211E] focus:border-[#146356] focus:bg-white focus:outline-none"
+            >
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Search & Scan Item (Alt+I) with Instant Autocomplete Dropdown */}
+          <div ref={invoiceSearchWrapRef} className="relative col-span-6">
+            <label className="mb-0.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#146356]">
+              <span>Search &amp; Scan Item (Alt + I)</span>
+              <span className="font-medium normal-case text-[#6A736E]">
+                Enter se add karein
+              </span>
+            </label>
+            <div className="flex gap-1.5">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#146356]" />
+                <input
+                  ref={invoiceSearchRef}
+                  type="text"
+                  value={search}
+                  onFocus={() => setInvoiceSearchOpen(true)}
+                  onChange={(e) => {
+                    setSearch(e.target.value)
+                    setHighlightIdx(0)
+                    setInvoiceSearchOpen(true)
+                  }}
+                  onKeyDown={handleInvoiceSearchKeyDown}
+                  placeholder="Barcode scan karein ya item ka naam likhein..."
+                  aria-label="Search and scan item"
+                  className="h-10 w-full rounded-xl border-2 border-[#146356]/50 bg-[#F6F4EE]/40 pr-8 pl-9 text-sm font-semibold text-[#1C211E] placeholder:text-[#7C857F] focus:border-[#146356] focus:bg-white focus:outline-none"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('')
+                      setHighlightIdx(0)
+                      invoiceSearchRef.current?.focus()
+                    }}
+                    aria-label="Clear search"
+                    className="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickOpen(true)}
+                title="Add Quick One-Off Item"
+                aria-label="Add Quick Item"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FBEAD6] text-[#8E5615] ring-1 ring-[#ECCDA5] transition hover:bg-[#F5DDC0]"
+              >
+                <Plus className="h-4.5 w-4.5" />
+              </button>
+            </div>
+
+            {invoiceSearchOpen && (
+              <div className="absolute inset-x-0 top-full z-40 mt-1.5 max-h-72 overflow-y-auto rounded-2xl border border-[#D4D1C7] bg-white p-1.5 shadow-2xl">
+                {invoiceDropdownItems.length === 0 ? (
+                  <div className="flex items-center justify-between gap-2 px-3 py-3 text-xs text-slate-500">
+                    <span>&quot;{search}&quot; nahi mila.</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInvoiceSearchOpen(false)
+                        setQuickOpen(true)
+                      }}
+                      className="rounded-lg bg-[#146356] px-2.5 py-1 text-[11px] font-bold text-white"
+                    >
+                      + Quick Item
+                    </button>
+                  </div>
+                ) : (
+                  invoiceDropdownItems.map((item, idx) => {
+                    const mainStock = item.stockByLocation?.main ?? 0
+                    const godownStock = item.stockByLocation?.godown ?? 0
+                    const active = idx === highlightIdx
+                    return (
+                      <div
+                        key={item.id}
+                        role="option"
+                        aria-selected={active}
+                        onMouseEnter={() => setHighlightIdx(idx)}
+                        onClick={() => handleSelectInvoiceItem(item)}
+                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition ${
+                          active ? 'bg-[#E2EFEA]' : 'hover:bg-[#F6F4EE]'
+                        }`}
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-[13px] font-bold text-[#1C211E]">
+                                {item.name}
+                              </span>
+                              <LazyPhotoPreview
+                                size="xs"
+                                itemId={item.id}
+                                itemName={item.name}
+                                hasPhoto={item.hasPhoto}
+                                allowCloud={allowCloudPhoto}
+                              />
+                            </div>
+                            <div className="flex items-center gap-2 text-[10.5px] text-[#6A736E]">
+                              <span>{item.category}</span>
+                              {item.barcode && <span className="font-mono">{item.barcode}</span>}
+                              <span
+                                className={`rounded px-1.5 py-0.2 font-bold ${
+                                  mainStock <= 0
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-emerald-50 text-emerald-800'
+                                }`}
+                              >
+                                M:{mainStock}
+                                {godownStock > 0 ? ` • G:${godownStock}` : ''}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <span className="tabular-nums shrink-0 font-mono text-xs font-extrabold text-[#146356]">
+                          Rs. {formatAmountPlain(item.price)}
+                        </span>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Customer Name */}
+          <div className="col-span-4">
+            <label className="mb-0.5 block text-[10px] font-bold uppercase tracking-wider text-[#6A736E]">
+              {isUdhaar ? 'Customer (Udhaar Khata)' : 'Customer Name'}
+            </label>
+            <div className="flex gap-1.5">
+              <div
+                className={`flex h-10 flex-1 items-center gap-1.5 rounded-xl border px-2.5 focus-within:border-[#146356] focus-within:bg-white ${
+                  isUdhaar ? 'border-amber-400 bg-amber-50/70' : 'border-[#D4D1C7] bg-[#F6F4EE]/70'
+                }`}
+              >
+                <UserRound className={`h-3.5 w-3.5 shrink-0 ${isUdhaar ? 'text-amber-700' : 'text-[#5A625D]'}`} />
+                <input
+                  type="text"
+                  list={isUdhaar && !isStaff && customerKhata.length > 0 ? 'invoice-udhaar-list' : undefined}
+                  value={customerName}
+                  onChange={(e) => {
+                    const val = e.target.value
+                    onChangeCustomerName(val)
+                    if (isUdhaar && !isStaff && onChangeCustomerPhone) {
+                      const match = customerKhata.find(
+                        (c) => c.name.toLowerCase() === val.trim().toLowerCase(),
+                      )
+                      if (match?.phone) onChangeCustomerPhone(match.phone)
+                    }
+                  }}
+                  placeholder={isUdhaar ? 'Customer name...' : 'Walking Customer'}
+                  aria-label="Customer Name"
+                  className="w-full bg-transparent text-xs font-semibold text-[#1C211E] placeholder:text-[#7C857F] focus:outline-none"
+                />
+                {isUdhaar && !isStaff && customerKhata.length > 0 && (
+                  <datalist id="invoice-udhaar-list">
+                    {customerKhata.map((c) => (
+                      <option key={c.id} value={c.name} />
+                    ))}
+                  </datalist>
+                )}
+              </div>
+              {isUdhaar && onChangeCustomerPhone && (
+                <input
+                  type="tel"
+                  value={customerPhone}
+                  onChange={(e) => onChangeCustomerPhone(e.target.value)}
+                  placeholder="Phone #"
+                  aria-label="Customer Phone"
+                  className="h-10 w-32 rounded-xl border border-amber-300 bg-amber-50/60 px-2.5 text-xs font-semibold text-[#1C211E] placeholder:text-amber-800/60 focus:border-amber-500 focus:bg-white focus:outline-none"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Row 2: Salesman + Payment Mode */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#F0EDE5] pt-2">
+          <div className="flex items-center gap-2">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#6A736E]">
+              Salesman:
+            </span>
+            {isStaff ? (
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#E2EFEA] px-2.5 text-xs font-extrabold text-[#146356] ring-1 ring-[#B8D2C8]">
+                <UserRound className="h-3.5 w-3.5" />
+                {salesman || 'Staff'}
+              </span>
+            ) : (
+              <select
+                value={salesman}
+                onChange={(e) => onChangeSalesman(e.target.value)}
+                aria-label="Salesman"
+                className="h-8 rounded-lg border border-[#D4D1C7] bg-[#F6F4EE]/80 px-2.5 text-xs font-bold text-[#1C211E] focus:border-[#146356] focus:bg-white focus:outline-none"
+              >
+                {settings.salesmen.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="mr-1 text-[10.5px] font-bold uppercase tracking-wider text-[#6A736E]">
+              Payment:
+            </span>
+            {PAYMENT_OPTIONS.map((id) => {
+              const active = !isUdhaar && paymentMethod === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    onChangeIsUdhaar?.(false)
+                    onChangePaymentMethod(id)
+                  }}
+                  className={`h-8 rounded-lg px-3 text-xs font-bold transition ${
+                    active
+                      ? 'bg-[#146356] text-white shadow-2xs'
+                      : 'border border-[#D4D1C7] bg-[#F6F4EE]/60 text-[#4C5550] hover:bg-white'
+                  }`}
+                >
+                  {id}
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                onChangeIsUdhaar?.(true)
+                onChangePaymentMethod('Cash')
+              }}
+              className={`h-8 rounded-lg px-3 text-xs font-extrabold transition ${
+                isUdhaar
+                  ? 'bg-amber-500 text-white shadow-2xs'
+                  : 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+              }`}
+            >
+              Udhaar
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Hero Full-Width Bill Items Table */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[#E5E2D9] bg-white shadow-2xs">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <table className="w-full border-collapse text-left">
+            <thead className="sticky top-0 z-10 bg-[#E2EFEA] text-[11px] font-extrabold uppercase tracking-wider text-[#1C211E]">
+              <tr>
+                <th className="w-10 px-3 py-2.5 text-center">#</th>
+                <th className="px-3 py-2.5">Item Name</th>
+                <th className="w-36 px-3 py-2.5 text-right">Price (Rs.)</th>
+                <th className="w-32 px-3 py-2.5 text-center">Qty</th>
+                <th className="w-32 px-3 py-2.5 text-right">Total (Rs.)</th>
+                <th className="w-14 px-2 py-2.5 text-center">Del</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#F0EDE5]">
+              {cart.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-6 py-16 text-center">
+                    <div className="mx-auto mb-2.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F6F4EE] text-[#146356]">
+                      <ShoppingBag className="h-6 w-6" />
+                    </div>
+                    <p className="text-sm font-bold text-[#1C211E]">Bill abhi khali hai</p>
+                    <p className="mt-1 text-xs text-[#6A736E]">
+                      Upar <span className="font-bold text-[#146356]">Search &amp; Scan Item (Alt+I)</span> se item likhein ya neeche se add karein.
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                cart.map((item, idx) => {
+                  const isEditingName = editingNameId === item.id
+                  const isWarrantyOpen = expandedWarrantyId === item.id
+                  const hasActiveWarranty = Boolean(item.showWarranty && item.warranty?.trim())
+                  const lineAmt = Math.round(item.price * item.qty)
+                  const stockInfo = item.itemId ? stockMap.get(item.itemId) : undefined
+                  const toggleWarrantyOpen = () =>
+                    setExpandedWarrantyId((prev) => (prev === item.id ? null : item.id))
+
+                  return (
+                    <tr
+                      key={item.id}
+                      className="group transition hover:bg-[#FAF9F5]"
+                      onClick={(e) => {
+                        const target = e.target as HTMLElement
+                        if (target.closest('input, button, select')) return
+                        toggleWarrantyOpen()
+                      }}
+                    >
+                      <td className="tabular-nums px-3 py-2.5 text-center text-xs font-bold text-[#6A736E]">
+                        {idx + 1}
+                      </td>
+                      <td className="px-3 py-2">
+                        {isEditingName ? (
+                          <input
+                            type="text"
+                            autoFocus
+                            value={item.name}
+                            onChange={(e) => onUpdateCartItem(item.id, { name: e.target.value })}
+                            onBlur={() => setEditingNameId(null)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === 'Escape') setEditingNameId(null)
+                            }}
+                            aria-label="Edit item name"
+                            className="h-8 w-full max-w-md rounded-lg border border-[#146356] bg-white px-2.5 text-sm font-semibold text-[#1C211E] focus:outline-none"
+                          />
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={toggleWarrantyOpen}
+                              title="Click to show/hide warranty"
+                              className="text-left text-[13.5px] font-bold text-[#1C211E] hover:text-[#146356]"
+                            >
+                              {item.name}
+                            </button>
+                            {item.itemId && (item.hasPhoto || photoMap.has(item.itemId)) && (
+                              <LazyPhotoPreview
+                                size="xs"
+                                itemId={item.itemId}
+                                itemName={item.name}
+                                hasPhoto
+                                allowCloud={allowCloudPhoto}
+                              />
+                            )}
+                            {item.isOutsideItem && (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-extrabold text-amber-900">
+                                Outside
+                              </span>
+                            )}
+                            {stockInfo && (
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold ${
+                                  stockInfo.main <= 0
+                                    ? 'bg-rose-50 text-rose-700'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                Stock: {stockInfo.main}
+                              </span>
+                            )}
+                            {hasActiveWarranty && (
+                              <button
+                                type="button"
+                                onClick={toggleWarrantyOpen}
+                                title={`Warranty: ${item.warranty?.trim()}`}
+                                className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-[#C86D24] ring-1 ring-amber-200"
+                              >
+                                <ShieldCheck className="h-3 w-3" />
+                                {item.warranty?.trim()}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setEditingNameId(item.id)}
+                              title="Rename item"
+                              className="flex h-6 w-6 items-center justify-center rounded-md text-[#8A918C] opacity-70 transition hover:bg-[#E2EFEA] hover:text-[#146356] hover:opacity-100"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )}
+                        {isWarrantyOpen && (
+                          <div className="mt-1.5 flex max-w-md items-center gap-1.5 rounded-lg border border-[#CFCBC2] bg-[#FAF9F5] px-2.5 py-1.5 focus-within:border-[#146356] focus-within:bg-white">
+                            <ShieldCheck
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                hasActiveWarranty ? 'text-[#C86D24]' : 'text-[#7C857F]'
+                              }`}
+                            />
+                            <input
+                              type="text"
+                              autoFocus
+                              value={item.warranty || ''}
+                              onChange={(e) => {
+                                const val = e.target.value
+                                onUpdateCartItem(item.id, {
+                                  warranty: val,
+                                  showWarranty: val.trim().length > 0,
+                                })
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === 'Escape') {
+                                  setExpandedWarrantyId(null)
+                                }
+                              }}
+                              placeholder="Warranty note (optional, e.g. 1 Year)"
+                              className="w-full bg-transparent text-xs font-medium text-[#1C211E] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setExpandedWarrantyId(null)}
+                              className="text-[#88908B] hover:text-[#1C211E]"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min="0"
+                          aria-label={`Price for ${item.name}`}
+                          value={item.price === 0 ? '' : item.price}
+                          placeholder="0"
+                          onChange={(e) =>
+                            onUpdateCartItem(item.id, {
+                              price: Math.max(0, Math.round(sanitizeNumberInput(e.target.value))),
+                            })
+                          }
+                          className="tabular-nums h-9 w-28 rounded-lg border border-[#D4D1C7] bg-[#F6F4EE]/70 px-2.5 text-right text-sm font-bold text-[#1C211E] placeholder:text-[#8A918C] focus:border-[#146356] focus:bg-white focus:outline-none"
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="mx-auto flex h-9 w-28 items-center justify-between rounded-lg bg-[#F6F4EE] px-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              item.qty <= 1
+                                ? onRemoveCartItem(item.id)
+                                : onUpdateCartItem(item.id, { qty: item.qty - 1 })
+                            }
+                            aria-label="Decrease quantity"
+                            className="flex h-7 w-7 items-center justify-center rounded-md text-[#1C211E] hover:bg-white"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min="1"
+                            aria-label={`Quantity for ${item.name}`}
+                            value={item.qty}
+                            onChange={(e) =>
+                              onUpdateCartItem(item.id, {
+                                qty: Math.max(
+                                  1,
+                                  Math.round(sanitizeNumberInput(e.target.value)) || 1,
+                                ),
+                              })
+                            }
+                            className="tabular-nums w-9 bg-transparent text-center text-sm font-bold text-[#1C211E] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onUpdateCartItem(item.id, { qty: item.qty + 1 })}
+                            aria-label="Increase quantity"
+                            className="flex h-7 w-7 items-center justify-center rounded-md text-[#1C211E] hover:bg-white"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                      <td className="tabular-nums px-3 py-2 text-right text-sm font-extrabold text-[#146356]">
+                        {formatRs(lineAmt)}
+                      </td>
+                      <td className="px-2 py-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => onRemoveCartItem(item.id)}
+                          aria-label={`Remove ${item.name}`}
+                          className="mx-auto flex h-8 w-8 items-center justify-center rounded-lg text-rose-500 transition hover:bg-rose-50 hover:text-rose-700"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Table Bottom Quick-Add Bar */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#E5E2D9] bg-[#FAF9F5] px-3 py-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setQuickOpen(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#D4D1C7] bg-white px-3 text-[11.5px] font-bold text-[#146356] hover:bg-[#E2EFEA]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Item
+            </button>
+            <button
+              type="button"
+              onClick={() => setBulkOpen(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#D4D1C7] bg-white px-3 text-[11.5px] font-bold text-[#146356] hover:bg-[#E2EFEA]"
+            >
+              <ListPlus className="h-3.5 w-3.5" />
+              Add List
+            </button>
+            <button
+              type="button"
+              onClick={() => setOutsideOpen(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 text-[11.5px] font-bold text-amber-900 hover:bg-amber-100"
+            >
+              <Store className="h-3.5 w-3.5" />
+              Outside Item
+            </button>
+            {scrapCategories.length > 0 && onChangeBillScrapItems && (
+              <button
+                type="button"
+                onClick={() => setScrapModalMode('exchange')}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-[11.5px] font-bold text-[#146356] hover:bg-emerald-100"
+              >
+                <Scale className="h-3.5 w-3.5" />
+                + Scrap Kaato
+              </button>
+            )}
+          </div>
+          {cart.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearCart}
+              className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11.5px] font-bold text-rose-600 hover:bg-rose-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Clear Bill
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom Compact Summary & Action Dock (Inspired by BILLTEN, Clean 2-Part Bar) */}
+      <div className="grid shrink-0 grid-cols-12 gap-3 rounded-2xl border border-[#E5E2D9] bg-white p-3 shadow-sm">
+        {/* Left: Discount, Advance/Biyana, Cash Paid & Scrap Info */}
+        <div className="col-span-5 flex flex-col justify-between gap-2">
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="mb-0.5 block text-[10px] font-bold uppercase text-[#6A736E]">
+                Discount (Rs.)
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min="0"
+                value={discount > 0 ? discount : ''}
+                onChange={(e) => handleDiscountChange(e.target.value)}
+                placeholder="0"
+                className="tabular-nums h-9 w-full rounded-xl border border-[#D4D1C7] bg-[#F6F4EE]/70 px-2.5 text-sm font-bold text-[#1C211E] focus:border-[#146356] focus:bg-white focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-0.5 block text-[10px] font-bold uppercase text-[#8E5615]">
+                {isUdhaar ? 'Abhi Diye (Rs.)' : 'Advance / Biyana'}
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min="0"
+                max={netAfterScrap}
+                disabled={netAfterScrap <= 0 || !onChangeAdvancePaid}
+                value={advancePaid !== null && advancePaid > 0 ? advancePaid : ''}
+                placeholder="0"
+                onChange={(e) => {
+                  if (!onChangeAdvancePaid) return
+                  const raw = e.target.value.trim()
+                  if (!raw) {
+                    onChangeAdvancePaid(null)
+                    return
+                  }
+                  const val = Math.max(0, Math.round(sanitizeNumberInput(raw)))
+                  onChangeAdvancePaid(Math.min(netAfterScrap, val))
+                }}
+                className="tabular-nums h-9 w-full rounded-xl border border-[#ECCDA5] bg-[#FAF3E8] px-2.5 text-sm font-bold text-[#1C211E] focus:border-[#C86D24] focus:bg-white focus:outline-none disabled:opacity-50"
+              />
+            </div>
+            <div>
+              <label className="mb-0.5 block text-[10px] font-bold uppercase text-[#6A736E]">
+                Cash Received
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min="0"
+                value={paidInput}
+                onChange={(e) => setPaidInput(e.target.value)}
+                placeholder="0"
+                className="tabular-nums h-9 w-full rounded-xl border border-[#D4D1C7] bg-[#F6F4EE]/70 px-2.5 text-sm font-bold text-[#1C211E] focus:border-[#146356] focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            {billScrapItems.length > 0 ? (
+              <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#B8D2C8] bg-[#E2EFEA]/70 px-2.5 py-1.5">
+                <div className="min-w-0 truncate text-[11px] font-bold text-[#146356]">
+                  Scrap: {billScrapItems.map((s) => `${s.categoryName} ${s.weightKg}kg`).join(', ')} (-{formatRs(scrapCredit)})
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {cashRefundToCustomer > 0 && onChangeCashRefundSource && (
+                    <select
+                      value={cashRefundSource}
+                      onChange={(e) => onChangeCashRefundSource(e.target.value as MoneySource)}
+                      className="h-6 rounded border border-amber-300 bg-amber-50 px-1 text-[10px] font-bold text-amber-950"
+                    >
+                      {MONEY_SOURCES.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setScrapModalMode('exchange')}
+                    className="text-[11px] font-bold text-[#146356] underline"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeBillScrapItems?.([])}
+                    className="text-[11px] font-bold text-rose-600"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            ) : paidInput.trim() && Number(paidInput) > netAfterScrap && !isUdhaar ? (
+              <div className="flex w-full items-center justify-between rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-800">
+                <span>Wapis Change:</span>
+                <span className="tabular-nums">{formatRs(Number(paidInput) - netAfterScrap)}</span>
+              </div>
+            ) : (
+              <div className="text-[11px] font-medium text-[#6A736E]">
+                Tip: Price `0` rakh sakte hain • Grand Total direct editable hai
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right: 6 Colorful Summary Tiles + Action Buttons */}
+        <div className="col-span-7 flex flex-col justify-between gap-2">
+          <div className="grid grid-cols-6 gap-2">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 text-center">
+              <div className="text-[9.5px] font-bold uppercase text-slate-500">Sub Total</div>
+              <div className="tabular-nums text-xs font-black text-slate-900">
+                {formatAmountPlain(subtotal)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-2 py-1.5 text-center">
+              <div className="text-[9.5px] font-bold uppercase text-amber-700">Discount</div>
+              <div className="tabular-nums text-xs font-black text-amber-900">
+                {formatAmountPlain(discount)}
+              </div>
+            </div>
+            <div className="col-span-2 rounded-xl border border-emerald-300 bg-emerald-600 px-2.5 py-1 text-center text-white shadow-xs">
+              <div className="text-[9.5px] font-bold uppercase text-emerald-100">
+                Grand Total (Editable)
+              </div>
+              <div className="flex items-center justify-center gap-0.5">
+                <span className="text-[11px] font-bold text-emerald-100">Rs.</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  aria-label="Custom Grand Total"
+                  value={customTotal !== null ? customTotal : effectiveTotal > 0 ? effectiveTotal : ''}
+                  placeholder="0"
+                  onChange={(e) => handleGrandTotalInput(e.target.value)}
+                  className="tabular-nums w-24 bg-transparent text-center text-sm font-black text-white placeholder:text-emerald-200 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div
+              className={`rounded-xl border px-2 py-1.5 text-center ${
+                remainingBalance > 0
+                  ? 'border-rose-200 bg-rose-50'
+                  : cashRefundToCustomer > 0
+                    ? 'border-amber-300 bg-amber-100'
+                    : 'border-teal-200 bg-teal-50'
+              }`}
+            >
+              <div
+                className={`text-[9.5px] font-bold uppercase ${
+                  remainingBalance > 0
+                    ? 'text-rose-700'
+                    : cashRefundToCustomer > 0
+                      ? 'text-amber-800'
+                      : 'text-teal-700'
+                }`}
+              >
+                {remainingBalance > 0
+                  ? 'Credit / Baqi'
+                  : cashRefundToCustomer > 0
+                    ? 'Cash Wapis'
+                    : 'Scrap Less'}
+              </div>
+              <div
+                className={`tabular-nums text-xs font-black ${
+                  remainingBalance > 0
+                    ? 'text-rose-900'
+                    : cashRefundToCustomer > 0
+                      ? 'text-amber-950'
+                      : 'text-teal-900'
+                }`}
+              >
+                {formatAmountPlain(
+                  remainingBalance > 0
+                    ? remainingBalance
+                    : cashRefundToCustomer > 0
+                      ? cashRefundToCustomer
+                      : scrapCredit,
+                )}
+              </div>
+            </div>
+            <div className="rounded-xl border border-sky-200 bg-sky-50 px-2 py-1.5 text-center">
+              <div className="text-[9.5px] font-bold uppercase text-sky-700">Total Pcs</div>
+              <div className="tabular-nums text-xs font-black text-sky-900">{totalPcs}</div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-4 gap-2">
+            <button
+              type="button"
+              disabled={cart.length === 0}
+              onClick={() => {
+                onPrintLan(activeReceiptNode())
+                setPaidInput('')
+                setEditingNameId(null)
+                setExpandedWarrantyId(null)
+                setPanelTab('bill')
+              }}
+              className={`flex h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold text-white shadow-xs transition active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-300 ${
+                requiresApproval
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-[#146356] hover:bg-[#0F4E44]'
+              }`}
+            >
+              <Printer className="h-4 w-4" />
+              {requiresApproval ? 'Send Approve' : 'Print & Save'}
+            </button>
+            <button
+              type="button"
+              disabled={cart.length === 0}
+              onClick={() => {
+                onSaveBill()
+                setPaidInput('')
+                setEditingNameId(null)
+                setExpandedWarrantyId(null)
+                setPanelTab('bill')
+              }}
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#146356] bg-[#E2EFEA] text-xs font-extrabold text-[#146356] transition hover:bg-[#cfe5dc] disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              Save Only
+            </button>
+            <button
+              type="button"
+              disabled={cart.length === 0 || !canShare}
+              onClick={() => {
+                if (!canShare) return
+                setPanelTab('receipt')
+                setTimeout(() => onShareReceipt(desktopReceiptRef.current), 140)
+              }}
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#FBEAD6] text-xs font-extrabold text-[#1C211E] ring-1 ring-[#ECCDA5] transition hover:bg-[#F5DDC0] disabled:opacity-50"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              Share
+            </button>
+            <button
+              type="button"
+              disabled={cart.length === 0}
+              onClick={() => {
+                onHoldBill()
+                setPaidInput('')
+                setEditingNameId(null)
+                setExpandedWarrantyId(null)
+                setPanelTab('bill')
+              }}
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#ECCDA5] bg-[#FAF3E8] text-xs font-extrabold text-[#8E5615] transition hover:bg-[#FBEAD6] disabled:opacity-50"
+            >
+              <PauseCircle className="h-3.5 w-3.5" />
+              Hold
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Receipt Preview Modal for Desktop Invoice View */}
+      {panelTab === 'receipt' && (
+        <div
+          className="fixed inset-0 z-[80] hidden items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[2px] lg:flex"
+          onClick={() => setPanelTab('bill')}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-[#F6F4EE] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#E5E2D9] bg-white px-4 py-3">
+              <h3 className="text-sm font-extrabold text-[#1C211E]">Thermal Receipt Preview</h3>
+              <button
+                type="button"
+                onClick={() => setPanelTab('bill')}
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <ThermalReceipt
+                ref={desktopReceiptRef}
+                id="desktop-thermal-preview"
+                receipt={liveReceipt}
+                settings={settings}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2 border-t border-[#E5E2D9] bg-white p-3">
+              <button
+                type="button"
+                disabled={cart.length === 0}
+                onClick={() => {
+                  onPrintLan(desktopReceiptRef.current)
+                  setPaidInput('')
+                  setPanelTab('bill')
+                }}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#146356] text-xs font-extrabold text-white"
+              >
+                <Printer className="h-4 w-4" />
+                {requiresApproval ? 'Send to Approve' : 'Print Receipt'}
+              </button>
+              <button
+                type="button"
+                disabled={cart.length === 0 || !canShare}
+                onClick={() => onShareReceipt(desktopReceiptRef.current)}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#FBEAD6] text-xs font-extrabold text-[#1C211E] ring-1 ring-[#ECCDA5]"
+              >
+                <Share2 className="h-4 w-4" />
+                Share
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+
   return (
-    <div className="mx-auto w-full max-w-7xl lg:grid lg:h-[calc(100vh-64px)] lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-5 lg:px-5 lg:py-4 xl:grid-cols-[minmax(0,1fr)_430px]">
-      {/* Left Column: Catalog matching Screenshot 4 */}
-      <div className="flex min-h-0 min-w-0 flex-col px-4 pt-3 pb-36 lg:p-0">
+    <div
+      className={
+        desktopLayout === 'invoice'
+          ? 'mx-auto w-full max-w-[1440px] lg:flex lg:h-[calc(100vh-64px)] lg:flex-col lg:px-4 lg:py-3'
+          : 'mx-auto w-full max-w-7xl lg:grid lg:h-[calc(100vh-64px)] lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-5 lg:px-5 lg:py-4 xl:grid-cols-[minmax(0,1fr)_430px]'
+      }
+    >
+      {desktopLayout === 'invoice' && renderDesktopInvoiceWorkspace()}
+
+      {/* Left Column: Catalog (Always shown on Mobile; shown on Desktop when Cards View is active) */}
+      <div
+        className={`min-h-0 min-w-0 flex-col px-4 pt-3 pb-36 lg:p-0 ${
+          desktopLayout === 'invoice' ? 'flex lg:hidden' : 'flex'
+        }`}
+      >
         {/* Staff Personal Commission, 150k Target & My History (ONLY their own stats!) */}
         {isStaff && staffEarnings && (
           <div className="mb-3 rounded-2xl border border-[#C5DDD4] bg-[#E2EFEA]/85 p-3">
@@ -1293,6 +2469,16 @@ export function RegisterTab({
               >
                 <List className="h-4 w-4" />
               </button>
+              <button
+                type="button"
+                onClick={() => switchDesktopLayout('invoice')}
+                title="Switch to Sale Invoice Table View"
+                aria-label="Invoice table view"
+                className="ml-1 hidden h-9 items-center gap-1 rounded-full bg-[#146356] px-3 text-[11px] font-extrabold text-white transition hover:bg-[#0F4E44] lg:flex"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                Invoice
+              </button>
             </div>
           </div>
 
@@ -1433,8 +2619,12 @@ export function RegisterTab({
         </div>
       </div>
 
-      {/* Right Column (Desktop / Tablet POS Terminal) */}
-      <aside className="hidden min-h-0 min-w-0 flex-col overflow-hidden rounded-3xl border border-[#E5E2D9] bg-[#F6F4EE] shadow-sm lg:flex">
+      {/* Right Column (Desktop / Tablet POS Terminal — shown in Cards View only) */}
+      <aside
+        className={`hidden min-h-0 min-w-0 flex-col overflow-hidden rounded-3xl border border-[#E5E2D9] bg-[#F6F4EE] shadow-sm ${
+          desktopLayout === 'cards' ? 'lg:flex' : ''
+        }`}
+      >
         {renderBillAndReceiptBody(false)}
       </aside>
 

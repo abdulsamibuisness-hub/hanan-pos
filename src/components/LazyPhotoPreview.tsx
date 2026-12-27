@@ -1,5 +1,5 @@
 import { Image as ImageIcon, Loader2, X } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { loadItemPhotoLazy } from '../lib/photoStore'
 
@@ -11,6 +11,12 @@ interface LazyPhotoPreviewProps {
   size?: 'xs' | 'sm'
 }
 
+interface HoverBoxStyle {
+  top?: number
+  bottom?: number
+  left: number
+}
+
 function canUseHover(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
   return window.matchMedia('(hover: hover) and (pointer: fine)').matches
@@ -18,9 +24,11 @@ function canUseHover(): boolean {
 
 /**
  * Keeps billing & catalog screens text-only and super fast.
- * - On PC (fine pointer + hover): shows hover popup ONLY.
- * - On Mobile (touch): hover is completely disabled; opens via createPortal ONLY on explicit tap.
- *   Close (X) and backdrop stopPropagation + preventDefault so a single tap cleanly closes with zero loop.
+ * - On PC (fine pointer + hover): renders hover popup via fixed document.body portal
+ *   with automatic top/bottom flipping so it is NEVER clipped by scroll containers.
+ * - On Mobile (touch): hover is completely disabled; opens centered modal via createPortal
+ *   ONLY on explicit tap. Close (X) and backdrop stopPropagation + preventDefault so a
+ *   single tap cleanly closes with zero loop.
  */
 export function LazyPhotoPreview({
   itemId,
@@ -32,13 +40,26 @@ export function LazyPhotoPreview({
   const [src, setSrc] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [openModal, setOpenModal] = useState(false)
-  const [hovering, setHovering] = useState(false)
+  const [hoverPos, setHoverPos] = useState<HoverBoxStyle | null>(null)
   const [missing, setMissing] = useState(false)
+  const triggerRef = useRef<HTMLSpanElement>(null)
+
+  useEffect(() => {
+    if (!hoverPos) return
+    const hide = () => setHoverPos(null)
+    window.addEventListener('scroll', hide, true)
+    window.addEventListener('resize', hide)
+    return () => {
+      window.removeEventListener('scroll', hide, true)
+      window.removeEventListener('resize', hide)
+    }
+  }, [hoverPos])
 
   if (!hasPhoto) return null
 
-  const ensureLoaded = async () => {
-    if (src || loading || missing) return
+  const ensureLoaded = async (forceRetry = false) => {
+    if (src || loading || (missing && !forceRetry)) return
+    if (forceRetry) setMissing(false)
     setLoading(true)
     try {
       const url = await loadItemPhotoLazy(itemId, allowCloud)
@@ -49,19 +70,38 @@ export function LazyPhotoPreview({
     }
   }
 
+  const computeHoverStyle = (): HoverBoxStyle | null => {
+    const el = triggerRef.current
+    if (!el || typeof window === 'undefined') return null
+    const rect = el.getBoundingClientRect()
+    const popupWidth = 176
+    const popupHeight = 196
+    const margin = 12
+    const left = Math.max(
+      margin,
+      Math.min(window.innerWidth - popupWidth - margin, rect.left + rect.width / 2 - popupWidth / 2),
+    )
+    // Flip below if not enough vertical room above (e.g., top row under sticky header)
+    const spaceAbove = rect.top
+    if (spaceAbove < popupHeight + 16) {
+      return { top: Math.min(window.innerHeight - popupHeight - margin, rect.bottom + 8), left }
+    }
+    return { bottom: Math.max(margin, window.innerHeight - rect.top + 8), left }
+  }
+
   const handleOpenTap = (e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    setHovering(false)
+    setHoverPos(null)
     setOpenModal(true)
-    void ensureLoaded()
+    void ensureLoaded(true)
   }
 
   const handleCloseModal = (e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault()
     e.stopPropagation()
     setOpenModal(false)
-    setHovering(false)
+    setHoverPos(null)
   }
 
   const btnCls =
@@ -71,15 +111,16 @@ export function LazyPhotoPreview({
 
   return (
     <span
+      ref={triggerRef}
       className="relative inline-flex shrink-0 items-center"
       onMouseEnter={() => {
         if (!canUseHover() || openModal) return
-        setHovering(true)
+        setHoverPos(computeHoverStyle())
         void ensureLoaded()
       }}
       onMouseLeave={() => {
         if (!canUseHover()) return
-        setHovering(false)
+        setHoverPos(null)
       }}
       onClick={(e) => {
         e.stopPropagation()
@@ -95,23 +136,39 @@ export function LazyPhotoPreview({
         <ImageIcon className={size === 'xs' ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
       </button>
 
-      {/* Desktop Hover Preview Popup (strictly disabled on touch/mobile!) */}
-      {hovering && !openModal && canUseHover() && (
-        <div className="pointer-events-none absolute bottom-full left-1/2 z-40 mb-2 hidden w-40 -translate-x-1/2 overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl lg:block">
-          <div className="flex h-36 w-full items-center justify-center overflow-hidden rounded-xl bg-slate-50">
-            {loading ? (
-              <Loader2 className="h-5 w-5 animate-spin text-[#146356]" />
-            ) : src ? (
-              <img src={src} alt={itemName} className="h-full w-full object-contain" />
-            ) : (
-              <span className="text-[10px] text-slate-400">No photo cached</span>
-            )}
-          </div>
-          <div className="mt-1 truncate px-1 text-center text-[10px] font-bold text-slate-700">
-            {itemName}
-          </div>
-        </div>
-      )}
+      {/* Desktop Hover Preview Popup via fixed Portal — NEVER clipped by overflow or sticky headers */}
+      {hoverPos &&
+        !openModal &&
+        canUseHover() &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            style={{
+              position: 'fixed',
+              left: `${hoverPos.left}px`,
+              top: hoverPos.top !== undefined ? `${hoverPos.top}px` : undefined,
+              bottom: hoverPos.bottom !== undefined ? `${hoverPos.bottom}px` : undefined,
+              width: '176px',
+            }}
+            className="pointer-events-none z-[110] overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl"
+          >
+            <div className="flex h-36 w-full items-center justify-center overflow-hidden rounded-xl bg-slate-50">
+              {loading ? (
+                <Loader2 className="h-5 w-5 animate-spin text-[#146356]" />
+              ) : src ? (
+                <img src={src} alt={itemName} className="h-full w-full object-contain" />
+              ) : (
+                <span className="px-2 text-center text-[10px] font-medium text-slate-400">
+                  Photo not cached
+                </span>
+              )}
+            </div>
+            <div className="mt-1 truncate px-1 text-center text-[10.5px] font-bold text-slate-700">
+              {itemName}
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* Full Modal via Portal — escapes parent tile click/hover completely so X closes on 1 tap */}
       {openModal &&
@@ -121,7 +178,7 @@ export function LazyPhotoPreview({
             role="dialog"
             aria-modal="true"
             aria-label={`Photo preview for ${itemName}`}
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-[2px]"
             onClick={handleCloseModal}
           >
             <div
@@ -151,7 +208,12 @@ export function LazyPhotoPreview({
                     className="max-h-full max-w-full rounded-xl object-contain"
                   />
                 ) : (
-                  <span className="text-xs font-medium text-slate-400">Photo not available</span>
+                  <div className="space-y-1 text-center">
+                    <p className="text-xs font-bold text-slate-500">Photo available nahi</p>
+                    <p className="text-[10.5px] text-slate-400">
+                      Internet check karein ya Items se dubara save karein
+                    </p>
+                  </div>
                 )}
               </div>
             </div>
