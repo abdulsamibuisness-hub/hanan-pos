@@ -1166,27 +1166,44 @@ export function RegisterTab({
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setInvoiceSearchOpen(true)
-      setHighlightIdx((prev) =>
-        invoiceDropdownItems.length === 0 ? 0 : (prev + 1) % invoiceDropdownItems.length,
-      )
+      const len = filteredCatalog.slice(0, 12).length
+      if (len === 0) return
+      const next = invoiceSearchOpen ? (highlightIdx + 1) % len : 0
+      setHighlightIdx(next)
+      setTimeout(() => {
+        const el = invoiceSearchWrapRef.current?.querySelector(`[data-opt-idx="${next}"]`)
+        el?.scrollIntoView({ block: 'nearest' })
+      }, 0)
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setInvoiceSearchOpen(true)
-      setHighlightIdx((prev) =>
-        invoiceDropdownItems.length === 0
-          ? 0
-          : (prev - 1 + invoiceDropdownItems.length) % invoiceDropdownItems.length,
-      )
+      const len = filteredCatalog.slice(0, 12).length
+      if (len === 0) return
+      const next = invoiceSearchOpen ? (highlightIdx - 1 + len) % len : len - 1
+      setHighlightIdx(next)
+      setTimeout(() => {
+        const el = invoiceSearchWrapRef.current?.querySelector(`[data-opt-idx="${next}"]`)
+        el?.scrollIntoView({ block: 'nearest' })
+      }, 0)
     } else if (e.key === 'Escape') {
       setInvoiceSearchOpen(false)
     } else if (e.key === 'Enter') {
       const q = search.trim().toLowerCase()
-      if (!q) return
+      const list = filteredCatalog.slice(0, 12)
+      if (!q) {
+        if (invoiceSearchOpen && list.length > 0) {
+          e.preventDefault()
+          const safeIdx = Math.min(Math.max(0, highlightIdx), list.length - 1)
+          handleSelectInvoiceItem(list[safeIdx])
+        }
+        return
+      }
       e.preventDefault()
       const exactBarcode = activeCatalog.find(
         (i) => (i.barcode || '').toLowerCase() === q || (i.sku || '').toLowerCase() === q,
       )
-      const pick = exactBarcode || invoiceDropdownItems[highlightIdx] || filteredCatalog[0]
+      const safeIdx = list.length > 0 ? Math.min(Math.max(0, highlightIdx), list.length - 1) : 0
+      const pick = exactBarcode || list[safeIdx] || filteredCatalog[0]
       if (pick) {
         handleSelectInvoiceItem(pick)
       } else {
@@ -1463,13 +1480,14 @@ export function RegisterTab({
             </div>
 
             {invoiceSearchOpen && (
-              <div className="absolute inset-x-0 top-full z-40 mt-1.5 max-h-72 overflow-y-auto rounded-2xl border border-[#D4D1C7] bg-white p-1.5 shadow-2xl">
+              <div className="absolute inset-x-0 top-full z-50 mt-1.5 max-h-72 overflow-y-auto rounded-2xl border border-[#D4D1C7] bg-white p-1.5 shadow-2xl">
                 {invoiceDropdownItems.length === 0 ? (
                   <div className="flex items-center justify-between gap-2 px-3 py-3 text-xs text-slate-500">
                     <span>&quot;{search}&quot; nahi mila.</span>
                     <button
                       type="button"
-                      onClick={() => {
+                      onMouseDown={(e) => {
+                        e.preventDefault()
                         setInvoiceSearchOpen(false)
                         setQuickOpen(true)
                       }}
@@ -1486,12 +1504,17 @@ export function RegisterTab({
                     return (
                       <div
                         key={item.id}
+                        data-opt-idx={idx}
                         role="option"
                         aria-selected={active}
                         onMouseEnter={() => setHighlightIdx(idx)}
-                        onClick={() => handleSelectInvoiceItem(item)}
+                        onMouseDown={(e) => {
+                          if ((e.target as HTMLElement).closest('button')) return
+                          e.preventDefault()
+                          handleSelectInvoiceItem(item)
+                        }}
                         className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition ${
-                          active ? 'bg-[#E2EFEA]' : 'hover:bg-[#F6F4EE]'
+                          active ? 'bg-[#E2EFEA] ring-1 ring-[#146356]/30' : 'hover:bg-[#F6F4EE]'
                         }`}
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-2">
