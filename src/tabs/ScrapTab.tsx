@@ -169,7 +169,14 @@ export function ScrapTab({
           kataNote: '',
           isExtra: false,
         }))
-      return missing.length > 0 ? [...prev, ...missing] : prev
+      const rateMap = new Map(categories.map((c) => [c.id, c.currentRatePerKg]))
+      const updatedExisting = prev.map((row) => {
+        if ((Number(row.grossKg) || 0) > 0) return row
+        const latestRate = draftRates[row.categoryId] ?? rateMap.get(row.categoryId)
+        if (latestRate === undefined || latestRate === row.ratePerKg) return row
+        return { ...row, ratePerKg: latestRate }
+      })
+      return missing.length > 0 ? [...updatedExisting, ...missing] : updatedExisting
     })
   }, [categories]) // eslint-disable-line react-hooks/exhaustive-deps
 

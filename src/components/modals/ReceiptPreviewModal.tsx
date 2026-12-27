@@ -1,4 +1,4 @@
-import { CheckCircle2, Download, MessageCircle, Printer, Share2, Trash2, X } from 'lucide-react'
+import { CheckCircle2, Download, MessageCircle, Pencil, Printer, Share2, Trash2, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { buildEscPosReceipt, downloadEscPosFile } from '../../lib/escpos'
 import { ACCOUNT_CHANNELS } from '../../lib/financeHelpers'
@@ -15,6 +15,7 @@ interface ReceiptPreviewModalProps {
   onClose: () => void
   onReprint: (receipt: Receipt) => void
   onApproveAndPrint?: (receipt: Receipt) => void
+  onEdit?: (receipt: Receipt) => void
   onSettleBalance?: (receipt: Receipt, method: PaymentMethod, splitEntries?: PaymentEntry[]) => void
   onReshare: (receipt: Receipt, node: HTMLElement | null) => void
   onDelete?: (id: string) => void
@@ -27,6 +28,7 @@ export function ReceiptPreviewModal({
   onClose,
   onReprint,
   onApproveAndPrint,
+  onEdit,
   onSettleBalance,
   onReshare,
   onDelete,
@@ -267,21 +269,35 @@ export function ReceiptPreviewModal({
             </button>
           </div>
           <div className="flex items-center gap-2">
+            {isOwner && onEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  onEdit(receipt)
+                  onClose()
+                }}
+                className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-extrabold text-amber-950 transition hover:bg-amber-100"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit Sale
+              </button>
+            )}
             <button
               type="button"
               onClick={() => openWhatsAppShareText(receipt, settings)}
               className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
             >
               <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
-              WhatsApp Text
+              WhatsApp
             </button>
             <button
               type="button"
               onClick={handleDownloadEscPos}
-              className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+              aria-label="Download ESC/POS binary"
             >
               <Download className="h-3.5 w-3.5 text-slate-600" />
-              ESC/POS .bin
+              .bin
             </button>
             {onDelete && (
               <button
@@ -291,7 +307,7 @@ export function ReceiptPreviewModal({
                   onClose()
                 }}
                 aria-label="Delete receipt"
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 transition hover:bg-rose-100"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 transition hover:bg-rose-100"
               >
                 <Trash2 className="h-4 w-4" />
               </button>

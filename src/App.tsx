@@ -25,6 +25,7 @@ import type { OutsideItemPayload } from './components/modals/OutsideItemModal'
 import { OwnerPinModal, type VerifiedOwner } from './components/modals/OwnerPinModal'
 import { PinLockModal } from './components/modals/PinLockModal'
 import { PrintQueueModal } from './components/modals/PrintQueueModal'
+import { EditReceiptModal } from './components/modals/EditReceiptModal'
 import { ReceiptPreviewModal } from './components/modals/ReceiptPreviewModal'
 import { ThermalReceipt } from './components/ThermalReceipt'
 import { Toast, type ToastMessage } from './components/Toast'
@@ -37,6 +38,7 @@ import {
   normalizeStaffPermissions,
   resolveUserShopRole,
   restoreCloudReceipt,
+  restoreCloudScrapIntake,
   saveCloudShopConfig,
   saveCloudShopLogo,
   saveCloudScrapCategory,
@@ -302,6 +304,7 @@ export function App() {
   const rasterNodeRef = useRef<HTMLDivElement | null>(null)
   const [soundEnabled, setSoundEnabled] = useState(true)
   const [approvalPreviewReceipt, setApprovalPreviewReceipt] = useState<Receipt | null>(null)
+  const [editingReceipt, setEditingReceipt] = useState<Receipt | null>(null)
   const [printerStatus, setPrinterStatus] = useState<PrinterStatus>({
     state: Capacitor.isNativePlatform() ? 'checking' : 'web-only',
   })
@@ -2563,12 +2566,166 @@ export function App() {
   const handleRestoreReceipt = useCallback(
     (id: string) => {
       setReceipts((prev) => prev.map((r) => (r.id === id ? { ...r, deletedAt: null } : r)))
+      const exId = `si_ex_${id}`
+      setScrapIntakes((prev) =>
+        prev.map((si) => (si.id === exId ? { ...si, deletedAt: null } : si)),
+      )
       if (userRef.current && roleRef.current === 'owner') {
         void restoreCloudReceipt(id).catch(() => {})
+        void restoreCloudScrapIntake(exId).catch(() => {})
       }
-      showToast('Bill restored from Trash!', 'success')
+      showToast('Bill & scrap restored from Trash!', 'success')
     },
     [showToast],
+  )
+
+  const handleRequestEditReceipt = useCallback(
+    (receipt: Receipt) => {
+      if (roleRef.current !== 'owner') {
+        showToast('Only the Owner can edit receipts.', 'info')
+        return
+      }
+      const dk = getPktDateKey(receipt.createdAt)
+      const isLocked = dayLocks.some((d) => d.dateKey === dk && d.locked)
+      if (isLocked) {
+        setOwnerPinPrompt({
+          title: 'Day Locked — Edit Sale',
+          subtitle: `${dk} locked hai. ${receipt.invoiceNumber} edit karne ke liye 4-digit Owner PIN dalein.`,
+          onConfirm: () => {
+            setOwnerPinPrompt(null)
+            setEditingReceipt(receipt)
+          },
+        })
+        return
+      }
+      setEditingReceipt(receipt)
+    },
+    [dayLocks, showToast],
+  )
+
+  const handleSaveEditedReceipt = useCallback(
+    (updated: Receipt) => {
+      const original = receipts.find((r) => r.id === updated.id)
+      if (!original) {
+        setEditingReceipt(null)
+        return
+      }
+
+      // 1. Update receipt locally + in Firestore (preserving immutable id, createdByUid, createdAt, invoiceNumber)
+      setReceipts((prev) => prev.map((r) => (r.id === updated.id ? updated : r)))
+      if (userRef.current && roleRef.current === 'owner') {
+        const originalUid = original.createdByUid || userRef.current.uid
+        void createCloudReceipt(updated, originalUid).catch((err) => {
+          showToast(
+            `Edit receipt cloud error: ${err instanceof Error ? err.message : 'Check connection'}`,
+            'error',
+          )
+        })
+      }
+
+      // 2. Adjust Main Shop stock delta cleanly for tracked catalog items
+      const oldQtyById = new Map<string, number>()
+      for (const it of original.items) {
+        if (it.isOutsideItem || !it.itemId) continue
+        oldQtyById.set(it.itemId, (oldQtyById.get(it.itemId) ?? 0) + it.qty)
+      }
+      const newQtyById = new Map<string, number>()
+      for (const it of updated.items) {
+        if (it.isOutsideItem || !it.itemId) continue
+        newQtyById.set(it.itemId, (newQtyById.get(it.itemId) ?? 0) + it.qty)
+      }
+      const affectedIds = new Set([...oldQtyById.keys(), ...newQtyById.keys()])
+      const stockDeltas = new Map<string, number>()
+      for (const itemId of affectedIds) {
+        const delta = (oldQtyById.get(itemId) ?? 0) - (newQtyById.get(itemId) ?? 0)
+        if (delta !== 0) stockDeltas.set(itemId, delta)
+      }
+      if (stockDeltas.size > 0) {
+        const nextCatalog = catalogRef.current.map((catItem) => {
+          const delta = stockDeltas.get(catItem.id)
+          if (!delta || !catItem.stockByLocation) return catItem
+          const patched: CatalogItem = {
+            ...catItem,
+            stockByLocation: {
+              ...catItem.stockByLocation,
+              main: Math.max(0, (catItem.stockByLocation.main || 0) + delta),
+            },
+            updatedAt: Date.now(),
+          }
+          if (userRef.current && roleRef.current === 'owner') {
+            void updateDoc(doc(db, 'items', catItem.id), {
+              stockByLocation: patched.stockByLocation,
+              updatedAt: patched.updatedAt,
+            }).catch(() => {})
+          }
+          return patched
+        })
+        catalogRef.current = nextCatalog
+        setCatalog(nextCatalog)
+      }
+
+      // 3. Immediately sync linked Scrap Exchange intake (si_ex_${updated.id}) — preserves original createdAt!
+      const exId = `si_ex_${updated.id}`
+      const existingIntake = scrapIntakes.find((si) => si.id === exId)
+      const nextScrapLines = updated.scrapItems || []
+      if (nextScrapLines.length > 0 && updated.status !== 'Pending Approval' && updated.status !== 'Rejected') {
+        const totalWeightKg = Number(
+          nextScrapLines.reduce((s, l) => s + (Number(String(l.weightKg).replace(/,/g, '')) || 0), 0).toFixed(3),
+        )
+        const totalAmount = nextScrapLines.reduce(
+          (s, l) => s + (Math.round(Number(String(l.amount).replace(/,/g, ''))) || 0),
+          0,
+        )
+        const nextIntake: ScrapIntakeRecord = {
+          id: exId,
+          dateKey: existingIntake?.dateKey || getPktDateKey(updated.createdAt),
+          kind: 'exchange',
+          receiptId: updated.id,
+          invoiceNumber: updated.invoiceNumber,
+          lines: nextScrapLines,
+          totalWeightKg,
+          totalAmount,
+          customerName: updated.customerName,
+          handledBy: updated.salesman || existingIntake?.handledBy || userRef.current?.displayName || 'Owner',
+          createdAt: existingIntake?.createdAt || updated.approvedAt || updated.createdAt || Date.now(),
+          deletedAt: null,
+        }
+        setScrapIntakes((prev) =>
+          prev.some((x) => x.id === exId)
+            ? prev.map((x) => (x.id === exId ? nextIntake : x))
+            : [nextIntake, ...prev],
+        )
+        if (userRef.current && roleRef.current === 'owner') {
+          void saveCloudScrapIntake(nextIntake).catch((err) => {
+            showToast(
+              `Scrap update sync error: ${err instanceof Error ? err.message : 'Check permissions'}`,
+              'error',
+            )
+          })
+        }
+      } else if (existingIntake && !existingIntake.deletedAt) {
+        const delAt = Date.now()
+        setScrapIntakes((prev) => prev.map((si) => (si.id === exId ? { ...si, deletedAt: delAt } : si)))
+        if (userRef.current && roleRef.current === 'owner') {
+          void softDeleteCloudScrapIntake(exId).catch((err) => {
+            showToast(
+              `Scrap remove sync error: ${err instanceof Error ? err.message : 'Check permissions'}`,
+              'error',
+            )
+          })
+        }
+      }
+
+      logActivity(
+        'Bill Edit',
+        `${updated.invoiceNumber}: Rs.${original.total} -> Rs.${updated.total} | Scrap Rs.${original.scrapCredit || 0} -> Rs.${updated.scrapCredit || 0}`,
+        userRef.current?.displayName || 'Owner',
+        updated.invoiceNumber,
+      )
+      setEditingReceipt(null)
+      showToast(`Bill ${updated.invoiceNumber} update ho gaya! (Stock & Scrap synced)`, 'success')
+    },
+    [receipts, scrapIntakes, logActivity, showToast],
   )
 
   // Catalog Actions (Owner or staff granted specific catalog permissions)
@@ -4314,6 +4471,7 @@ export function App() {
             onOpenApprovals={isOwnerCloud ? () => setApprovalsOpen(true) : undefined}
             onReprint={handleReprint}
             onApproveAndPrint={isOwnerCloud ? (r) => void handleApproveAndPrint(r) : undefined}
+            onEditReceipt={isOwnerCloud ? handleRequestEditReceipt : undefined}
             onReshare={handleReshare}
             onDeleteReceipt={isOwnerCloud ? handleDeleteReceipt : undefined}
             onSettleBalance={isOwnerCloud ? handleSettleReceiptBalance : undefined}
@@ -4739,6 +4897,7 @@ export function App() {
         isOwner={isOwnerCloud}
         onClose={() => setApprovalPreviewReceipt(null)}
         onApproveAndPrint={isOwnerCloud ? (r) => void handleApproveAndPrint(r) : undefined}
+        onEdit={isOwnerCloud ? handleRequestEditReceipt : undefined}
         onSettleBalance={isOwnerCloud ? handleSettleReceiptBalance : undefined}
         onReprint={(r) => {
           if (Capacitor.isNativePlatform()) {
@@ -4749,6 +4908,17 @@ export function App() {
         }}
         onReshare={handleReshare}
         onDelete={isOwnerCloud ? handleDeleteReceipt : undefined}
+      />
+
+      {/* Edit Sale / Edit Receipt Modal (Owner Only — syncs items, stock & scrap immediately) */}
+      <EditReceiptModal
+        receipt={editingReceipt}
+        catalog={catalog}
+        scrapCategories={scrapCategories}
+        settings={settings}
+        onClose={() => setEditingReceipt(null)}
+        onSave={handleSaveEditedReceipt}
+        onToast={showToast}
       />
 
       {/* Hidden ThermalReceipt kept inside viewport behind opaque bg so Android WebView always paints it */}

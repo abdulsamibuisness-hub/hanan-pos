@@ -695,6 +695,12 @@ export async function softDeleteCloudScrapIntake(intakeId: string): Promise<void
   })
 }
 
+export async function restoreCloudScrapIntake(intakeId: string): Promise<void> {
+  await updateDoc(doc(db, 'scrap_intakes', intakeId), {
+    deletedAt: null,
+  })
+}
+
 export async function saveCloudScrapSale(sale: Record<string, unknown> & { id: string }): Promise<void> {
   await setDoc(doc(db, 'scrap_sales', sale.id), cleanUndefined(sale))
 }

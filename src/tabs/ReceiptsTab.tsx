@@ -39,6 +39,7 @@ interface ReceiptsTabProps {
   onOpenApprovals?: () => void
   onReprint: (receipt: Receipt) => void
   onApproveAndPrint?: (receipt: Receipt) => void
+  onEditReceipt?: (receipt: Receipt) => void
   onSettleBalance?: (receipt: Receipt, method: PaymentMethod) => void
   onReshare: (receipt: Receipt, node: HTMLElement | null) => void
   onDeleteReceipt?: (id: string) => void
@@ -60,6 +61,7 @@ export function ReceiptsTab({
   onOpenApprovals,
   onReprint,
   onApproveAndPrint,
+  onEditReceipt,
   onSettleBalance,
   onReshare,
   onDeleteReceipt,
@@ -548,6 +550,7 @@ export function ReceiptsTab({
         onClose={() => setSelectedId(null)}
         onReprint={onReprint}
         onApproveAndPrint={onApproveAndPrint}
+        onEdit={onEditReceipt}
         onSettleBalance={onSettleBalance}
         onReshare={onReshare}
         onDelete={onDeleteReceipt}
