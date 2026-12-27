@@ -311,6 +311,7 @@ export function App() {
   const [editingReceipt, setEditingReceipt] = useState<Receipt | null>(null)
   const [quickExpenseOpen, setQuickExpenseOpen] = useState(false)
   const [quickExpenseCategory, setQuickExpenseCategory] = useState<ExpenseCategory>('Chai')
+  const [registerFocusTick, setRegisterFocusTick] = useState(0)
   const [printerStatus, setPrinterStatus] = useState<PrinterStatus>({
     state: Capacitor.isNativePlatform() ? 'checking' : 'web-only',
   })
@@ -4306,6 +4307,7 @@ export function App() {
       if (e.key === 'F1') {
         e.preventDefault()
         handleNavigateTab('register')
+        setRegisterFocusTick((n) => n + 1)
       } else if (e.key === 'F2' && isOwnerCloud) {
         e.preventDefault()
         setQuickExpenseCategory('Chai')
@@ -4374,20 +4376,21 @@ export function App() {
               alt="Hanan Crockery Centre"
               className="hidden h-9 w-9 shrink-0 rounded-xl border border-[#E5E2D9] bg-white object-contain p-0.5 shadow-2xs sm:block"
             />
-            <div className="min-w-0">
+            <div className="min-w-0 overflow-hidden">
               <h1 className="truncate text-sm font-extrabold leading-tight tracking-tight text-[#1C211E] sm:text-[15px]">
                 {settings.shortName}
               </h1>
-              <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-[#5A625D]">
+              <div className="flex min-w-0 items-center gap-1 text-[10.5px] font-medium text-[#5A625D]">
                 <span className="truncate font-mono">{nextInvoiceNumber}</span>
-                <span>•</span>
+                <span className="shrink-0">•</span>
                 <button
                   type="button"
                   onClick={() => setActiveTab('settings')}
-                  className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#146356]"
+                  className="inline-flex min-w-0 shrink-0 items-center gap-1 font-semibold text-[#146356]"
                 >
-                  <Cloud className="h-2.5 w-2.5" />
-                  {isOwnerCloud ? 'Synced (Owner)' : 'Synced (Staff)'}
+                  <Cloud className="h-2.5 w-2.5 shrink-0" />
+                  <span className="hidden sm:inline">Synced</span>
+                  <span>{isOwnerCloud ? '(Owner)' : '(Staff)'}</span>
                 </button>
               </div>
             </div>
@@ -4420,22 +4423,25 @@ export function App() {
             })}
           </nav>
 
-          {/* Right Header Actions: Quick Sale (F1) + Expense (F2) + Install PWA + Chai Slip + Requests + Approve + Printer + Queue */}
+          {/* Right Header Actions: Quick Sale (F1) + Expense (F2) [Desktop only] + Install PWA + Chai Slip + Requests + Approve + Printer + Queue */}
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={() => handleNavigateTab('register')}
+              onClick={() => {
+                handleNavigateTab('register')
+                setRegisterFocusTick((n) => n + 1)
+              }}
               aria-label="Go to Sale / Billing (F1)"
-              title="Sale / Billing (F1)"
-              className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-extrabold shadow-xs transition active:scale-95 ${
+              title="Sale / Billing (F1) — Focus Search & Scan"
+              className={`hidden h-9 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-extrabold shadow-xs transition active:scale-95 lg:flex ${
                 activeTab === 'register'
                   ? 'border-[#0F4E44] bg-[#0F4E44] text-white ring-2 ring-[#146356]/30'
                   : 'border-[#146356] bg-[#146356] text-white hover:bg-[#0F4E44]'
               }`}
             >
               <ShoppingCart className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sale</span>
-              <kbd className="hidden rounded bg-white/20 px-1 py-0.5 text-[9px] font-bold tracking-wide text-white lg:inline">
+              <span>Sale</span>
+              <kbd className="rounded bg-white/20 px-1 py-0.5 text-[9px] font-bold tracking-wide text-white">
                 F1
               </kbd>
             </button>
@@ -4449,11 +4455,11 @@ export function App() {
                 }}
                 aria-label="Add Quick Expense (F2)"
                 title="Quick Expense / Kharcha (F2)"
-                className="flex h-9 items-center gap-1.5 rounded-xl border border-rose-600 bg-rose-600 px-2.5 text-[11px] font-extrabold text-white shadow-xs transition hover:bg-rose-700 active:scale-95"
+                className="hidden h-9 items-center gap-1.5 rounded-xl border border-rose-600 bg-rose-600 px-2.5 text-[11px] font-extrabold text-white shadow-xs transition hover:bg-rose-700 active:scale-95 lg:flex"
               >
                 <Wallet className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Expense</span>
-                <kbd className="hidden rounded bg-white/20 px-1 py-0.5 text-[9px] font-bold tracking-wide text-white lg:inline">
+                <span>Expense</span>
+                <kbd className="rounded bg-white/20 px-1 py-0.5 text-[9px] font-bold tracking-wide text-white">
                   F2
                 </kbd>
               </button>
@@ -4610,6 +4616,7 @@ export function App() {
             requiresApproval={staffNeedsApproval}
             isStaff={isStaff}
             allowCloudPhoto={isCloudMember}
+            focusSearchSignal={registerFocusTick}
             staffEarnings={staffEarnings}
             settings={settings}
             onAddCatalogItem={handleAddCatalogItem}

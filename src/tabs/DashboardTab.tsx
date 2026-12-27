@@ -526,158 +526,170 @@ export function DashboardTab({
         </div>
       </div>
 
-      {/* ===== 2. ROW 1 — COLORFUL 8-TILE KPI COMMAND GRID (SCREENSHOT-INSPIRED) ===== */}
+      {/* ===== 2. ROW 1 — COLORFUL 8-TILE KPI COMMAND GRID (FULL NUMBERS, ZERO TRUNCATION) ===== */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
         <button
           type="button"
           onClick={() => onNavigateTab('receipts')}
-          className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-600 p-3.5 text-left text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98]"
+          className="flex flex-col justify-between gap-1.5 rounded-2xl bg-emerald-600 p-3 text-left text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98] sm:p-3.5"
         >
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-emerald-100">{rangeTitle} ki Sale</div>
-            <div className="tabular-nums mt-0.5 truncate text-lg font-black leading-tight sm:text-xl">
-              {formatRs(kpis.totalSale)}
-            </div>
-            <div className="mt-0.5 truncate text-[10px] font-semibold text-emerald-100/90">
-              Vasool: {formatRs(udhaarVasool)}
-            </div>
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-bold leading-tight text-emerald-100">
+              {rangeTitle} ki Sale
+            </span>
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-emerald-600 shadow-xs sm:h-9 sm:w-9">
+              <ReceiptText className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5" />
+            </span>
           </div>
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-emerald-600 shadow-xs">
-            <ReceiptText className="h-5 w-5" />
-          </span>
+          <div className="tabular-nums whitespace-nowrap text-[17px] font-black leading-tight tracking-tight sm:text-xl">
+            {formatRs(kpis.totalSale)}
+          </div>
+          <div className="text-[10px] font-semibold leading-tight text-emerald-100/90">
+            Vasool: {formatRs(udhaarVasool)}
+          </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('receipts')}
-          className="flex items-center justify-between gap-2 rounded-2xl bg-blue-600 p-3.5 text-left text-white shadow-sm transition hover:bg-blue-700 active:scale-[0.98]"
+          className="flex flex-col justify-between gap-1.5 rounded-2xl bg-blue-600 p-3 text-left text-white shadow-sm transition hover:bg-blue-700 active:scale-[0.98] sm:p-3.5"
         >
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-blue-100">Total Bills</div>
-            <div className="tabular-nums mt-0.5 text-lg font-black leading-tight sm:text-xl">
-              {kpis.totalBills}
-            </div>
-            <div className="mt-0.5 truncate text-[10px] font-semibold text-blue-100/90">
-              {rangeTitle} ke orders
-            </div>
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-bold leading-tight text-blue-100">Total Bills</span>
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-blue-600 shadow-xs sm:h-9 sm:w-9">
+              <CheckCircle2 className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5" />
+            </span>
           </div>
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-blue-600 shadow-xs">
-            <CheckCircle2 className="h-5 w-5" />
-          </span>
+          <div className="tabular-nums text-[17px] font-black leading-tight tracking-tight sm:text-xl">
+            {kpis.totalBills}
+          </div>
+          <div className="text-[10px] font-semibold leading-tight text-blue-100/90">
+            {rangeTitle} ke orders
+          </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('items')}
-          className="flex items-center justify-between gap-2 rounded-2xl bg-indigo-600 p-3.5 text-left text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.98]"
+          className="flex flex-col justify-between gap-1.5 rounded-2xl bg-indigo-600 p-3 text-left text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.98] sm:p-3.5"
         >
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-indigo-100">Total Products</div>
-            <div className="tabular-nums mt-0.5 text-lg font-black leading-tight sm:text-xl">
-              {activeCatalog.length}
-            </div>
-            <div className="mt-0.5 truncate text-[10px] font-semibold text-indigo-100/90">
-              Catalog items
-            </div>
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-bold leading-tight text-indigo-100">
+              Total Products
+            </span>
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-indigo-600 shadow-xs sm:h-9 sm:w-9">
+              <Package className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5" />
+            </span>
           </div>
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-indigo-600 shadow-xs">
-            <Package className="h-5 w-5" />
-          </span>
+          <div className="tabular-nums text-[17px] font-black leading-tight tracking-tight sm:text-xl">
+            {activeCatalog.length}
+          </div>
+          <div className="text-[10px] font-semibold leading-tight text-indigo-100/90">
+            Catalog items
+          </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('items')}
-          className="flex items-center justify-between gap-2 rounded-2xl bg-rose-500 p-3.5 text-left text-white shadow-sm transition hover:bg-rose-600 active:scale-[0.98]"
+          className="flex flex-col justify-between gap-1.5 rounded-2xl bg-rose-500 p-3 text-left text-white shadow-sm transition hover:bg-rose-600 active:scale-[0.98] sm:p-3.5"
         >
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-rose-100">Low Stock Items</div>
-            <div className="tabular-nums mt-0.5 text-lg font-black leading-tight sm:text-xl">
-              {stockAlerts.trueLowCount}
-            </div>
-            <div className="mt-0.5 truncate text-[10px] font-semibold text-rose-100/90">
-              Godown alert: {stockAlerts.godownCount}
-            </div>
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-bold leading-tight text-rose-100">Low Stock</span>
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-rose-600 shadow-xs sm:h-9 sm:w-9">
+              <AlertTriangle className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5" />
+            </span>
           </div>
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-rose-600 shadow-xs">
-            <AlertTriangle className="h-5 w-5" />
-          </span>
+          <div className="tabular-nums text-[17px] font-black leading-tight tracking-tight sm:text-xl">
+            {stockAlerts.trueLowCount}
+          </div>
+          <div className="text-[10px] font-semibold leading-tight text-rose-100/90">
+            Godown alert: {stockAlerts.godownCount}
+          </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('dashboard')}
-          className="flex items-center justify-between gap-2 rounded-2xl bg-teal-600 p-3.5 text-left text-white shadow-sm transition hover:bg-teal-700 active:scale-[0.98]"
+          className="flex flex-col justify-between gap-1.5 rounded-2xl bg-teal-600 p-3 text-left text-white shadow-sm transition hover:bg-teal-700 active:scale-[0.98] sm:p-3.5"
         >
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-teal-100">{rangeTitle} ka Munafa</div>
-            <div className="tabular-nums mt-0.5 truncate text-lg font-black leading-tight sm:text-xl">
-              {formatRs(kpis.munafa)}
-            </div>
-            <div className="mt-0.5 truncate text-[10px] font-semibold text-teal-100/90">
-              Saaf: {formatRs(kpis.saafMunafa)}
-            </div>
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-bold leading-tight text-teal-100">
+              {rangeTitle} ka Munafa
+            </span>
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-teal-600 shadow-xs sm:h-9 sm:w-9">
+              <TrendingUp className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5" />
+            </span>
           </div>
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-teal-600 shadow-xs">
-            <TrendingUp className="h-5 w-5" />
-          </span>
+          <div className="tabular-nums whitespace-nowrap text-[17px] font-black leading-tight tracking-tight sm:text-xl">
+            {formatRs(kpis.munafa)}
+          </div>
+          <div className="text-[10px] font-semibold leading-tight text-teal-100/90">
+            Saaf: {formatRs(kpis.saafMunafa)}
+          </div>
         </button>
 
         <button
           type="button"
           onClick={() => (onOpenQuickExpense ? onOpenQuickExpense() : onNavigateTab('expenses'))}
-          className="flex items-center justify-between gap-2 rounded-2xl bg-orange-500 p-3.5 text-left text-white shadow-sm transition hover:bg-orange-600 active:scale-[0.98]"
+          className="flex flex-col justify-between gap-1.5 rounded-2xl bg-orange-500 p-3 text-left text-white shadow-sm transition hover:bg-orange-600 active:scale-[0.98] sm:p-3.5"
         >
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-orange-100">Total Expense (F2)</div>
-            <div className="tabular-nums mt-0.5 truncate text-lg font-black leading-tight sm:text-xl">
-              {formatRs(kharchaInRange.total)}
-            </div>
-            <div className="mt-0.5 truncate text-[10px] font-semibold text-orange-100/90">
-              + Tap to add expense
-            </div>
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-bold leading-tight text-orange-100">
+              Total Expense <span className="hidden sm:inline">(F2)</span>
+            </span>
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-orange-600 shadow-xs sm:h-9 sm:w-9">
+              <Wallet className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5" />
+            </span>
           </div>
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-orange-600 shadow-xs">
-            <Wallet className="h-5 w-5" />
-          </span>
+          <div className="tabular-nums whitespace-nowrap text-[17px] font-black leading-tight tracking-tight sm:text-xl">
+            {formatRs(kharchaInRange.total)}
+          </div>
+          <div className="text-[10px] font-semibold leading-tight text-orange-100/90">
+            + Tap to add
+          </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('customer_khata')}
-          className="flex items-center justify-between gap-2 rounded-2xl bg-sky-600 p-3.5 text-left text-white shadow-sm transition hover:bg-sky-700 active:scale-[0.98]"
+          className="flex flex-col justify-between gap-1.5 rounded-2xl bg-sky-600 p-3 text-left text-white shadow-sm transition hover:bg-sky-700 active:scale-[0.98] sm:p-3.5"
         >
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-sky-100">Lene Hain (Credit)</div>
-            <div className="tabular-nums mt-0.5 truncate text-lg font-black leading-tight sm:text-xl">
-              {formatRs(customerDueStats.total)}
-            </div>
-            <div className="mt-0.5 truncate text-[10px] font-semibold text-sky-100/90">
-              {customerDueStats.count} customer/bills
-            </div>
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-bold leading-tight text-sky-100">
+              Lene Hain (Credit)
+            </span>
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-sky-600 shadow-xs sm:h-9 sm:w-9">
+              <Users className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5" />
+            </span>
           </div>
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-sky-600 shadow-xs">
-            <Users className="h-5 w-5" />
-          </span>
+          <div className="tabular-nums whitespace-nowrap text-[17px] font-black leading-tight tracking-tight sm:text-xl">
+            {formatRs(customerDueStats.total)}
+          </div>
+          <div className="text-[10px] font-semibold leading-tight text-sky-100/90">
+            {customerDueStats.count} customer/bills
+          </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('galla')}
-          className="flex items-center justify-between gap-2 rounded-2xl bg-[#146356] p-3.5 text-left text-white shadow-sm transition hover:bg-[#0F4E44] active:scale-[0.98]"
+          className="flex flex-col justify-between gap-1.5 rounded-2xl bg-[#146356] p-3 text-left text-white shadow-sm transition hover:bg-[#0F4E44] active:scale-[0.98] sm:p-3.5"
         >
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-emerald-100">Kul Cash + Bank</div>
-            <div className="tabular-nums mt-0.5 truncate text-lg font-black leading-tight sm:text-xl">
-              {formatRs(kpis.kulCashBank)}
-            </div>
-            <div className="mt-0.5 truncate text-[10px] font-semibold text-emerald-100/90">
-              Upar + Neeche + Online
-            </div>
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-bold leading-tight text-emerald-100">
+              Kul Cash + Bank
+            </span>
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-[#146356] shadow-xs sm:h-9 sm:w-9">
+              <Landmark className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5" />
+            </span>
           </div>
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#146356] shadow-xs">
-            <Landmark className="h-5 w-5" />
-          </span>
+          <div className="tabular-nums whitespace-nowrap text-[17px] font-black leading-tight tracking-tight sm:text-xl">
+            {formatRs(kpis.kulCashBank)}
+          </div>
+          <div className="text-[10px] font-semibold leading-tight text-emerald-100/90">
+            Cash + Online sab
+          </div>
         </button>
       </div>
 

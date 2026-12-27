@@ -88,6 +88,7 @@ interface RegisterTabProps {
   requiresApproval?: boolean
   isStaff?: boolean
   allowCloudPhoto?: boolean
+  focusSearchSignal?: number
   staffEarnings?: StaffPersonalEarnings | null
   settings: ShopSettings
   onAddCatalogItem: (item: CatalogItem) => void
@@ -155,6 +156,7 @@ export function RegisterTab({
   requiresApproval = false,
   isStaff = false,
   allowCloudPhoto = true,
+  focusSearchSignal = 0,
   staffEarnings = null,
   settings,
   onAddCatalogItem,
@@ -213,6 +215,9 @@ export function RegisterTab({
   const mobileReceiptRef = useRef<HTMLDivElement>(null)
   const invoiceSearchRef = useRef<HTMLInputElement>(null)
   const invoiceSearchWrapRef = useRef<HTMLDivElement>(null)
+  const cashReceivedRef = useRef<HTMLInputElement>(null)
+  const printBtnRef = useRef<HTMLButtonElement>(null)
+  const lastCashTabRef = useRef<number>(0)
 
   const switchDesktopLayout = (mode: 'invoice' | 'cards') => {
     setDesktopLayout(mode)
@@ -222,6 +227,15 @@ export function RegisterTab({
       // ignore storage errors
     }
   }
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.innerWidth < 1024) return
+    if (desktopLayout !== 'invoice') return
+    const id = window.setTimeout(() => {
+      invoiceSearchRef.current?.focus()
+    }, 60)
+    return () => window.clearTimeout(id)
+  }, [focusSearchSignal, desktopLayout])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1118,6 +1132,13 @@ export function RegisterTab({
   }
 
   const handleInvoiceSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Tab' && !e.shiftKey) {
+      e.preventDefault()
+      setInvoiceSearchOpen(false)
+      cashReceivedRef.current?.focus()
+      cashReceivedRef.current?.select()
+      return
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setInvoiceSearchOpen(true)
@@ -1769,17 +1790,17 @@ export function RegisterTab({
                       </td>
                       <td className="px-3 py-2 text-right">
                         <input
-                          type="number"
+                          type="text"
                           inputMode="numeric"
-                          min="0"
                           aria-label={`Price for ${item.name}`}
-                          value={item.price === 0 ? '' : item.price}
+                          value={item.price === 0 ? '' : formatAmountPlain(item.price)}
                           placeholder="0"
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/[^\d]/g, '')
                             onUpdateCartItem(item.id, {
-                              price: Math.max(0, Math.round(sanitizeNumberInput(e.target.value))),
+                              price: digits ? Math.max(0, Math.round(Number(digits))) : 0,
                             })
-                          }
+                          }}
                           className="tabular-nums h-9 w-28 rounded-lg border border-[#D4D1C7] bg-[#F6F4EE]/70 px-2.5 text-right text-sm font-bold text-[#1C211E] placeholder:text-[#8A918C] focus:border-[#146356] focus:bg-white focus:outline-none"
                         />
                       </td>
@@ -1905,11 +1926,10 @@ export function RegisterTab({
                 Discount (Rs.)
               </label>
               <input
-                type="number"
+                type="text"
                 inputMode="numeric"
-                min="0"
-                value={discount > 0 ? discount : ''}
-                onChange={(e) => handleDiscountChange(e.target.value)}
+                value={discount > 0 ? formatAmountPlain(discount) : ''}
+                onChange={(e) => handleDiscountChange(e.target.value.replace(/[^\d]/g, ''))}
                 placeholder="0"
                 className="tabular-nums h-9 w-full rounded-xl border border-[#D4D1C7] bg-[#F6F4EE]/70 px-2.5 text-sm font-bold text-[#1C211E] focus:border-[#146356] focus:bg-white focus:outline-none"
               />
@@ -1919,38 +1939,64 @@ export function RegisterTab({
                 {isUdhaar ? 'Abhi Diye (Rs.)' : 'Advance / Biyana'}
               </label>
               <input
-                type="number"
+                type="text"
                 inputMode="numeric"
-                min="0"
-                max={netAfterScrap}
                 disabled={netAfterScrap <= 0 || !onChangeAdvancePaid}
-                value={advancePaid !== null && advancePaid > 0 ? advancePaid : ''}
+                value={
+                  advancePaid !== null && advancePaid > 0 ? formatAmountPlain(advancePaid) : ''
+                }
                 placeholder="0"
                 onChange={(e) => {
                   if (!onChangeAdvancePaid) return
-                  const raw = e.target.value.trim()
-                  if (!raw) {
+                  const digits = e.target.value.replace(/[^\d]/g, '')
+                  if (!digits) {
                     onChangeAdvancePaid(null)
                     return
                   }
-                  const val = Math.max(0, Math.round(sanitizeNumberInput(raw)))
+                  const val = Math.max(0, Math.round(Number(digits)))
                   onChangeAdvancePaid(Math.min(netAfterScrap, val))
                 }}
                 className="tabular-nums h-9 w-full rounded-xl border border-[#ECCDA5] bg-[#FAF3E8] px-2.5 text-sm font-bold text-[#1C211E] focus:border-[#C86D24] focus:bg-white focus:outline-none disabled:opacity-50"
               />
             </div>
             <div>
-              <label className="mb-0.5 block text-[10px] font-bold uppercase text-[#6A736E]">
+              <label className="mb-0.5 block text-[10px] font-bold uppercase text-[#146356]">
                 Cash Received
               </label>
               <input
-                type="number"
+                ref={cashReceivedRef}
+                type="text"
                 inputMode="numeric"
-                min="0"
-                value={paidInput}
-                onChange={(e) => setPaidInput(e.target.value)}
+                value={
+                  paidInput.trim() && sanitizeNumberInput(paidInput) > 0
+                    ? formatAmountPlain(Math.round(sanitizeNumberInput(paidInput)))
+                    : paidInput
+                }
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/[^\d]/g, '')
+                  setPaidInput(digits)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && cart.length > 0) {
+                    e.preventDefault()
+                    printBtnRef.current?.click()
+                    return
+                  }
+                  if (e.key === 'Tab' && !e.shiftKey) {
+                    if (cart.length === 0) return
+                    e.preventDefault()
+                    const now = Date.now()
+                    if (now - lastCashTabRef.current < 550) {
+                      lastCashTabRef.current = 0
+                      printBtnRef.current?.click()
+                    } else {
+                      lastCashTabRef.current = now
+                      printBtnRef.current?.focus()
+                    }
+                  }
+                }}
                 placeholder="0"
-                className="tabular-nums h-9 w-full rounded-xl border border-[#D4D1C7] bg-[#F6F4EE]/70 px-2.5 text-sm font-bold text-[#1C211E] focus:border-[#146356] focus:bg-white focus:outline-none"
+                className="tabular-nums h-9 w-full rounded-xl border-2 border-[#146356]/40 bg-[#F6F4EE]/70 px-2.5 text-sm font-extrabold text-[#1C211E] focus:border-[#146356] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -1991,14 +2037,17 @@ export function RegisterTab({
                   </button>
                 </div>
               </div>
-            ) : paidInput.trim() && Number(paidInput) > netAfterScrap && !isUdhaar ? (
+            ) : paidInput.trim() && sanitizeNumberInput(paidInput) > netAfterScrap && !isUdhaar ? (
               <div className="flex w-full items-center justify-between rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-800">
                 <span>Wapis Change:</span>
-                <span className="tabular-nums">{formatRs(Number(paidInput) - netAfterScrap)}</span>
+                <span className="tabular-nums">
+                  {formatRs(Math.round(sanitizeNumberInput(paidInput)) - netAfterScrap)}
+                </span>
               </div>
             ) : (
-              <div className="text-[11px] font-medium text-[#6A736E]">
-                Tip: Price `0` rakh sakte hain • Grand Total direct editable hai
+              <div className="text-[10.5px] font-medium text-[#6A736E]">
+                Fast keys: <span className="font-bold text-[#146356]">Search → Tab</span> (Cash) •{' '}
+                <span className="font-bold text-[#146356]">Tab / Enter</span> (Print)
               </div>
             )}
           </div>
@@ -2026,14 +2075,21 @@ export function RegisterTab({
               <div className="flex items-center justify-center gap-0.5">
                 <span className="text-[11px] font-bold text-emerald-100">Rs.</span>
                 <input
-                  type="number"
+                  type="text"
                   inputMode="numeric"
-                  min="0"
                   aria-label="Custom Grand Total"
-                  value={customTotal !== null ? customTotal : effectiveTotal > 0 ? effectiveTotal : ''}
+                  value={
+                    customTotal !== null
+                      ? customTotal > 0
+                        ? formatAmountPlain(customTotal)
+                        : ''
+                      : effectiveTotal > 0
+                        ? formatAmountPlain(effectiveTotal)
+                        : ''
+                  }
                   placeholder="0"
-                  onChange={(e) => handleGrandTotalInput(e.target.value)}
-                  className="tabular-nums w-24 bg-transparent text-center text-sm font-black text-white placeholder:text-emerald-200 focus:outline-none"
+                  onChange={(e) => handleGrandTotalInput(e.target.value.replace(/[^\d]/g, ''))}
+                  className="tabular-nums w-28 bg-transparent text-center text-sm font-black text-white placeholder:text-emerald-200 focus:outline-none"
                 />
               </div>
             </div>
@@ -2087,6 +2143,7 @@ export function RegisterTab({
 
           <div className="grid grid-cols-4 gap-2">
             <button
+              ref={printBtnRef}
               type="button"
               disabled={cart.length === 0}
               onClick={() => {
@@ -2095,8 +2152,9 @@ export function RegisterTab({
                 setEditingNameId(null)
                 setExpandedWarrantyId(null)
                 setPanelTab('bill')
+                setTimeout(() => invoiceSearchRef.current?.focus(), 60)
               }}
-              className={`flex h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold text-white shadow-xs transition active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-300 ${
+              className={`flex h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-extrabold text-white shadow-xs transition focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-300 ${
                 requiresApproval
                   ? 'bg-amber-600 hover:bg-amber-700'
                   : 'bg-[#146356] hover:bg-[#0F4E44]'

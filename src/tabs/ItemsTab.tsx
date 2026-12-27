@@ -1,6 +1,8 @@
 import {
   AlertTriangle,
   FileSpreadsheet,
+  LayoutGrid,
+  List,
   ListPlus,
   PackagePlus,
   Pencil,
@@ -8,6 +10,7 @@ import {
   ScanBarcode,
   Search,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -57,6 +60,22 @@ export function ItemsTab({
   const [scanOpen, setScanOpen] = useState(false)
   const [csvOpen, setCsvOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<CatalogItem | null>(null)
+  const [desktopView, setDesktopView] = useState<'table' | 'cards'>(() => {
+    try {
+      return localStorage.getItem('hanan_items_desktop_view') === 'cards' ? 'cards' : 'table'
+    } catch {
+      return 'table'
+    }
+  })
+
+  const switchDesktopView = (mode: 'table' | 'cards') => {
+    setDesktopView(mode)
+    try {
+      localStorage.setItem('hanan_items_desktop_view', mode)
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   const activeCatalog = useMemo(() => catalog.filter((i) => !i.deletedAt), [catalog])
 
@@ -91,7 +110,7 @@ export function ItemsTab({
   }, [activeCatalog, search, selectedCategory, lowOnly, defaultLowThreshold])
 
   return (
-    <div className="mx-auto w-full max-w-4xl px-4 pt-3 pb-24 lg:px-6 lg:py-5">
+    <div className="mx-auto w-full max-w-7xl px-4 pt-3 pb-24 lg:px-6 lg:py-5">
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
@@ -103,49 +122,79 @@ export function ItemsTab({
             {lowStockCount > 0 ? ` • ${lowStockCount} low stock` : ''}
           </p>
         </div>
-        {!canAdd ? (
-          <span className="inline-flex h-9 items-center rounded-full bg-sky-50 px-3 text-[11px] font-bold text-sky-800 ring-1 ring-sky-200">
-            Synced from Owner
-          </span>
-        ) : (
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="hidden items-center rounded-xl border border-slate-200 bg-white p-0.5 lg:flex">
             <button
               type="button"
-              onClick={() => setScanOpen(true)}
-              className="flex h-10 items-center gap-1.5 rounded-2xl border border-[#C5DDD4] bg-[#E2EFEA] px-3 text-xs font-bold text-[#146356]"
+              onClick={() => switchDesktopView('table')}
+              title="Table View"
+              className={`flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition ${
+                desktopView === 'table'
+                  ? 'bg-[#146356] text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
             >
-              <ScanBarcode className="h-4 w-4" />
-              Scan
+              <List className="h-3.5 w-3.5" />
+              Table
             </button>
             <button
               type="button"
-              onClick={() => setCsvOpen(true)}
-              className="flex h-10 items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"
+              onClick={() => switchDesktopView('cards')}
+              title="Cards View"
+              className={`flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition ${
+                desktopView === 'cards'
+                  ? 'bg-[#146356] text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
             >
-              <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
-              CSV
-            </button>
-            <button
-              type="button"
-              onClick={() => setBulkOpen(true)}
-              className="flex h-10 items-center gap-1.5 rounded-2xl border border-[#ECCDA5] bg-[#FBEAD6] px-3 text-xs font-bold text-[#1C211E]"
-            >
-              <ListPlus className="h-4 w-4" />
-              Bulk
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingItem(null)
-                setModalOpen(true)
-              }}
-              className="flex h-10 items-center gap-1.5 rounded-2xl bg-[#146356] px-3.5 text-xs font-bold text-white shadow-sm"
-            >
-              <PackagePlus className="h-4 w-4" />
-              Add
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Cards
             </button>
           </div>
-        )}
+          {!canAdd ? (
+            <span className="inline-flex h-9 items-center rounded-full bg-sky-50 px-3 text-[11px] font-bold text-sky-800 ring-1 ring-sky-200">
+              Synced from Owner
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setScanOpen(true)}
+                className="flex h-10 items-center gap-1.5 rounded-2xl border border-[#C5DDD4] bg-[#E2EFEA] px-3 text-xs font-bold text-[#146356]"
+              >
+                <ScanBarcode className="h-4 w-4" />
+                Scan
+              </button>
+              <button
+                type="button"
+                onClick={() => setCsvOpen(true)}
+                className="flex h-10 items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"
+              >
+                <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
+                CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkOpen(true)}
+                className="flex h-10 items-center gap-1.5 rounded-2xl border border-[#ECCDA5] bg-[#FBEAD6] px-3 text-xs font-bold text-[#1C211E]"
+              >
+                <ListPlus className="h-4 w-4" />
+                Bulk
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingItem(null)
+                  setModalOpen(true)
+                }}
+                className="flex h-10 items-center gap-1.5 rounded-2xl bg-[#146356] px-3.5 text-xs font-bold text-white shadow-sm"
+              >
+                <PackagePlus className="h-4 w-4" />
+                Add
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Search & Filters */}
@@ -202,8 +251,138 @@ export function ItemsTab({
         </div>
       </div>
 
-      {/* Clean Text-Only Product List (Lazy Photo Icon only) */}
-      <div className="mt-4 space-y-2.5">
+      {/* Desktop Products Table View (Clean, BILLTEN-inspired with Owner-only Cost) */}
+      {desktopView === 'table' && filtered.length > 0 && (
+        <div className="mt-4 hidden overflow-hidden rounded-2xl border border-[#E5E2D9] bg-white shadow-2xs lg:block">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left">
+              <thead className="bg-[#146356] text-[11px] font-extrabold uppercase tracking-wider text-white">
+                <tr>
+                  <th className="w-12 px-3 py-3 text-center">#</th>
+                  <th className="w-32 px-3 py-3">Barcode</th>
+                  <th className="px-3 py-3">Name</th>
+                  <th className="w-40 px-3 py-3">Category</th>
+                  {isOwner && <th className="w-32 px-3 py-3 text-right">Purchase Price</th>}
+                  <th className="w-32 px-3 py-3 text-right">Sale Price</th>
+                  <th className="w-36 px-3 py-3 text-center">Stock</th>
+                  <th className="w-32 px-3 py-3 text-center">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F0EDE5] text-sm">
+                {filtered.map((item, idx) => {
+                  const st = getSmartStockStatus(item, defaultLowThreshold)
+                  return (
+                    <tr key={item.id} className="transition hover:bg-[#FAF9F5]">
+                      <td className="tabular-nums px-3 py-2.5 text-center text-xs font-bold text-slate-500">
+                        {idx + 1}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-xs font-semibold text-slate-600">
+                        {item.barcode || item.sku}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-slate-900">{item.name}</span>
+                          <LazyPhotoPreview
+                            size="xs"
+                            itemId={item.id}
+                            itemName={item.name}
+                            hasPhoto={item.hasPhoto}
+                            allowCloud={allowCloudPhoto}
+                          />
+                          {item.warranty && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-bold text-teal-800">
+                              <ShieldCheck className="h-3 w-3" />
+                              {item.warranty}
+                            </span>
+                          )}
+                        </div>
+                        {st.isGodownAlert && (
+                          <div className="mt-0.5 text-[10px] font-bold text-amber-800">
+                            Godown mein {st.godown} pare hain — mangwa lein
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                          {item.category}
+                        </span>
+                      </td>
+                      {isOwner && (
+                        <td className="tabular-nums px-3 py-2.5 text-right text-xs font-bold text-amber-800">
+                          {typeof item.purchaseCost === 'number' && item.purchaseCost > 0
+                            ? formatRs(item.purchaseCost)
+                            : '—'}
+                        </td>
+                      )}
+                      <td className="tabular-nums px-3 py-2.5 text-right font-extrabold text-[#146356]">
+                        {item.price > 0 ? formatRs(item.price) : (
+                          <span className="text-xs font-semibold text-slate-400">Rs. 0</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        {st.hasStockTracking ? (
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                              st.isTrueLowStock
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-emerald-50 text-emerald-800'
+                            }`}
+                          >
+                            M:{st.main} • G:{st.godown}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onQuickAddToCart(item)}
+                            title="Add to Register bill"
+                            aria-label={`Add ${item.name} to cart`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#146356] text-white transition hover:bg-[#0F4E44]"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingItem(item)
+                                setModalOpen(true)
+                              }}
+                              title="Edit product"
+                              aria-label={`Edit ${item.name}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteItem(item.id)}
+                              title="Delete product"
+                              aria-label={`Delete ${item.name}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 transition hover:bg-rose-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Clean Text-Only Product List (Always shown on Mobile; shown on Desktop in Cards View or empty state) */}
+      <div className={`mt-4 space-y-2.5 ${desktopView === 'table' && filtered.length > 0 ? 'lg:hidden' : ''}`}>
         {filtered.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-slate-300 bg-white/70 px-6 py-12 text-center">
             <p className="text-sm font-semibold text-slate-700">No items found</p>
