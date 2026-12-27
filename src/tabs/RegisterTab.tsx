@@ -256,13 +256,12 @@ export function RegisterTab({
         setInvoiceSearchOpen(true)
       } else if (e.key === 'F9') {
         e.preventDefault()
-        // Jump straight to the first item's Price box (if any item is in the bill)
-        const firstPrice = priceInputRefs.current.find(Boolean)
-        if (firstPrice) {
+        // Jump straight to Cash Received input (desktop Sale Invoice)
+        if (cashReceivedRef.current) {
           setInvoiceSearchOpen(false)
-          firstPrice.focus()
-          firstPrice.select()
-          firstPrice.scrollIntoView({ block: 'nearest' })
+          cashReceivedRef.current.focus()
+          cashReceivedRef.current.select()
+          cashReceivedRef.current.scrollIntoView({ block: 'nearest' })
         }
       }
     }
@@ -1154,10 +1153,14 @@ export function RegisterTab({
 
   const handleInvoiceSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Tab' && !e.shiftKey) {
-      e.preventDefault()
-      setInvoiceSearchOpen(false)
-      cashReceivedRef.current?.focus()
-      cashReceivedRef.current?.select()
+      const firstPrice = priceInputRefs.current.find(Boolean)
+      if (firstPrice) {
+        e.preventDefault()
+        setInvoiceSearchOpen(false)
+        firstPrice.focus()
+        firstPrice.select()
+        firstPrice.scrollIntoView({ block: 'nearest' })
+      }
       return
     }
     if (e.key === 'ArrowDown') {
@@ -1664,7 +1667,7 @@ export function RegisterTab({
                 <th className="w-36 px-3 py-2.5 text-right">
                   Price (Rs.)
                   <kbd className="ml-1 rounded bg-[#146356]/15 px-1 py-0.5 text-[9px] font-extrabold text-[#146356]">
-                    F9
+                    Tab
                   </kbd>
                 </th>
                 <th className="w-32 px-3 py-2.5 text-center">Qty</th>
@@ -2006,8 +2009,11 @@ export function RegisterTab({
               />
             </div>
             <div>
-              <label className="mb-0.5 block text-[10px] font-bold uppercase text-[#146356]">
-                Cash Received
+              <label className="mb-0.5 flex items-center gap-1 text-[10px] font-bold uppercase text-[#146356]">
+                <span>Cash Received</span>
+                <kbd className="rounded bg-[#146356]/15 px-1 py-0.2 text-[9px] font-extrabold text-[#146356]">
+                  F9
+                </kbd>
               </label>
               <input
                 ref={cashReceivedRef}
@@ -2092,8 +2098,9 @@ export function RegisterTab({
               </div>
             ) : (
               <div className="text-[10.5px] font-medium text-[#6A736E]">
-                Fast keys: <span className="font-bold text-[#146356]">F9</span> (Price ↑↓ • Enter →
-                Search) • <span className="font-bold text-[#146356]">Tab</span> (Cash → Print)
+                Fast keys: <span className="font-bold text-[#146356]">Tab</span> (Price ↑↓ • Enter
+                → Search) • <span className="font-bold text-[#146356]">F9</span> (Cash → Tab/Enter
+                Print)
               </div>
             )}
           </div>
