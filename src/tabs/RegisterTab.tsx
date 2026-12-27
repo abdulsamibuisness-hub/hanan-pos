@@ -218,6 +218,17 @@ export function RegisterTab({
   const cashReceivedRef = useRef<HTMLInputElement>(null)
   const printBtnRef = useRef<HTMLButtonElement>(null)
   const lastCashTabRef = useRef<number>(0)
+  const priceInputRefs = useRef<(HTMLInputElement | null)[]>([])
+
+  const focusPriceRow = (index: number) => {
+    const el = priceInputRefs.current[index]
+    if (!el) return false
+    setInvoiceSearchOpen(false)
+    el.focus()
+    el.select()
+    el.scrollIntoView({ block: 'nearest' })
+    return true
+  }
 
   const switchDesktopLayout = (mode: 'invoice' | 'cards') => {
     setDesktopLayout(mode)
@@ -243,6 +254,16 @@ export function RegisterTab({
         e.preventDefault()
         invoiceSearchRef.current?.focus()
         setInvoiceSearchOpen(true)
+      } else if (e.key === 'F9') {
+        e.preventDefault()
+        // Jump straight to the first item's Price box (if any item is in the bill)
+        const firstPrice = priceInputRefs.current.find(Boolean)
+        if (firstPrice) {
+          setInvoiceSearchOpen(false)
+          firstPrice.focus()
+          firstPrice.select()
+          firstPrice.scrollIntoView({ block: 'nearest' })
+        }
       }
     }
     const onClickOutside = (e: MouseEvent) => {
@@ -1640,7 +1661,12 @@ export function RegisterTab({
               <tr>
                 <th className="w-10 px-3 py-2.5 text-center">#</th>
                 <th className="px-3 py-2.5">Item Name</th>
-                <th className="w-36 px-3 py-2.5 text-right">Price (Rs.)</th>
+                <th className="w-36 px-3 py-2.5 text-right">
+                  Price (Rs.)
+                  <kbd className="ml-1 rounded bg-[#146356]/15 px-1 py-0.5 text-[9px] font-extrabold text-[#146356]">
+                    F9
+                  </kbd>
+                </th>
                 <th className="w-32 px-3 py-2.5 text-center">Qty</th>
                 <th className="w-32 px-3 py-2.5 text-right">Total (Rs.)</th>
                 <th className="w-14 px-2 py-2.5 text-center">Del</th>
@@ -1790,18 +1816,38 @@ export function RegisterTab({
                       </td>
                       <td className="px-3 py-2 text-right">
                         <input
+                          ref={(el) => {
+                            priceInputRefs.current[idx] = el
+                          }}
                           type="text"
                           inputMode="numeric"
                           aria-label={`Price for ${item.name}`}
                           value={item.price === 0 ? '' : formatAmountPlain(item.price)}
                           placeholder="0"
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) => {
                             const digits = e.target.value.replace(/[^\d]/g, '')
                             onUpdateCartItem(item.id, {
                               price: digits ? Math.max(0, Math.round(Number(digits))) : 0,
                             })
                           }}
-                          className="tabular-nums h-9 w-28 rounded-lg border border-[#D4D1C7] bg-[#F6F4EE]/70 px-2.5 text-right text-sm font-bold text-[#1C211E] placeholder:text-[#8A918C] focus:border-[#146356] focus:bg-white focus:outline-none"
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowDown') {
+                              e.preventDefault()
+                              if (idx + 1 < cart.length) {
+                                focusPriceRow(idx + 1)
+                              }
+                            } else if (e.key === 'ArrowUp') {
+                              e.preventDefault()
+                              if (idx - 1 >= 0) {
+                                focusPriceRow(idx - 1)
+                              }
+                            } else if (e.key === 'Enter' || e.key === 'Escape') {
+                              e.preventDefault()
+                              invoiceSearchRef.current?.focus()
+                            }
+                          }}
+                          className="tabular-nums h-9 w-28 rounded-lg border border-[#D4D1C7] bg-[#F6F4EE]/70 px-2.5 text-right text-sm font-bold text-[#1C211E] placeholder:text-[#8A918C] focus:border-[#146356] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#146356]/25"
                         />
                       </td>
                       <td className="px-3 py-2">
@@ -2046,8 +2092,8 @@ export function RegisterTab({
               </div>
             ) : (
               <div className="text-[10.5px] font-medium text-[#6A736E]">
-                Fast keys: <span className="font-bold text-[#146356]">Search → Tab</span> (Cash) •{' '}
-                <span className="font-bold text-[#146356]">Tab / Enter</span> (Print)
+                Fast keys: <span className="font-bold text-[#146356]">F9</span> (Price ↑↓ • Enter →
+                Search) • <span className="font-bold text-[#146356]">Tab</span> (Cash → Print)
               </div>
             )}
           </div>
