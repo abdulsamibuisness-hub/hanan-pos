@@ -42,6 +42,7 @@ export const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
   canAccessDadaAbu: false,
   canViewOwnKhata: false,
   canAddScrapExchange: false,
+  canMarkAttendance: false,
 }
 
 export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
@@ -58,6 +59,7 @@ export const FULL_OWNER_PERMISSIONS: StaffPermissions = {
   canAccessDadaAbu: true,
   canViewOwnKhata: true,
   canAddScrapExchange: true,
+  canMarkAttendance: true,
 }
 
 export function normalizeStaffPermissions(
@@ -82,6 +84,7 @@ export function normalizeStaffPermissions(
     canAccessDadaAbu: raw?.canAccessDadaAbu === true,
     canViewOwnKhata: raw?.canViewOwnKhata === true,
     canAddScrapExchange: raw?.canAddScrapExchange === true,
+    canMarkAttendance: raw?.canMarkAttendance === true,
   }
 }
 
@@ -760,6 +763,10 @@ export async function saveCloudAttendanceRecord(r: {
     updatedAt: Math.round(r.updatedAt || Date.now()),
   })
   await setDoc(doc(db, 'attendance_records', r.id), payload)
+}
+
+export async function deleteCloudAttendanceRecord(recordId: string): Promise<void> {
+  await deleteDoc(doc(db, 'attendance_records', recordId))
 }
 
 export async function saveCloudStaffKhataEntry(e: {

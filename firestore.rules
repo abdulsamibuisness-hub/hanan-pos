@@ -3,7 +3,7 @@ rules_version = '2';
 // Assumed Data Model (database: hanan-pos-db, Hanan POS v4.0.0 — Phases 1–3 + v3.2.0 backward-compatible):
 // - /users/{userId} (UID): uid (string, immutable), displayName (string <= 100), salesmanName (string <= 80, optional), role ('owner'|'staff'), updatedAt (number) — PII-free
 // - /users_private/{userId} (UID): uid (string, immutable), email (string <= 320, lowercase == verified auth token email), updatedAt (number)
-// - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number), permissions (optional map: canDirectPrint, canAddItems, canEditItems, canDeleteItems, canShareReceipts, canEditSettings, canPrintChaiSlip, canManageProducts, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, canAddScrapExchange — each optional bool; canPrintChaiSlip defaults false)
+// - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number), permissions (optional map: canDirectPrint, canAddItems, canEditItems, canDeleteItems, canShareReceipts, canEditSettings, canPrintChaiSlip, canManageProducts, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, canAddScrapExchange, canMarkAttendance — each optional bool; canPrintChaiSlip defaults false, canMarkAttendance defaults false)
 // - /config/shop: shopName, shortName, address, phone, urduPolicy, salesmen (list 1..100), showLogoOnReceipt, logoSizePx (int 60..400), ditherThreshold (optional int 0..255), ditherMode (optional 'floyd-steinberg'|'atkinson'|'threshold'), paperWidthMm, marginMm, printerIp, printerPort (int 1..65535), autoCut, openDrawer, requireApprovalBeforePrint (bool), approvalPrintTarget ('owner-computer'|'staff-phone'), updatedAt
 // - /config/logo: logoDataUrl (string 1..500000 matching data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+), updatedAt (number)
 // - /config/owners_allowlist: emails (list 0..3 lowercase valid emails), updatedAt (timestamp ms) — owner-only (never staff-readable)
@@ -59,8 +59,8 @@ rules_version = '2';
 // - /customer_khata/{customerId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
 // - /activity_logs/{logId}: get/list/create = isAdmin(); update/delete = false (strictly append-only)
 // - /day_locks/{dateKey}: get/list/create/update/delete = isAdmin() (dateKey immutable on update)
-// - /staff_roster/{staffId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
-// - /attendance_records/{recordId}: get/list/create/update/delete = isAdmin() (id/staffId/dateKey immutable on update)
+// - /staff_roster/{staffId}: get/list = isAdmin() || staffHasPermission('canMarkAttendance'); create/update/delete = isAdmin() (id/createdAt immutable on update)
+// - /attendance_records/{recordId}: get/list/create/update/delete = isAdmin() || staffHasPermission('canMarkAttendance') (id/staffId/dateKey immutable on update)
 // - /staff_khata/{entryId}: get/list/create/update/delete = isAdmin() (strictly owner-only; staffName is not globally unique so staff read is withheld for safety; id/staffId/createdAt immutable on update)
 // - /daraz_entries/{entryId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
 // - /account_entries/{entryId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
@@ -233,7 +233,8 @@ service cloud.firestore {
           'canAccessTransfers',
           'canAccessDadaAbu',
           'canViewOwnKhata',
-          'canAddScrapExchange'
+          'canAddScrapExchange',
+          'canMarkAttendance'
         ])
         && (!('canDirectPrint' in perms) || perms.canDirectPrint is bool)
         && (!('canAddItems' in perms) || perms.canAddItems is bool)
@@ -247,7 +248,8 @@ service cloud.firestore {
         && (!('canAccessTransfers' in perms) || perms.canAccessTransfers is bool)
         && (!('canAccessDadaAbu' in perms) || perms.canAccessDadaAbu is bool)
         && (!('canViewOwnKhata' in perms) || perms.canViewOwnKhata is bool)
-        && (!('canAddScrapExchange' in perms) || perms.canAddScrapExchange is bool);
+        && (!('canAddScrapExchange' in perms) || perms.canAddScrapExchange is bool)
+        && (!('canMarkAttendance' in perms) || perms.canMarkAttendance is bool);
     }
 
     function isValidStaffInvite(data, emailDocId) {
@@ -1282,7 +1284,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // --- Hanan POS v4.0.0: Phase 1–3 Owner-Only Collections ---
+    // --- Hanan POS v4.0.0: Phase 1–3 Owner-Only Collections (except canMarkAttendance on staff_roster read & attendance_records) ---
     match /day_locks/{dateKey} {
       allow get, list: if isAdmin();
       allow create: if isAdmin() && isValidDayLock(request.resource.data, dateKey);
@@ -1293,7 +1295,7 @@ service cloud.firestore {
     }
 
     match /staff_roster/{staffId} {
-      allow get, list: if isAdmin();
+      allow get, list: if isAdmin() || staffHasPermission('canMarkAttendance');
       allow create: if isAdmin() && isValidStaffMember(request.resource.data, staffId);
       allow update: if isAdmin()
         && isValidStaffMember(request.resource.data, staffId)
@@ -1302,12 +1304,12 @@ service cloud.firestore {
     }
 
     match /attendance_records/{recordId} {
-      allow get, list: if isAdmin();
-      allow create: if isAdmin() && isValidAttendanceRecord(request.resource.data, recordId);
-      allow update: if isAdmin()
+      allow get, list, delete: if isAdmin() || staffHasPermission('canMarkAttendance');
+      allow create: if (isAdmin() || staffHasPermission('canMarkAttendance'))
+        && isValidAttendanceRecord(request.resource.data, recordId);
+      allow update: if (isAdmin() || staffHasPermission('canMarkAttendance'))
         && isValidAttendanceRecord(request.resource.data, recordId)
         && areImmutableFieldsUnchanged(['id', 'staffId', 'dateKey']);
-      allow delete: if isAdmin();
     }
 
     // Strictly owner-only: staffName binding is not globally unique (linkedEmail not bound to khata entries).

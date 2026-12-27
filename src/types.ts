@@ -170,6 +170,7 @@ export interface StaffPermissions {
   canAccessDadaAbu: boolean
   canViewOwnKhata?: boolean
   canAddScrapExchange?: boolean
+  canMarkAttendance?: boolean
 }
 
 export interface AccessRequest {

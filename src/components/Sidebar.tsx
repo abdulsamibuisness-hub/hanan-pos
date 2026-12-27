@@ -31,6 +31,7 @@ interface SidebarProps {
   canAccessDadaAbu?: boolean
   canAccessComplaints?: boolean
   canViewOwnKhata?: boolean
+  canMarkAttendance?: boolean
   pinUnlocked: boolean
   userName: string
   userEmail: string
@@ -68,6 +69,7 @@ export function Sidebar({
   canAccessDadaAbu = false,
   canAccessComplaints = false,
   canViewOwnKhata = false,
+  canMarkAttendance = false,
   pinUnlocked,
   userName,
   userEmail,
@@ -128,10 +130,10 @@ export function Sidebar({
         },
         {
           id: 'staff_attendance',
-          label: 'Staff & Haazri',
-          sub: 'Arrival, Half-Day, Reports',
+          label: isOwner ? 'Staff & Haazri' : 'Mark Haazri',
+          sub: isOwner ? 'Arrival, Half-Day, Reports' : 'Morning Attendance Only',
           icon: Users,
-          visible: isOwner,
+          visible: isOwner || canMarkAttendance,
         },
         {
           id: 'staff_khata',

@@ -37,6 +37,7 @@ interface ScrapTabProps {
   onAddIntake: (rec: ScrapIntakeRecord) => void
   onAddDealerSale: (sale: ScrapDealerSale) => void
   onSettleDealerSale: (saleId: string, amount: number, source: MoneySource, trxId?: string) => void
+  onDeleteDealerSale?: (saleId: string) => void
   onOpenMaalTrips: () => void
   onToast: (msg: string, tone?: 'success' | 'info' | 'error') => void
 }
@@ -57,6 +58,7 @@ export function ScrapTab({
   onAddIntake,
   onAddDealerSale,
   onSettleDealerSale,
+  onDeleteDealerSale,
   onOpenMaalTrips,
   onToast,
 }: ScrapTabProps) {
@@ -703,6 +705,21 @@ export function ScrapTab({
                           ? `Andaazan Munafa: ${formatRs(diff)}`
                           : `Andaazan Nuqsan: ${formatRs(Math.abs(diff))}`}
                       </span>
+                    </div>
+                  )}
+                  {r.outGrossKg > r.inWeightKg && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] font-bold text-amber-950">
+                      Aaya: <strong>{r.inWeightKg} kg</strong> • Becha: <strong>{r.outGrossKg} kg</strong> — purani test sale zyada hai.{' '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHisabFilter('becha')
+                          setTab('hisab')
+                        }}
+                        className="underline"
+                      >
+                        Hisab → Becha dekhein
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1372,8 +1389,24 @@ export function ScrapTab({
                           {s.dealerName} • {s.dateKey}
                         </div>
                       </div>
-                      <div className="tabular-nums text-base font-extrabold text-slate-900">
-                        {formatRs(s.totalDealAmount)}
+                      <div className="flex items-center gap-2">
+                        <div className="tabular-nums text-base font-extrabold text-slate-900">
+                          {formatRs(s.totalDealAmount)}
+                        </div>
+                        {onDeleteDealerSale && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`Delete sale "${s.dealerName}" (${s.totalGrossKg} kg)? Stock wapis aa jayega.`)) {
+                                onDeleteDealerSale(s.id)
+                              }
+                            }}
+                            aria-label="Delete dealer sale"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold text-slate-600">

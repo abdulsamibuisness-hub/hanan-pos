@@ -33,6 +33,7 @@ import {
   FULL_OWNER_PERMISSIONS,
   createCloudReceipt,
   deleteAccessRequest,
+  deleteCloudAttendanceRecord,
   deleteCloudHeldBill,
   deleteStaffInvite,
   normalizeStaffPermissions,
@@ -421,6 +422,8 @@ export function App() {
   const canAccessTransfers = isOwnerCloud || (isStaff && staffPermissions.canAccessTransfers)
   const canAccessDadaAbu = isOwnerCloud || (isStaff && staffPermissions.canAccessDadaAbu)
   const canViewOwnKhata = isOwnerCloud || (isStaff && Boolean(staffPermissions.canViewOwnKhata))
+  const canMarkAttendance = isOwnerCloud || (isStaff && Boolean(staffPermissions.canMarkAttendance))
+  const [selectedKhataStaffId, setSelectedKhataStaffId] = useState<string | null>(null)
   const staffNeedsApproval = cloudRole === 'staff' && !staffPermissions.canDirectPrint
   void canManageProducts
 
@@ -854,40 +857,6 @@ export function App() {
       )
       modUnsubs.push(
         onSnapshot(
-          collection(db, 'staff_roster'),
-          (snap) => {
-            const cloudList = snap.docs
-              .map((d) => d.data() as StaffMember)
-              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-            if (cloudList.length > 0) {
-              setStaffRoster((prev) => {
-                const ids = new Set(cloudList.map((x) => x.id))
-                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-              })
-            }
-          },
-          (err) => console.warn('staff_roster listener error:', err),
-        ),
-      )
-      modUnsubs.push(
-        onSnapshot(
-          collection(db, 'attendance_records'),
-          (snap) => {
-            const cloudList = snap.docs
-              .map((d) => d.data() as AttendanceRecord)
-              .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-            if (cloudList.length > 0) {
-              setAttendanceRecords((prev) => {
-                const ids = new Set(cloudList.map((x) => x.id))
-                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))]
-              })
-            }
-          },
-          (err) => console.warn('attendance_records listener error:', err),
-        ),
-      )
-      modUnsubs.push(
-        onSnapshot(
           collection(db, 'staff_khata'),
           (snap) => {
             const cloudList = snap.docs
@@ -1053,10 +1022,43 @@ export function App() {
         ),
       )
     }
+    // Staff Roster & Live Attendance (Owner OR dedicated Attendance Boy with canMarkAttendance)
+    if (isOwnerCloud || canMarkAttendance) {
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'staff_roster'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as StaffMember)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+            if (cloudList.length > 0) {
+              setStaffRoster((prev) => {
+                const ids = new Set(cloudList.map((x) => x.id))
+                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              })
+            }
+          },
+          (err) => console.warn('staff_roster listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'attendance_records'),
+          (snap) => {
+            const cloudList = snap.docs
+              .map((d) => d.data() as AttendanceRecord)
+              .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+            // Direct replace so Undo / Clear deletes sync immediately across devices
+            setAttendanceRecords(cloudList)
+          },
+          (err) => console.warn('attendance_records listener error:', err),
+        ),
+      )
+    }
     return () => {
       for (const u of modUnsubs) u()
     }
-  }, [isCloudMember, isOwnerCloud, canAccessTransfers, canAccessComplaints, canAccessDadaAbu])
+  }, [isCloudMember, isOwnerCloud, canAccessTransfers, canAccessComplaints, canAccessDadaAbu, canMarkAttendance])
 
   // Auto-reconcile Scrap Exchange intakes from saved/approved receipts missing in scrap_intakes (Owner only, idempotent!)
   useEffect(() => {
@@ -1111,6 +1113,93 @@ export function App() {
       'success',
     )
   }, [hydrated, isOwnerCloud, receipts, scrapIntakes, showToast])
+
+  // Auto-credit daily Profit Commission & 150k Target Bonus into Staff Running Khata (Owner only, deterministic IDs — zero duplicates!)
+  useEffect(() => {
+    if (!hydrated || !isOwnerCloud || staffRoster.length === 0 || receipts.length === 0) return
+
+    const staffByName = new Map<string, StaffMember>()
+    for (const s of staffRoster) {
+      if (s.role === 'Salesman') staffByName.set(s.name.trim().toLowerCase(), s)
+    }
+    if (staffByName.size === 0) return
+
+    const buckets = new Map<string, { staff: StaffMember; dateKey: string; sales: number; clearedProfit: number; bills: number }>()
+    for (const r of receipts) {
+      if (r.deletedAt) continue
+      if (r.status === 'Pending Approval' || r.status === 'Rejected') continue
+      const st = staffByName.get((r.salesman || '').trim().toLowerCase())
+      if (!st) continue
+      const dk = getPktDateKey(r.clearedAt || r.createdAt)
+      const k = `${st.id}__${dk}`
+      const cur = buckets.get(k) || { staff: st, dateKey: dk, sales: 0, clearedProfit: 0, bills: 0 }
+      cur.sales += Math.max(0, r.total || 0)
+      cur.bills += 1
+      if ((r.remainingBalance ?? 0) <= 0) {
+        cur.clearedProfit += Math.round(r.profit || 0)
+      }
+      buckets.set(k, cur)
+    }
+
+    const existingMap = new Map<string, StaffKhataEntry>()
+    for (const e of staffKhataEntries) existingMap.set(e.id, e)
+
+    const toUpsert: StaffKhataEntry[] = []
+    const now = Date.now()
+
+    for (const b of buckets.values()) {
+      const comm = calcProfitCommission(b.clearedProfit)
+      if (comm > 0) {
+        const commId = `sk_auto_comm_${b.staff.id}_${b.dateKey}`
+        const prev = existingMap.get(commId)
+        if (!prev || prev.amount !== comm) {
+          toUpsert.push({
+            id: commId,
+            staffId: b.staff.id,
+            staffName: b.staff.name,
+            dateKey: b.dateKey,
+            direction: 'credit',
+            type: 'commission',
+            amount: comm,
+            note: `Auto: ${b.dateKey} (${b.bills} bills)`,
+            handledBy: 'Auto System',
+            createdAt: prev?.createdAt || now,
+          })
+        }
+      }
+      const bonus = calcTargetBonus(b.sales).bonus
+      if (bonus > 0) {
+        const bonusId = `sk_auto_bonus_${b.staff.id}_${b.dateKey}`
+        const prev = existingMap.get(bonusId)
+        if (!prev || prev.amount !== bonus) {
+          toUpsert.push({
+            id: bonusId,
+            staffId: b.staff.id,
+            staffName: b.staff.name,
+            dateKey: b.dateKey,
+            direction: 'credit',
+            type: 'target_bonus',
+            amount: bonus,
+            note: `Auto: ${b.dateKey} Target (Sale Rs.${Math.round(b.sales).toLocaleString('en-PK')})`,
+            handledBy: 'Auto System',
+            createdAt: prev?.createdAt || now,
+          })
+        }
+      }
+    }
+
+    if (toUpsert.length === 0) return
+    const upsertMap = new Map(toUpsert.map((x) => [x.id, x]))
+    setStaffKhataEntries((prev) => {
+      const kept = prev.filter((x) => !upsertMap.has(x.id))
+      return [...toUpsert, ...kept].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    })
+    for (const entry of toUpsert) {
+      void saveCloudStaffKhataEntry(entry).catch((err) => {
+        console.warn('auto staff_khata credit error:', err)
+      })
+    }
+  }, [hydrated, isOwnerCloud, staffRoster, receipts, staffKhataEntries])
 
   // Safe one-time Owner local-to-cloud backfill (pushes ONLY missing docs — never overwrites cloud!)
   const ownerBackfillDataRef = useRef({
@@ -3208,9 +3297,29 @@ export function App() {
         const exists = prev.some((r) => r.id === record.id)
         return exists ? prev.map((r) => (r.id === record.id ? record : r)) : [record, ...prev]
       })
-      if (userRef.current && roleRef.current === 'owner') {
+      if (
+        userRef.current &&
+        (roleRef.current === 'owner' ||
+          (roleRef.current === 'staff' && permissionsRef.current.canMarkAttendance))
+      ) {
         void saveCloudAttendanceRecord(record).catch((err) => {
           showToast(`Haazri sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
+      }
+    },
+    [showToast],
+  )
+
+  const handleDeleteAttendanceRecord = useCallback(
+    (recordId: string) => {
+      setAttendanceRecords((prev) => prev.filter((r) => r.id !== recordId))
+      if (
+        userRef.current &&
+        (roleRef.current === 'owner' ||
+          (roleRef.current === 'staff' && permissionsRef.current.canMarkAttendance))
+      ) {
+        void deleteCloudAttendanceRecord(recordId).catch((err) => {
+          showToast(`Haazri undo sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
         })
       }
     },
@@ -3500,6 +3609,32 @@ export function App() {
       showToast(`Settled Rs.${safeAmt.toLocaleString('en-PK')} dealer balance!`, 'success')
     },
     [scrapSales, handleAddAccountEntry, handleAddDarazEntry, logActivity, showToast],
+  )
+
+  const handleDeleteScrapDealerSale = useCallback(
+    (saleId: string) => {
+      const existing = scrapSales.find((s) => s.id === saleId)
+      if (!existing) return
+      const now = Date.now()
+      const deletedSale: ScrapDealerSale = { ...existing, deletedAt: now }
+      setScrapSales((prev) => prev.map((s) => (s.id === saleId ? deletedSale : s)))
+      if (userRef.current && roleRef.current === 'owner') {
+        void saveCloudScrapSale(deletedSale as unknown as Record<string, unknown> & { id: string }).catch((err) => {
+          showToast(
+            `Scrap sale delete error: ${err instanceof Error ? err.message : 'Check permissions'}`,
+            'error',
+          )
+        })
+      }
+      logActivity(
+        'Scrap Sale Delete',
+        `Cancelled dealer sale: ${existing.dealerName} (${existing.totalGrossKg} kg)`,
+        userRef.current?.displayName || 'Owner',
+        saleId,
+      )
+      showToast(`Sale hata di (${existing.totalGrossKg} kg stock wapis aa gaya)!`, 'success')
+    },
+    [scrapSales, logActivity, showToast],
   )
 
   const handleCreateMaalTrip = useCallback(
@@ -4135,13 +4270,16 @@ export function App() {
         showToast('My Running Khata access is disabled by Owner.', 'info')
         return
       }
+      if (tab === 'staff_attendance' && !isOwnerCloud && !canMarkAttendance) {
+        showToast('Haazri access is disabled by Owner.', 'info')
+        return
+      }
       if (
         (tab === 'outside_khata' ||
           tab === 'trash' ||
           tab === 'expenses' ||
           tab === 'galla' ||
           tab === 'accounts' ||
-          tab === 'staff_attendance' ||
           tab === 'scrap' ||
           tab === 'maal_trips' ||
           tab === 'activity_log' ||
@@ -4153,7 +4291,7 @@ export function App() {
       }
       setActiveTab(tab)
     },
-    [isOwnerCloud, pinUnlocked, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, showToast],
+    [isOwnerCloud, pinUnlocked, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, canMarkAttendance, showToast],
   )
 
   const openComplaintsCount = useMemo(
@@ -4575,15 +4713,27 @@ export function App() {
             onAddAccountEntry={handleAddAccountEntry}
             onAddDarazEntry={handleAddDarazEntry}
           />
-        ) : activeTab === 'staff_attendance' && isOwnerCloud ? (
+        ) : activeTab === 'staff_attendance' && (isOwnerCloud || canMarkAttendance) ? (
           <StaffAttendanceTab
             roster={staffRoster}
             records={attendanceRecords}
             lateAfterTime={settings.lateAfterTime || '10:30'}
-            actorName={user.displayName || 'Owner'}
+            actorName={user.displayName || (isOwnerCloud ? 'Owner' : assignedSalesman || 'Haazri Boy')}
+            isOwner={isOwnerCloud}
+            receipts={isOwnerCloud ? receipts : []}
+            staffKhataEntries={isOwnerCloud ? staffKhataEntries : []}
             onChangeLateAfterTime={(time) => handleUpdateSettings({ lateAfterTime: time })}
             onSaveStaffMember={handleSaveStaffMember}
             onMarkAttendance={handleMarkAttendance}
+            onDeleteAttendance={handleDeleteAttendanceRecord}
+            onOpenStaffKhata={
+              isOwnerCloud
+                ? (staffId) => {
+                    setSelectedKhataStaffId(staffId)
+                    setActiveTab('staff_khata')
+                  }
+                : undefined
+            }
             onToast={showToast}
           />
         ) : activeTab === 'staff_khata' && (isOwnerCloud || canViewOwnKhata) ? (
@@ -4592,6 +4742,7 @@ export function App() {
             entries={staffKhataEntries}
             isOwner={isOwnerCloud}
             lockedStaffName={assignedSalesman || salesman}
+            initialStaffId={selectedKhataStaffId}
             actorName={user.displayName || 'Owner'}
             onAddEntry={handleAddStaffKhataEntry}
           />
@@ -4608,6 +4759,7 @@ export function App() {
             onAddIntake={handleAddScrapIntake}
             onAddDealerSale={handleAddScrapDealerSale}
             onSettleDealerSale={handleSettleDealerSale}
+            onDeleteDealerSale={handleDeleteScrapDealerSale}
             onOpenMaalTrips={() => setActiveTab('maal_trips')}
             onToast={showToast}
           />
@@ -4745,6 +4897,7 @@ export function App() {
         canAccessDadaAbu={canAccessDadaAbu}
         canAccessComplaints={canAccessComplaints}
         canViewOwnKhata={canViewOwnKhata}
+        canMarkAttendance={canMarkAttendance}
         pinUnlocked={pinUnlocked}
         userName={user.displayName || salesman || 'Shop User'}
         userEmail={user.email || ''}

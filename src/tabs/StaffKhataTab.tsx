@@ -1,5 +1,5 @@
-import { ArrowDownLeft, ArrowUpRight, Plus, Wallet, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { ArrowDownLeft, ArrowUpRight, Plus, Sparkles, Wallet, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   MONEY_SOURCES,
   MONEY_SOURCE_LABEL,
@@ -18,6 +18,7 @@ interface StaffKhataTabProps {
   entries: StaffKhataEntry[]
   isOwner: boolean
   lockedStaffName?: string // When staff views own khata
+  initialStaffId?: string | null
   actorName: string
   onAddEntry: (entry: StaffKhataEntry) => void
 }
@@ -54,6 +55,7 @@ export function StaffKhataTab({
   entries,
   isOwner,
   lockedStaffName,
+  initialStaffId,
   actorName,
   onAddEntry,
 }: StaffKhataTabProps) {
@@ -64,7 +66,12 @@ export function StaffKhataTab({
     return roster.filter((s) => s.name.trim().toLowerCase() === match)
   }, [roster, isOwner, lockedStaffName])
 
-  const [selectedStaffId, setSelectedStaffId] = useState<string>(visibleRoster[0]?.id || '')
+  const [selectedStaffId, setSelectedStaffId] = useState<string>(
+    initialStaffId || visibleRoster[0]?.id || '',
+  )
+  useEffect(() => {
+    if (initialStaffId) setSelectedStaffId(initialStaffId)
+  }, [initialStaffId])
   const [modalOpen, setModalOpen] = useState<'debit' | 'credit' | null>(null)
   const [txType, setTxType] = useState<StaffKhataTxType>('advance')
   const [amount, setAmount] = useState('')
@@ -244,8 +251,14 @@ export function StaffKhataTab({
                         )}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-xs font-extrabold text-slate-900">
-                          {TYPE_LABEL[tx.type] || tx.type}
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                          <span>{TYPE_LABEL[tx.type] || tx.type}</span>
+                          {tx.id.startsWith('sk_auto_') && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-800">
+                              <Sparkles className="h-2.5 w-2.5" />
+                              Auto
+                            </span>
+                          )}
                         </div>
                         <div className="text-[10.5px] text-slate-500">
                           {tx.dateKey}
@@ -265,6 +278,18 @@ export function StaffKhataTab({
                   </div>
                 )
               })
+            )}
+            {ledger.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#C5DDD4] bg-[#E6F4F1] px-4 py-3 text-xs font-extrabold text-[#0E4A40]">
+                <span className="tabular-nums">
+                  Total Jama: {formatRs(totals.totalCredit)} − Diya: {formatRs(totals.totalDebit)}
+                </span>
+                <span className="tabular-nums text-sm font-black">
+                  {totals.balance >= 0
+                    ? `Baqi Dena Hai: ${formatRs(totals.balance)}`
+                    : `Zyada Advance: ${formatRs(Math.abs(totals.balance))}`}
+                </span>
+              </div>
             )}
           </div>
         </>
