@@ -82,12 +82,29 @@ export function Sidebar({
   onSignOut,
 }: SidebarProps) {
   const groups: { title: string; items: NavItemDef[] }[] = [
+    ...(isOwner
+      ? [
+          {
+            title: 'Main',
+            items: [
+              {
+                id: 'dashboard' as TabId,
+                label: 'Dashboard',
+                sub: 'Live Sale, Profit, Stock & Expenses',
+                icon: LayoutDashboard,
+                visible: true,
+                pinProtected: true,
+              },
+            ],
+          },
+        ]
+      : []),
     {
       title: 'Daily Operations',
       items: [
-        { id: 'register', label: 'Register / Billing', icon: ShoppingCart, badge: badges.cartPcs, badgeTone: 'bg-[#146356] text-white' },
+        { id: 'register', label: 'Register / Sale (F1)', icon: ShoppingCart, badge: badges.cartPcs, badgeTone: 'bg-[#146356] text-white' },
         { id: 'receipts', label: 'Receipts', icon: ReceiptText, badge: badges.pendingApprovals, badgeTone: 'bg-amber-600 text-white' },
-        { id: 'items', label: 'Items & Inventory', icon: Package },
+        { id: 'items', label: 'Items & Inventory (F3)', icon: Package },
         {
           id: 'scrap',
           label: 'Scrap / Purane Bartan',
@@ -111,7 +128,7 @@ export function Sidebar({
         },
         {
           id: 'expenses',
-          label: 'Daily Expenses',
+          label: 'Daily Expenses (F2)',
           sub: 'Chai, Food, Loader, Misc',
           icon: Wallet,
           visible: isOwner,
@@ -161,14 +178,6 @@ export function Sidebar({
     {
       title: 'Reports & Owner',
       items: [
-        {
-          id: 'dashboard',
-          label: 'Sales Dashboard',
-          sub: 'Profit, Grids & Close Day',
-          icon: LayoutDashboard,
-          visible: isOwner,
-          pinProtected: true,
-        },
         {
           id: 'maal_trips',
           label: 'Maal Trips',

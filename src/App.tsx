@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   UserCheck,
+  Wallet,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AuthGate } from './components/AuthGate'
@@ -26,6 +27,7 @@ import { OwnerPinModal, type VerifiedOwner } from './components/modals/OwnerPinM
 import { PinLockModal } from './components/modals/PinLockModal'
 import { PrintQueueModal } from './components/modals/PrintQueueModal'
 import { EditReceiptModal } from './components/modals/EditReceiptModal'
+import { QuickExpenseModal } from './components/modals/QuickExpenseModal'
 import { ReceiptPreviewModal } from './components/modals/ReceiptPreviewModal'
 import { ThermalReceipt } from './components/ThermalReceipt'
 import { Toast, type ToastMessage } from './components/Toast'
@@ -183,6 +185,7 @@ import type {
   DailyExpense,
   DarazEntry,
   DayLockRecord,
+  ExpenseCategory,
   GallaRecord,
   HeldBill,
   MaalTrip,
@@ -306,6 +309,8 @@ export function App() {
   const [soundEnabled, setSoundEnabled] = useState(true)
   const [approvalPreviewReceipt, setApprovalPreviewReceipt] = useState<Receipt | null>(null)
   const [editingReceipt, setEditingReceipt] = useState<Receipt | null>(null)
+  const [quickExpenseOpen, setQuickExpenseOpen] = useState(false)
+  const [quickExpenseCategory, setQuickExpenseCategory] = useState<ExpenseCategory>('Chai')
   const [printerStatus, setPrinterStatus] = useState<PrinterStatus>({
     state: Capacitor.isNativePlatform() ? 'checking' : 'web-only',
   })
@@ -4294,6 +4299,29 @@ export function App() {
     [isOwnerCloud, pinUnlocked, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, canMarkAttendance, showToast],
   )
 
+  // Global PC Keyboard Shortcuts (F1 = Sale/Register, F2 = Quick Expense, F3 = Items, F4 = Dashboard)
+  useEffect(() => {
+    if (!isCloudMember) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault()
+        handleNavigateTab('register')
+      } else if (e.key === 'F2' && isOwnerCloud) {
+        e.preventDefault()
+        setQuickExpenseCategory('Chai')
+        setQuickExpenseOpen(true)
+      } else if (e.key === 'F3') {
+        e.preventDefault()
+        handleNavigateTab('items')
+      } else if (e.key === 'F4' && isOwnerCloud) {
+        e.preventDefault()
+        handleNavigateTab('dashboard')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isCloudMember, isOwnerCloud, handleNavigateTab])
+
   const openComplaintsCount = useMemo(
     () => complaints.filter((c) => !c.deletedAt && c.status !== 'delivered').length,
     [complaints],
@@ -4392,8 +4420,45 @@ export function App() {
             })}
           </nav>
 
-          {/* Right Header Actions: Install PWA + Chai Slip (permission-gated) + Requests + Approve + Printer + Queue */}
+          {/* Right Header Actions: Quick Sale (F1) + Expense (F2) + Install PWA + Chai Slip + Requests + Approve + Printer + Queue */}
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleNavigateTab('register')}
+              aria-label="Go to Sale / Billing (F1)"
+              title="Sale / Billing (F1)"
+              className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-extrabold shadow-xs transition active:scale-95 ${
+                activeTab === 'register'
+                  ? 'border-[#0F4E44] bg-[#0F4E44] text-white ring-2 ring-[#146356]/30'
+                  : 'border-[#146356] bg-[#146356] text-white hover:bg-[#0F4E44]'
+              }`}
+            >
+              <ShoppingCart className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Sale</span>
+              <kbd className="hidden rounded bg-white/20 px-1 py-0.5 text-[9px] font-bold tracking-wide text-white lg:inline">
+                F1
+              </kbd>
+            </button>
+
+            {isOwnerCloud && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickExpenseCategory('Chai')
+                  setQuickExpenseOpen(true)
+                }}
+                aria-label="Add Quick Expense (F2)"
+                title="Quick Expense / Kharcha (F2)"
+                className="flex h-9 items-center gap-1.5 rounded-xl border border-rose-600 bg-rose-600 px-2.5 text-[11px] font-extrabold text-white shadow-xs transition hover:bg-rose-700 active:scale-95"
+              >
+                <Wallet className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Expense</span>
+                <kbd className="hidden rounded bg-white/20 px-1 py-0.5 text-[9px] font-bold tracking-wide text-white lg:inline">
+                  F2
+                </kbd>
+              </button>
+            )}
+
             {!Capacitor.isNativePlatform() && !isPwaInstalled && deferredInstallPrompt && (
               <button
                 type="button"
@@ -4639,6 +4704,10 @@ export function App() {
             onOpenCloseDay={() => setCloseDayOpen(true)}
             onOpenApprovals={() => setApprovalsOpen(true)}
             onOpenChaiOrExpense={() => setActiveTab('expenses')}
+            onOpenQuickExpense={(cat) => {
+              setQuickExpenseCategory(cat || 'Chai')
+              setQuickExpenseOpen(true)
+            }}
             onSendNightlyWhatsApp={handleSendNightlyWhatsApp}
             onPreviewReceipt={(r) => setApprovalPreviewReceipt(r)}
             onLockDashboard={() => {
@@ -5073,6 +5142,18 @@ export function App() {
         onSave={handleSaveEditedReceipt}
         onToast={showToast}
       />
+
+      {/* Quick Expense Modal (Owner Only — F2 shortcut or 1-tap category tiles) */}
+      {isOwnerCloud && (
+        <QuickExpenseModal
+          open={quickExpenseOpen}
+          initialCategory={quickExpenseCategory}
+          actorName={user.displayName || 'Owner'}
+          onClose={() => setQuickExpenseOpen(false)}
+          onSave={handleAddExpense}
+          onToast={showToast}
+        />
+      )}
 
       {/* Hidden ThermalReceipt kept inside viewport behind opaque bg so Android WebView always paints it */}
       {rasterReceipt && (
