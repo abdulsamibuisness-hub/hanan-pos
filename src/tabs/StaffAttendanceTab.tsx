@@ -1039,6 +1039,11 @@ export function StaffAttendanceTab({
                           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
                             {s.role}
                           </span>
+                          {isOwner && s.monthlySalary && s.monthlySalary > 0 ? (
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-[#146356] ring-1 ring-emerald-200">
+                              {formatRs(Math.round(s.monthlySalary / 30))}/din
+                            </span>
+                          ) : null}
                           {badge ? (
                             <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${badge.cls}`}>
                               {badge.emoji} {badge.label}

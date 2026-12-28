@@ -37,6 +37,7 @@ import {
   createCloudReceipt,
   deleteAccessRequest,
   deleteCloudAttendanceRecord,
+  deleteCloudStaffKhataEntry,
   deleteCloudHeldBill,
   deleteStaffInvite,
   normalizeStaffPermissions,
@@ -286,6 +287,7 @@ export function App() {
   const customerKhataRef = useRef<CustomerKhataEntry[]>([])
   const reconciledScrapIdsRef = useRef<Set<string>>(new Set())
   const scrapCloudReadyRef = useRef(false)
+  const attendanceCloudReadyRef = useRef(false)
   const didOwnerBackfillRef = useRef(false)
 
   // Firebase Auth & Cloud Sync State
@@ -901,12 +903,15 @@ export function App() {
             const cloudList = snap.docs
               .map((d) => d.data() as StaffKhataEntry)
               .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-            if (cloudList.length > 0) {
-              setStaffKhataEntries((prev) => {
-                const ids = new Set(cloudList.map((x) => x.id))
-                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-              })
-            }
+            setStaffKhataEntries((prev) => {
+              const ids = new Set(cloudList.map((x) => x.id))
+              const keptLocal = prev.filter(
+                (x) => !ids.has(x.id) && !x.id.startsWith('sk_auto_sal_'),
+              )
+              return [...cloudList, ...keptLocal].sort(
+                (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
+              )
+            })
           },
           (err) => console.warn('staff_khata listener error:', err),
         ),
@@ -1030,6 +1035,7 @@ export function App() {
       )
     } else {
       scrapCloudReadyRef.current = false
+      attendanceCloudReadyRef.current = false
       didOwnerBackfillRef.current = false
       setDailyExpenses([])
       setGallaRecords([])
@@ -1088,6 +1094,7 @@ export function App() {
               .map((d) => d.data() as AttendanceRecord)
               .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
             // Direct replace so Undo / Clear deletes sync immediately across devices
+            attendanceCloudReadyRef.current = true
             setAttendanceRecords(cloudList)
           },
           (err) => console.warn('attendance_records listener error:', err),
@@ -1254,6 +1261,96 @@ export function App() {
       })
     }
   }, [hydrated, isOwnerCloud, staffRoster, receipts, staffKhataEntries])
+
+  // Auto-credit daily Salary (monthlySalary / 30) into Staff Running Khata for Present/Late (1d) and Half-Day (0.5d)
+  useEffect(() => {
+    if (!hydrated || !isOwnerCloud || staffRoster.length === 0) return
+
+    const staffById = new Map<string, StaffMember>()
+    for (const s of staffRoster) staffById.set(s.id, s)
+
+    const existingAuto = new Map<string, StaffKhataEntry>()
+    for (const e of staffKhataEntries) {
+      if (e.id.startsWith('sk_auto_sal_')) existingAuto.set(e.id, e)
+    }
+
+    const desiredIds = new Set<string>()
+    const toUpsert: StaffKhataEntry[] = []
+    const now = Date.now()
+
+    for (const att of attendanceRecords) {
+      const staff = staffById.get(att.staffId)
+      const monthly = Math.max(0, Math.round(Number(staff?.monthlySalary) || 0))
+      if (!staff || monthly <= 0) continue
+
+      let factor = 0
+      let statusLabel = ''
+      if (att.status === 'present') {
+        factor = 1
+        statusLabel = 'Present'
+      } else if (att.status === 'late') {
+        factor = 1
+        statusLabel = 'Late'
+      } else if (att.status === 'half_day') {
+        factor = 0.5
+        statusLabel = 'Half-Day'
+      }
+      if (factor <= 0) continue
+
+      const amt = Math.round((monthly / 30) * factor)
+      if (amt <= 0) continue
+
+      const id = `sk_auto_sal_${staff.id}_${att.dateKey}`
+      desiredIds.add(id)
+      const prev = existingAuto.get(id)
+      const dailyRate = Math.round(monthly / 30)
+      const note =
+        factor === 1
+          ? `Auto Salary (${statusLabel}): Rs.${monthly.toLocaleString('en-PK')} ÷ 30 = Rs.${dailyRate.toLocaleString('en-PK')}/din`
+          : `Auto Salary (Half-Day): ½ × Rs.${dailyRate.toLocaleString('en-PK')}/din`
+
+      if (!prev || prev.amount !== amt || prev.note !== note || prev.staffName !== staff.name) {
+        toUpsert.push({
+          id,
+          staffId: staff.id,
+          staffName: staff.name,
+          dateKey: att.dateKey,
+          direction: 'credit',
+          type: 'salary_credit',
+          amount: amt,
+          note,
+          handledBy: 'Auto System',
+          createdAt: prev?.createdAt || now,
+        })
+      }
+    }
+
+    const toDeleteIds: string[] = []
+    if (attendanceCloudReadyRef.current) {
+      for (const id of existingAuto.keys()) {
+        if (!desiredIds.has(id)) toDeleteIds.push(id)
+      }
+    }
+
+    if (toUpsert.length === 0 && toDeleteIds.length === 0) return
+
+    const upsertMap = new Map(toUpsert.map((x) => [x.id, x]))
+    const deleteSet = new Set(toDeleteIds)
+    setStaffKhataEntries((prev) => {
+      const kept = prev.filter((x) => !upsertMap.has(x.id) && !deleteSet.has(x.id))
+      return [...toUpsert, ...kept].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    })
+    for (const entry of toUpsert) {
+      void saveCloudStaffKhataEntry(entry).catch((err) => {
+        console.warn('auto staff salary credit error:', err)
+      })
+    }
+    for (const delId of toDeleteIds) {
+      void deleteCloudStaffKhataEntry(delId).catch((err) => {
+        console.warn('auto staff salary cleanup error:', err)
+      })
+    }
+  }, [hydrated, isOwnerCloud, staffRoster, attendanceRecords, staffKhataEntries])
 
   // Safe one-time Owner local-to-cloud backfill (pushes ONLY missing docs — never overwrites cloud!)
   const ownerBackfillDataRef = useRef({
@@ -5110,11 +5207,21 @@ export function App() {
           <StaffKhataTab
             roster={staffRoster}
             entries={staffKhataEntries}
+            attendanceRecords={attendanceRecords}
             isOwner={isOwnerCloud}
             lockedStaffName={assignedSalesman || salesman}
             initialStaffId={selectedKhataStaffId}
             actorName={user.displayName || 'Owner'}
             onAddEntry={handleAddStaffKhataEntry}
+            onUpdateStaffSalary={
+              isOwnerCloud
+                ? (staff, salary) =>
+                    handleSaveStaffMember({
+                      ...staff,
+                      monthlySalary: salary > 0 ? salary : undefined,
+                    })
+                : undefined
+            }
           />
         ) : activeTab === 'scrap' && isOwnerCloud ? (
           <ScrapTab

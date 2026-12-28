@@ -803,6 +803,11 @@ export async function saveCloudStaffKhataEntry(e: {
   await setDoc(doc(db, 'staff_khata', e.id), payload)
 }
 
+export async function deleteCloudStaffKhataEntry(entryId: string): Promise<void> {
+  if (!entryId) return
+  await deleteDoc(doc(db, 'staff_khata', entryId))
+}
+
 export async function saveCloudDarazEntry(e: {
   id: string
   dateKey: string

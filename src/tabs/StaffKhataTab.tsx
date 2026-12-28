@@ -1,4 +1,16 @@
-import { ArrowDownLeft, ArrowUpRight, Plus, Sparkles, Wallet, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Pencil,
+  Plus,
+  Sparkles,
+  Wallet,
+  X,
+} from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import {
   MONEY_SOURCES,
@@ -7,6 +19,7 @@ import {
 } from '../lib/financeHelpers'
 import { formatRs, generateId, getPktDateKey, sanitizeNumberInput } from '../lib/format'
 import type {
+  AttendanceRecord,
   MoneySource,
   StaffKhataEntry,
   StaffKhataTxType,
@@ -16,11 +29,31 @@ import type {
 interface StaffKhataTabProps {
   roster: StaffMember[]
   entries: StaffKhataEntry[]
+  attendanceRecords?: AttendanceRecord[]
   isOwner: boolean
   lockedStaffName?: string // When staff views own khata
   initialStaffId?: string | null
   actorName: string
   onAddEntry: (entry: StaffKhataEntry) => void
+  onUpdateStaffSalary?: (staff: StaffMember, monthlySalary: number) => void
+}
+
+function shiftMonthKey(monthKey: string, deltaMonths: number): string {
+  const [y, m] = monthKey.split('-').map(Number)
+  if (!Number.isFinite(y) || !Number.isFinite(m)) return monthKey
+  const d = new Date(Date.UTC(y, m - 1 + deltaMonths, 1))
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+function formatMonthLabel(monthKey: string): string {
+  const [y, m] = monthKey.split('-').map(Number)
+  if (!Number.isFinite(y) || !Number.isFinite(m)) return monthKey
+  const d = new Date(Date.UTC(y, m - 1, 1))
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(d)
 }
 
 const DEBIT_TYPES: { id: StaffKhataTxType; label: string }[] = [
@@ -53,13 +86,16 @@ const TYPE_LABEL: Record<StaffKhataTxType, string> = {
 export function StaffKhataTab({
   roster,
   entries,
+  attendanceRecords = [],
   isOwner,
   lockedStaffName,
   initialStaffId,
   actorName,
   onAddEntry,
+  onUpdateStaffSalary,
 }: StaffKhataTabProps) {
   const todayKey = getPktDateKey(Date.now())
+  const currentMonthKey = todayKey.slice(0, 7)
   const visibleRoster = useMemo(() => {
     if (isOwner) return roster
     const match = (lockedStaffName || '').trim().toLowerCase()
@@ -69,6 +105,11 @@ export function StaffKhataTab({
   const [selectedStaffId, setSelectedStaffId] = useState<string>(
     initialStaffId || visibleRoster[0]?.id || '',
   )
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey)
+  const [ledgerFilter, setLedgerFilter] = useState<'all' | 'salary' | 'comm' | 'debit'>('all')
+  const [salaryModalOpen, setSalaryModalOpen] = useState(false)
+  const [salaryDraft, setSalaryDraft] = useState('')
+
   useEffect(() => {
     if (initialStaffId) setSelectedStaffId(initialStaffId)
   }, [initialStaffId])
@@ -84,15 +125,84 @@ export function StaffKhataTab({
 
   const ledger = useMemo(() => {
     if (!activeStaff) return []
-    return entries
+    const base = entries
       .filter((e) => e.staffId === activeStaff.id)
       .sort((a, b) => b.createdAt - a.createdAt)
-  }, [entries, activeStaff])
+    if (ledgerFilter === 'all') return base
+    if (ledgerFilter === 'salary') {
+      return base.filter((e) => e.type === 'salary_credit' || e.type === 'salary_payment')
+    }
+    if (ledgerFilter === 'comm') {
+      return base.filter(
+        (e) =>
+          e.type === 'commission' ||
+          e.type === 'target_bonus' ||
+          e.type === 'daily_commission_taken' ||
+          e.type === 'target_bonus_taken',
+      )
+    }
+    return base.filter((e) => e.direction === 'debit')
+  }, [entries, activeStaff, ledgerFilter])
 
   const totals = useMemo(
     () => (activeStaff ? getStaffKhataBalance(entries, activeStaff.id) : { totalCredit: 0, totalDebit: 0, balance: 0 }),
     [entries, activeStaff],
   )
+
+  const monthSalaryStats = useMemo(() => {
+    if (!activeStaff) return null
+    const monthlySalary = Math.max(0, Math.round(Number(activeStaff.monthlySalary) || 0))
+    const perDayRate = monthlySalary > 0 ? Math.round(monthlySalary / 30) : 0
+
+    let present = 0
+    let late = 0
+    let halfDay = 0
+    let absent = 0
+    let leave = 0
+    for (const r of attendanceRecords) {
+      if (r.staffId !== activeStaff.id) continue
+      if (!r.dateKey || !r.dateKey.startsWith(selectedMonth)) continue
+      if (r.status === 'present') present++
+      else if (r.status === 'late') late++
+      else if (r.status === 'half_day') halfDay++
+      else if (r.status === 'absent') absent++
+      else if (r.status === 'leave') leave++
+    }
+    const netWorkingDays = present + late + halfDay * 0.5
+    const totalChuttiyan = absent + leave + halfDay * 0.5
+    const earnedSalary = monthlySalary > 0 ? Math.round((monthlySalary / 30) * netWorkingDays) : 0
+    const chuttiKatoti = monthlySalary > 0 ? Math.round((monthlySalary / 30) * totalChuttiyan) : 0
+
+    let autoCreditedMonth = 0
+    let manualSalaryCreditCount = 0
+    let salaryPaidMonth = 0
+    for (const e of entries) {
+      if (e.staffId !== activeStaff.id) continue
+      if (!e.dateKey || !e.dateKey.startsWith(selectedMonth)) continue
+      if (e.id.startsWith('sk_auto_sal_')) autoCreditedMonth += e.amount
+      else if (e.direction === 'credit' && e.type === 'salary_credit') manualSalaryCreditCount += 1
+      if (e.direction === 'debit' && (e.type === 'salary_payment' || e.type === 'advance')) {
+        salaryPaidMonth += e.amount
+      }
+    }
+
+    return {
+      monthlySalary,
+      perDayRate,
+      present,
+      late,
+      halfDay,
+      absent,
+      leave,
+      netWorkingDays,
+      totalChuttiyan,
+      earnedSalary,
+      chuttiKatoti,
+      autoCreditedMonth,
+      manualSalaryCreditCount,
+      salaryPaidMonth,
+    }
+  }, [activeStaff, attendanceRecords, entries, selectedMonth])
 
   const openModal = (dir: 'debit' | 'credit') => {
     setModalOpen(dir)
@@ -101,6 +211,20 @@ export function StaffKhataTab({
     setSource('upar_galla')
     setDateKey(todayKey)
     setNote('')
+  }
+
+  const handleOpenSalaryModal = () => {
+    if (!activeStaff) return
+    setSalaryDraft(activeStaff.monthlySalary ? String(Math.round(activeStaff.monthlySalary)) : '')
+    setSalaryModalOpen(true)
+  }
+
+  const handleSaveSalary = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!activeStaff || !onUpdateStaffSalary) return
+    const val = Math.max(0, Math.round(sanitizeNumberInput(salaryDraft)))
+    onUpdateStaffSalary(activeStaff, val)
+    setSalaryModalOpen(false)
   }
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -132,7 +256,7 @@ export function StaffKhataTab({
             {isOwner ? 'Staff Running Khata' : 'My Running Khata'}
           </h2>
           <p className="text-xs text-slate-500">
-            Credits (Commission, Bonus, Salary) vs Debits (Taken, Advance, Salary Paid)
+            Auto Tankhwah (30 din hisaab) + Commission + Bonus vs Advance / Payments
           </p>
         </div>
         {isOwner && activeStaff && (
@@ -181,6 +305,11 @@ export function StaffKhataTab({
                 <div className={`tabular-nums text-[10.5px] font-bold ${selected ? 'text-emerald-100' : bal >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
                   {formatRs(Math.abs(bal))} {bal >= 0 ? 'Dena Hai' : 'Advance'}
                 </div>
+                {s.monthlySalary && s.monthlySalary > 0 ? (
+                  <div className={`text-[9.5px] font-semibold ${selected ? 'text-emerald-200' : 'text-slate-400'}`}>
+                    {formatRs(Math.round(s.monthlySalary / 30))}/din
+                  </div>
+                ) : null}
               </button>
             )
           })}
@@ -193,6 +322,117 @@ export function StaffKhataTab({
         </div>
       ) : (
         <>
+          {/* Monthly Salary & Chutti Hisaab Card (30-Day Standard) */}
+          {monthSalaryStats && (
+            <div className="space-y-3 rounded-3xl border border-[#C5DDD4] bg-white p-4 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5 text-sm font-black text-slate-900">
+                    <Calendar className="h-4 w-4 text-[#146356]" />
+                    Mahine ki Tankhwah (30-Day Hisaab)
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    {monthSalaryStats.monthlySalary > 0
+                      ? `${formatRs(monthSalaryStats.monthlySalary)} ÷ 30 din = ${formatRs(monthSalaryStats.perDayRate)} / din (Present/Late = 1 din, Half-Day = ½ din)`
+                      : 'Monthly salary set karein taake har Present din khud hi Total Jama mein add ho.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                    <button
+                      type="button"
+                      aria-label="Previous month"
+                      onClick={() => setSelectedMonth((m) => shiftMonthKey(m, -1))}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-slate-700 shadow-2xs"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <span className="min-w-[104px] text-center text-xs font-extrabold text-slate-800">
+                      {formatMonthLabel(selectedMonth)}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Next month"
+                      onClick={() => setSelectedMonth((m) => shiftMonthKey(m, 1))}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-slate-700 shadow-2xs"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                  {isOwner && onUpdateStaffSalary && (
+                    <button
+                      type="button"
+                      onClick={handleOpenSalaryModal}
+                      className="inline-flex h-9 items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-extrabold text-[#146356] hover:bg-emerald-100"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      {monthSalaryStats.monthlySalary > 0 ? 'Edit Salary' : '+ Set Salary'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {monthSalaryStats.monthlySalary > 0 && (
+                <>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-2.5">
+                      <div className="text-[10px] font-bold uppercase text-slate-500">
+                        Monthly Salary
+                      </div>
+                      <div className="tabular-nums mt-0.5 text-base font-black text-slate-900">
+                        {formatRs(monthSalaryStats.monthlySalary)}
+                      </div>
+                      <div className="text-[10px] font-bold text-[#146356]">
+                        1 din = {formatRs(monthSalaryStats.perDayRate)}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-2.5">
+                      <div className="text-[10px] font-bold uppercase text-emerald-800">
+                        Kaam ke Din
+                      </div>
+                      <div className="tabular-nums mt-0.5 text-base font-black text-emerald-950">
+                        {monthSalaryStats.netWorkingDays.toFixed(1)} din
+                      </div>
+                      <div className="text-[10px] font-semibold text-emerald-800">
+                        P:{monthSalaryStats.present} • L:{monthSalaryStats.late} • ½:{monthSalaryStats.halfDay}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-rose-200 bg-rose-50 p-2.5">
+                      <div className="text-[10px] font-bold uppercase text-rose-800">
+                        Chuttiyan
+                      </div>
+                      <div className="tabular-nums mt-0.5 text-base font-black text-rose-950">
+                        {monthSalaryStats.totalChuttiyan.toFixed(1)} din
+                      </div>
+                      <div className="text-[10px] font-semibold text-rose-800">
+                        Abs:{monthSalaryStats.absent} • Leave:{monthSalaryStats.leave} • Katoti: {formatRs(monthSalaryStats.chuttiKatoti)}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-[#146356]/30 bg-[#E6F4F1] p-2.5">
+                      <div className="text-[10px] font-bold uppercase text-[#146356]">
+                        Tankhwah (Earned)
+                      </div>
+                      <div className="tabular-nums mt-0.5 text-base font-black text-[#0E4A40]">
+                        {formatRs(monthSalaryStats.earnedSalary)}
+                      </div>
+                      <div className="text-[10px] font-semibold text-[#2C423B]">
+                        Auto Jama: {formatRs(monthSalaryStats.autoCreditedMonth)}
+                      </div>
+                    </div>
+                  </div>
+                  {monthSalaryStats.manualSalaryCreditCount > 0 && monthSalaryStats.autoCreditedMonth > 0 && (
+                    <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-950">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                      <span>
+                        Is mahine mein {monthSalaryStats.manualSalaryCreditCount} manual Salary Credit bhi hai — double na ho jaye, neeche list check kar lein.
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
           {/* Balance KPI Row */}
           <div className="grid grid-cols-3 gap-2.5">
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3">
@@ -224,15 +464,41 @@ export function StaffKhataTab({
             </div>
           </div>
 
+          {/* Ledger Filter Chips */}
+          <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'salary', label: 'Salary / Tankhwah' },
+                { id: 'comm', label: 'Commission / Bonus' },
+                { id: 'debit', label: 'Paid / Advance' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setLedgerFilter(f.id)}
+                className={`h-8 shrink-0 rounded-full px-3 text-[11px] font-extrabold transition ${
+                  ledgerFilter === f.id
+                    ? 'bg-[#146356] text-white'
+                    : 'border border-slate-200 bg-white text-slate-600'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
           {/* Ledger List */}
           <div className="space-y-2">
             {ledger.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500">
-                No transactions in {activeStaff.name}&apos;s khata yet.
+                No transactions in {activeStaff.name}&apos;s khata for this filter.
               </div>
             ) : (
               ledger.map((tx) => {
                 const isCredit = tx.direction === 'credit'
+                const isAutoSalary = tx.id.startsWith('sk_auto_sal_')
                 return (
                   <div
                     key={tx.id}
@@ -252,11 +518,11 @@ export function StaffKhataTab({
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold text-slate-900">
-                          <span>{TYPE_LABEL[tx.type] || tx.type}</span>
+                          <span>{isAutoSalary ? 'Daily Salary' : TYPE_LABEL[tx.type] || tx.type}</span>
                           {tx.id.startsWith('sk_auto_') && (
                             <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[9px] font-extrabold text-emerald-800">
                               <Sparkles className="h-2.5 w-2.5" />
-                              Auto
+                              {isAutoSalary ? 'Auto • Salary' : 'Auto'}
                             </span>
                           )}
                         </div>
@@ -381,6 +647,82 @@ export function StaffKhataTab({
             >
               Save Entry
             </button>
+          </form>
+        </div>
+      )}
+
+      {/* Set / Edit Monthly Salary Modal (Owner only) */}
+      {salaryModalOpen && activeStaff && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
+          onClick={() => setSalaryModalOpen(false)}
+        >
+          <form
+            onSubmit={handleSaveSalary}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Monthly Salary — {activeStaff.name}
+                </h3>
+                <p className="text-[11px] text-slate-500">30 din ke hisaab se roz ki tankhwah auto Jama hogi</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSalaryModalOpen(false)}
+                className="text-slate-400"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Mahine ki Salary (Rs.)
+              </label>
+              <input
+                type="number"
+                min="0"
+                autoFocus
+                value={salaryDraft}
+                onChange={(e) => setSalaryDraft(e.target.value)}
+                placeholder="e.g., 25000"
+                className="h-11 w-full rounded-xl border border-slate-200 px-3 text-base font-extrabold text-slate-900"
+              />
+              {(() => {
+                const n = Math.max(0, Math.round(sanitizeNumberInput(salaryDraft)))
+                if (n <= 0) {
+                  return (
+                    <p className="mt-1.5 text-[11px] text-slate-400">
+                      0 ya khali rakhne par auto daily salary band rahegi.
+                    </p>
+                  )
+                }
+                const perDay = Math.round(n / 30)
+                const halfDay = Math.round((n / 30) * 0.5)
+                return (
+                  <div className="mt-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900">
+                    1 Din (Present/Late): <strong>+{formatRs(perDay)}</strong> • Half-Day: <strong>+{formatRs(halfDay)}</strong>
+                  </div>
+                )
+              })()}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setSalaryModalOpen(false)}
+                className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-11 flex-1 rounded-xl bg-[#146356] text-xs font-extrabold text-white"
+              >
+                Save Salary
+              </button>
+            </div>
           </form>
         </div>
       )}
