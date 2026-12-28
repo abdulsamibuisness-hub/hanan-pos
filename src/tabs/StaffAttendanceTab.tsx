@@ -8,7 +8,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Eye,
+  EyeOff,
   FileBarChart2,
+  KeyRound,
+  Lock,
   Moon,
   RotateCcw,
   Sun,
@@ -21,7 +25,9 @@ import { useMemo, useState } from 'react'
 import { STAFF_ROLES, getStaffKhataBalance } from '../lib/financeHelpers'
 import { formatRs, generateId, getPktDateKey, startOfPktDay } from '../lib/format'
 import { calcProfitCommission, calcTargetBonus } from '../lib/modulesStore'
+import { hashOwnerPin, sha256Hex } from '../lib/ownerAuth'
 import type {
+  AttendanceConfig,
   AttendanceRecord,
   AttendanceStatus,
   Receipt,
@@ -34,11 +40,14 @@ interface StaffAttendanceTabProps {
   roster: StaffMember[]
   records: AttendanceRecord[]
   lateAfterTime: string // HH:mm e.g. '10:30'
+  attendanceConfig?: AttendanceConfig | null
   actorName: string
   isOwner?: boolean
   receipts?: Receipt[]
   staffKhataEntries?: StaffKhataEntry[]
   onChangeLateAfterTime: (time: string) => void
+  onSaveAttendanceConfig?: (cfg: AttendanceConfig) => void | Promise<void>
+  onVerifyOwnerPin?: (pin: string) => Promise<boolean>
   onSaveStaffMember: (member: StaffMember) => void
   onMarkAttendance: (record: AttendanceRecord) => void
   onDeleteAttendance?: (recordId: string) => void
@@ -54,12 +63,103 @@ function getCurrentPktTimeHHMM(): string {
       minute: '2-digit',
       hour12: false,
     }).formatToParts(new Date())
-    const h = parts.find((p) => p.type === 'hour')?.value || '10'
+    let h = parts.find((p) => p.type === 'hour')?.value || '10'
+    if (h === '24') h = '00'
     const m = parts.find((p) => p.type === 'minute')?.value || '00'
     return `${h}:${m}`
   } catch {
     return '10:00'
   }
+}
+
+function formatTime12h(hhmm?: string): string {
+  if (!hhmm || !hhmm.includes(':')) return hhmm || ''
+  const [rawH, rawM] = hhmm.split(':').map(Number)
+  if (!Number.isFinite(rawH) || !Number.isFinite(rawM)) return hhmm
+  const period = rawH >= 12 ? 'PM' : 'AM'
+  const h12 = rawH % 12 === 0 ? 12 : rawH % 12
+  return `${h12}:${String(rawM).padStart(2, '0')} ${period}`
+}
+
+function parseHHMMTo12h(hhmm: string): { hour: number; minute: number; period: 'AM' | 'PM' } {
+  const [rawH, rawM] = (hhmm || '10:00').split(':').map(Number)
+  const h = Number.isFinite(rawH) ? Math.min(23, Math.max(0, rawH)) : 10
+  const m = Number.isFinite(rawM) ? Math.min(59, Math.max(0, rawM)) : 0
+  return {
+    hour: h % 12 === 0 ? 12 : h % 12,
+    minute: m,
+    period: h >= 12 ? 'PM' : 'AM',
+  }
+}
+
+function compose12hToHHMM(hour: number, minute: number, period: 'AM' | 'PM'): string {
+  let h24 = hour % 12
+  if (period === 'PM') h24 += 12
+  return `${String(h24).padStart(2, '0')}:${String(Math.min(59, Math.max(0, minute))).padStart(2, '0')}`
+}
+
+function Time12hPicker({
+  value,
+  onChange,
+  compact = false,
+  className = '',
+}: {
+  value: string
+  onChange: (hhmm: string) => void
+  compact?: boolean
+  className?: string
+}) {
+  const { hour, minute, period } = parseHHMMTo12h(value)
+  const selCls = compact
+    ? 'h-8 rounded-lg border border-slate-200 bg-white px-1.5 text-xs font-extrabold text-slate-900'
+    : 'h-11 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-sm font-extrabold text-slate-900'
+  return (
+    <div className={`inline-flex items-center gap-1 ${className}`}>
+      <select
+        aria-label="Hour"
+        value={hour}
+        onChange={(e) => onChange(compose12hToHHMM(Number(e.target.value), minute, period))}
+        className={selCls}
+      >
+        {[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((h) => (
+          <option key={h} value={h}>
+            {h}
+          </option>
+        ))}
+      </select>
+      <span className="font-black text-slate-400">:</span>
+      <select
+        aria-label="Minute"
+        value={minute}
+        onChange={(e) => onChange(compose12hToHHMM(hour, Number(e.target.value), period))}
+        className={selCls}
+      >
+        {Array.from({ length: 60 }, (_, m) => (
+          <option key={m} value={m}>
+            {String(m).padStart(2, '0')}
+          </option>
+        ))}
+      </select>
+      <div
+        className={`inline-flex overflow-hidden border border-slate-200 bg-slate-100 p-0.5 ${
+          compact ? 'rounded-lg' : 'rounded-xl'
+        }`}
+      >
+        {(['AM', 'PM'] as const).map((p) => (
+          <button
+            key={p}
+            type="button"
+            onClick={() => onChange(compose12hToHHMM(hour, minute, p))}
+            className={`font-extrabold transition ${
+              compact ? 'h-7 rounded-md px-2 text-[10.5px]' : 'h-9 rounded-lg px-3 text-xs'
+            } ${period === p ? 'bg-[#146356] text-white shadow-2xs' : 'text-slate-600'}`}
+          >
+            {p}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 function isOffHoursPkt(hhmm: string): boolean {
@@ -83,6 +183,12 @@ function shiftDateKey(dateKey: string, deltaDays: number): string {
   const [y, m, d] = dateKey.split('-').map(Number)
   const dt = new Date(Date.UTC(y, m - 1, d + deltaDays))
   return dt.toISOString().slice(0, 10)
+}
+
+function formatDateDMY(dateKey: string): string {
+  const parts = dateKey.split('-')
+  if (parts.length !== 3) return dateKey
+  return `${parts[2]}/${parts[1]}/${parts[0]}`
 }
 
 const STATUS_BADGE: Record<AttendanceStatus, { label: string; emoji: string; cls: string; btnActive: string }> = {
@@ -122,11 +228,14 @@ export function StaffAttendanceTab({
   roster,
   records,
   lateAfterTime,
+  attendanceConfig,
   actorName,
   isOwner = true,
   receipts = [],
   staffKhataEntries = [],
   onChangeLateAfterTime,
+  onSaveAttendanceConfig,
+  onVerifyOwnerPin,
   onSaveStaffMember,
   onMarkAttendance,
   onDeleteAttendance,
@@ -135,18 +244,45 @@ export function StaffAttendanceTab({
 }: StaffAttendanceTabProps) {
   const todayKey = getPktDateKey(Date.now())
   const nowPkt = getCurrentPktTimeHHMM()
+  const nowPkt12 = formatTime12h(nowPkt)
   const offHoursNow = isOffHoursPkt(nowPkt)
+
+  const pinEnabled = Boolean(attendanceConfig?.pinEnabled)
+  const hasHaazriPin = Boolean(attendanceConfig?.pinHash && attendanceConfig?.pinSalt)
 
   const [view, setView] = useState<'daily' | 'report' | 'archive'>('daily')
   const [selectedDate, setSelectedDate] = useState(todayKey)
+  const [dailyFilter, setDailyFilter] = useState<'all' | AttendanceStatus | 'unmarked'>('all')
   const [addOpen, setAddOpen] = useState(false)
   const [halfDayModal, setHalfDayModal] = useState<{ staff: StaffMember; record?: AttendanceRecord } | null>(null)
+  const [arrivalEditModal, setArrivalEditModal] = useState<{
+    staff: StaffMember
+    record: AttendanceRecord
+    time: string
+  } | null>(null)
   const [nightConfirm, setNightConfirm] = useState<{
     staff: StaffMember
     status: AttendanceStatus
     reason: string
     arrivalTime: string
   } | null>(null)
+
+  // PIN Unlock prompt (triggered whenever editing/undoing an already-marked entry while lock is ON)
+  const [pinPrompt, setPinPrompt] = useState<{
+    title: string
+    subtitle: string
+    onUnlocked: () => void
+  } | null>(null)
+  const [pinInput, setPinInput] = useState('')
+  const [pinError, setPinError] = useState('')
+  const [pinChecking, setPinChecking] = useState(false)
+
+  // Owner Haazri PIN Setup modal
+  const [pinSetupOpen, setPinSetupOpen] = useState(false)
+  const [setupPinEnabled, setSetupPinEnabled] = useState(true)
+  const [setupPinValue, setSetupPinValue] = useState('')
+  const [showSetupPin, setShowSetupPin] = useState(false)
+  const [savingPinSetup, setSavingPinSetup] = useState(false)
 
   // Report filters & selected single boy + "Checked" review badges
   const [reportFrom, setReportFrom] = useState(() => getPktDateKey(startOfPktDay(Date.now()) - 29 * 86_400_000))
@@ -173,6 +309,15 @@ export function StaffAttendanceTab({
     return m
   }, [records])
 
+  const filteredActiveStaff = useMemo(() => {
+    if (dailyFilter === 'all') return activeStaff
+    return activeStaff.filter((s) => {
+      const rec = recordMap.get(`${s.id}_${selectedDate}`)
+      if (dailyFilter === 'unmarked') return !rec
+      return rec?.status === dailyFilter
+    })
+  }, [activeStaff, dailyFilter, recordMap, selectedDate])
+
   const absentStreakByStaff = useMemo(() => {
     const out = new Map<string, number>()
     if (!isOwner) return out
@@ -191,6 +336,117 @@ export function StaffAttendanceTab({
     return out
   }, [activeStaff, recordMap, isOwner])
 
+  const requirePinIfMarked = (
+    staff: StaffMember,
+    actionLabel: string,
+    run: () => void,
+    forceLock?: boolean,
+  ) => {
+    const existing = recordMap.get(`${staff.id}_${selectedDate}`)
+    const shouldLock = forceLock ?? (Boolean(existing) && pinEnabled)
+    if (!shouldLock) {
+      run()
+      return
+    }
+    if (!hasHaazriPin && !isOwner) {
+      onToast('Haazri lock hai — Owner ne abhi Haazri PIN set nahi kiya.', 'error')
+      return
+    }
+    setPinInput('')
+    setPinError('')
+    setPinPrompt({
+      title: 'Haazri PIN Darj Karein',
+      subtitle: `${staff.name} — ${actionLabel}`,
+      onUnlocked: run,
+    })
+  }
+
+  const handleVerifyPinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!pinPrompt) return
+    const clean = pinInput.trim()
+    if (!/^\d{4}$/.test(clean)) {
+      setPinError('4 digits ka PIN darj karein.')
+      return
+    }
+    setPinChecking(true)
+    setPinError('')
+    try {
+      let ok = false
+      if (attendanceConfig?.pinSalt && attendanceConfig?.pinHash) {
+        const candidate = await sha256Hex(`${attendanceConfig.pinSalt}:${clean}`)
+        if (candidate === attendanceConfig.pinHash) ok = true
+      }
+      if (!ok && isOwner && onVerifyOwnerPin) {
+        ok = await onVerifyOwnerPin(clean)
+      }
+      if (!ok) {
+        setPinError('Ghalat PIN! Dobara try karein.')
+        setPinInput('')
+        return
+      }
+      const nextAction = pinPrompt.onUnlocked
+      setPinPrompt(null)
+      setPinInput('')
+      setPinError('')
+      nextAction()
+    } finally {
+      setPinChecking(false)
+    }
+  }
+
+  const openPinSetupModal = () => {
+    setSetupPinEnabled(attendanceConfig ? attendanceConfig.pinEnabled : true)
+    setSetupPinValue('')
+    setShowSetupPin(false)
+    setPinSetupOpen(true)
+  }
+
+  const handleSavePinSetup = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!onSaveAttendanceConfig) return
+    const trimmed = setupPinValue.trim()
+    if (trimmed && !/^\d{4}$/.test(trimmed)) {
+      onToast('PIN bilkul 4 digits ka hona chahiye (e.g. 2580).', 'error')
+      return
+    }
+    if (setupPinEnabled && !trimmed && !hasHaazriPin) {
+      onToast('Pehle 4-digit Haazri PIN likhein.', 'error')
+      return
+    }
+    setSavingPinSetup(true)
+    try {
+      let pinSalt = attendanceConfig?.pinSalt
+      let pinHash = attendanceConfig?.pinHash
+      if (trimmed) {
+        const hashed = await hashOwnerPin(trimmed)
+        pinSalt = hashed.pinSalt
+        pinHash = hashed.pinHash
+      }
+      await onSaveAttendanceConfig({
+        lateAfterTime: lateAfterTime || '10:30',
+        pinEnabled: setupPinEnabled,
+        pinSalt,
+        pinHash,
+        updatedAt: Date.now(),
+      })
+      setPinSetupOpen(false)
+      setSetupPinValue('')
+      onToast(
+        setupPinEnabled
+          ? trimmed
+            ? `Haazri PIN (${trimmed}) save ho gaya aur lock ON hai!`
+            : 'Haazri PIN lock ON hai!'
+          : 'Haazri PIN lock OFF kar diya gaya.',
+        'success',
+      )
+    } catch (err) {
+      onToast(`PIN save error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+    } finally {
+      setSavingPinSetup(false)
+    }
+  }
+
   const commitMark = (staff: StaffMember, status: AttendanceStatus, arrivalOverride?: string) => {
     const nowTime = arrivalOverride ?? getCurrentPktTimeHHMM()
     if (status === 'half_day') {
@@ -200,6 +456,7 @@ export function StaffAttendanceTab({
       setHalfDayModal({ staff, record: existing })
       return
     }
+    const existing = recordMap.get(`${staff.id}_${selectedDate}`)
     const resolvedStatus: AttendanceStatus =
       status === 'present' && isTimeAfter(nowTime, lateAfterTime) ? 'late' : status
     const rec: AttendanceRecord = {
@@ -208,51 +465,103 @@ export function StaffAttendanceTab({
       staffName: staff.name,
       dateKey: selectedDate,
       status: resolvedStatus,
-      arrivalTime: resolvedStatus === 'present' || resolvedStatus === 'late' ? nowTime : undefined,
+      arrivalTime:
+        resolvedStatus === 'present' || resolvedStatus === 'late'
+          ? arrivalOverride ?? existing?.arrivalTime ?? nowTime
+          : undefined,
       markedBy: actorName || (isOwner ? 'Owner' : 'Haazri Boy'),
       updatedAt: Date.now(),
     }
     onMarkAttendance(rec)
     onToast(
       resolvedStatus === 'late'
-        ? `${staff.name} marked Late (${nowTime})`
-        : `${staff.name} marked ${STATUS_BADGE[resolvedStatus].label}!`,
+        ? `${staff.name} marked Late (${formatTime12h(rec.arrivalTime || nowTime)})`
+        : `${staff.name} marked ${STATUS_BADGE[resolvedStatus].label}${rec.arrivalTime ? ` (${formatTime12h(rec.arrivalTime)})` : ''}!`,
       'success',
     )
   }
 
   const handleQuickMark = (staff: StaffMember, status: AttendanceStatus, arrivalOverride?: string) => {
-    const nowTime = arrivalOverride ?? getCurrentPktTimeHHMM()
-    const isArrivalMark = status === 'present' || status === 'late' || status === 'half_day'
-    // Friendly safety check for accidental 1 AM / off-hours marks or future dates
-    if (arrivalOverride === undefined && isArrivalMark) {
-      if (selectedDate > todayKey) {
-        setNightConfirm({
-          staff,
-          status,
-          reason: `Ye future date (${selectedDate}) hai — kya waqai lagani hai?`,
-          arrivalTime: nowTime,
-        })
-        return
-      }
-      if (selectedDate === todayKey && isOffHoursPkt(nowTime)) {
-        setNightConfirm({
-          staff,
-          status,
-          reason: `Abhi raat / off-time (${nowTime} PKT) hai — kahin galti se haazri to nahi dab gayi?`,
-          arrivalTime: nowTime,
-        })
-        return
-      }
+    const existing = recordMap.get(`${staff.id}_${selectedDate}`)
+    // Tapping the same non-half-day active status again is a harmless no-op
+    if (arrivalOverride === undefined && existing && existing.status === status && status !== 'half_day') {
+      return
     }
-    commitMark(staff, status, arrivalOverride)
+
+    const execute = () => {
+      const nowTime = arrivalOverride ?? getCurrentPktTimeHHMM()
+      const isArrivalMark = status === 'present' || status === 'late' || status === 'half_day'
+      // Friendly safety check for accidental 1 AM / off-hours marks or future dates
+      if (arrivalOverride === undefined && isArrivalMark) {
+        if (selectedDate > todayKey) {
+          setNightConfirm({
+            staff,
+            status,
+            reason: `Ye future date (${formatDateDMY(selectedDate)}) hai — kya waqai lagani hai?`,
+            arrivalTime: nowTime,
+          })
+          return
+        }
+        if (selectedDate === todayKey && isOffHoursPkt(nowTime)) {
+          setNightConfirm({
+            staff,
+            status,
+            reason: `Abhi raat / off-time (${formatTime12h(nowTime)} PKT) hai — kahin galti se haazri to nahi dab gayi?`,
+            arrivalTime: nowTime,
+          })
+          return
+        }
+      }
+      commitMark(staff, status, arrivalOverride)
+    }
+
+    if (existing) {
+      requirePinIfMarked(
+        staff,
+        `${STATUS_BADGE[existing.status].label} → ${STATUS_BADGE[status].label}`,
+        execute,
+      )
+      return
+    }
+    execute()
+  }
+
+  const handleOpenArrivalEdit = (staff: StaffMember, rec: AttendanceRecord) => {
+    const open = () =>
+      setArrivalEditModal({
+        staff,
+        record: rec,
+        time: rec.arrivalTime || getCurrentPktTimeHHMM(),
+      })
+    requirePinIfMarked(staff, 'In Time tabdeel karein', open)
+  }
+
+  const handleSaveArrivalEdit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!arrivalEditModal) return
+    const { staff, record, time } = arrivalEditModal
+    if (record.status === 'half_day') {
+      const updated: AttendanceRecord = {
+        ...record,
+        arrivalTime: time,
+        markedBy: actorName || (isOwner ? 'Owner' : 'Haazri Boy'),
+        updatedAt: Date.now(),
+      }
+      onMarkAttendance(updated)
+      onToast(`${staff.name} In time updated (${formatTime12h(time)})`, 'success')
+    } else {
+      commitMark(staff, 'present', time)
+    }
+    setArrivalEditModal(null)
   }
 
   const handleClearMark = (staff: StaffMember) => {
     const recId = `${staff.id}_${selectedDate}`
     if (!recordMap.has(recId)) return
-    onDeleteAttendance?.(recId)
-    onToast(`${staff.name} ki haazri hata di (Not Marked).`, 'info')
+    requirePinIfMarked(staff, 'Haazri Undo / Hatayein', () => {
+      onDeleteAttendance?.(recId)
+      onToast(`${staff.name} ki haazri hata di (Not Marked).`, 'info')
+    })
   }
 
   const handleSaveHalfDay = (e: React.FormEvent) => {
@@ -273,7 +582,7 @@ export function StaffAttendanceTab({
     }
     onMarkAttendance(rec)
     setHalfDayModal(null)
-    onToast(`${staff.name} marked Half-Day (out ${rec.departureTime})`, 'success')
+    onToast(`${staff.name} marked Half-Day (out ${formatTime12h(rec.departureTime)})`, 'success')
   }
 
   const handleAddStaff = (e: React.FormEvent) => {
@@ -422,7 +731,7 @@ export function StaffAttendanceTab({
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {offHoursNow ? (
                 <Moon className="h-5 w-5 text-amber-300" />
               ) : (
@@ -432,8 +741,14 @@ export function StaffAttendanceTab({
                 {isOwner ? 'Staff & Haazri' : 'Subah ki Haazri'}
               </h2>
               <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-bold">
-                {nowPkt} PKT
+                {nowPkt12} PKT
               </span>
+              {pinEnabled && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2 py-0.5 text-[10px] font-bold text-emerald-100 ring-1 ring-white/25">
+                  <Lock className="h-2.5 w-2.5" />
+                  PIN Lock ON
+                </span>
+              )}
             </div>
             <p className="mt-0.5 text-xs text-white/80">
               {offHoursNow
@@ -442,14 +757,30 @@ export function StaffAttendanceTab({
             </p>
           </div>
           {isOwner && (
-            <button
-              type="button"
-              onClick={() => setAddOpen(true)}
-              className="flex h-10 items-center gap-1.5 rounded-2xl bg-white px-4 text-xs font-extrabold text-[#146356] shadow-sm active:scale-95"
-            >
-              <UserPlus className="h-4 w-4" />
-              Add Staff
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {onSaveAttendanceConfig && (
+                <button
+                  type="button"
+                  onClick={openPinSetupModal}
+                  className={`flex h-10 items-center gap-1.5 rounded-2xl px-3.5 text-xs font-extrabold shadow-sm active:scale-95 ${
+                    pinEnabled && hasHaazriPin
+                      ? 'bg-emerald-950/35 text-white ring-1 ring-white/30 hover:bg-emerald-950/50'
+                      : 'bg-amber-300 text-slate-900 hover:bg-amber-200'
+                  }`}
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {pinEnabled && hasHaazriPin ? 'Haazri PIN: ON' : 'Set Haazri PIN'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setAddOpen(true)}
+                className="flex h-10 items-center gap-1.5 rounded-2xl bg-white px-4 text-xs font-extrabold text-[#146356] shadow-sm active:scale-95"
+              >
+                <UserPlus className="h-4 w-4" />
+                Add Staff
+              </button>
+            </div>
           )}
         </div>
         <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/20">
@@ -522,42 +853,118 @@ export function StaffAttendanceTab({
                 </button>
               )}
             </div>
-            {isOwner && (
-              <div className="flex items-center gap-2">
+            {isOwner ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <Clock className="h-3.5 w-3.5 text-amber-600" />
-                <label className="text-xs font-bold text-slate-600">Late After:</label>
-                <input
-                  type="time"
+                <span className="text-xs font-bold text-slate-600">Late After:</span>
+                <Time12hPicker
+                  compact
                   value={lateAfterTime}
-                  onChange={(e) => onChangeLateAfterTime(e.target.value)}
-                  className="h-9 rounded-xl border border-amber-200 bg-amber-50 px-2 text-xs font-bold text-amber-900"
+                  onChange={onChangeLateAfterTime}
                 />
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 rounded-xl bg-amber-50 px-2.5 py-1.5 text-[11px] font-extrabold text-amber-900 ring-1 ring-amber-200">
+                <Clock className="h-3.5 w-3.5 text-amber-600" />
+                Late After: {formatTime12h(lateAfterTime)}
               </div>
             )}
           </div>
 
-          {/* 5-Box Live Counter Strip */}
-          <div className="grid grid-cols-5 gap-1.5 text-center sm:gap-2">
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-2 text-emerald-900">
-              <div className="text-[9.5px] font-bold uppercase">Present</div>
-              <div className="tabular-nums text-lg font-black">{dailySummary.p}</div>
+          {/* 5-Box Clickable Live Counter Filter Strip */}
+          <div className="space-y-2">
+            <div className="grid grid-cols-5 gap-1.5 text-center sm:gap-2">
+              {(
+                [
+                  {
+                    id: 'present',
+                    label: 'Present',
+                    count: dailySummary.p,
+                    cls: 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100',
+                    activeCls: 'ring-2 ring-emerald-600 ring-offset-1 border-emerald-500 bg-emerald-100',
+                  },
+                  {
+                    id: 'late',
+                    label: 'Late',
+                    count: dailySummary.l,
+                    cls: 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100',
+                    activeCls: 'ring-2 ring-amber-500 ring-offset-1 border-amber-500 bg-amber-100',
+                  },
+                  {
+                    id: 'half_day',
+                    label: 'Half',
+                    count: dailySummary.h,
+                    cls: 'border-sky-200 bg-sky-50 text-sky-900 hover:bg-sky-100',
+                    activeCls: 'ring-2 ring-sky-600 ring-offset-1 border-sky-500 bg-sky-100',
+                  },
+                  {
+                    id: 'absent',
+                    label: 'Absent',
+                    count: dailySummary.a,
+                    cls: 'border-rose-200 bg-rose-50 text-rose-900 hover:bg-rose-100',
+                    activeCls: 'ring-2 ring-rose-600 ring-offset-1 border-rose-500 bg-rose-100',
+                  },
+                  {
+                    id: 'unmarked',
+                    label: 'Baqi',
+                    count: dailySummary.unmarked,
+                    cls: 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200',
+                    activeCls: 'ring-2 ring-slate-600 ring-offset-1 border-slate-500 bg-slate-200',
+                  },
+                ] as const
+              ).map((card) => {
+                const active = dailyFilter === card.id
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => setDailyFilter((prev) => (prev === card.id ? 'all' : card.id))}
+                    className={`rounded-xl border p-2 text-center transition active:scale-95 ${card.cls} ${
+                      active ? card.activeCls : ''
+                    }`}
+                  >
+                    <div className="text-[9.5px] font-bold uppercase">{card.label}</div>
+                    <div className="tabular-nums text-lg font-black">{card.count}</div>
+                  </button>
+                )
+              })}
             </div>
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-2 text-amber-900">
-              <div className="text-[9.5px] font-bold uppercase">Late</div>
-              <div className="tabular-nums text-lg font-black">{dailySummary.l}</div>
-            </div>
-            <div className="rounded-xl border border-sky-200 bg-sky-50 p-2 text-sky-900">
-              <div className="text-[9.5px] font-bold uppercase">Half</div>
-              <div className="tabular-nums text-lg font-black">{dailySummary.h}</div>
-            </div>
-            <div className="rounded-xl border border-rose-200 bg-rose-50 p-2 text-rose-900">
-              <div className="text-[9.5px] font-bold uppercase">Absent</div>
-              <div className="tabular-nums text-lg font-black">{dailySummary.a}</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-100 p-2 text-slate-700">
-              <div className="text-[9.5px] font-bold uppercase">Baqi</div>
-              <div className="tabular-nums text-lg font-black">{dailySummary.unmarked}</div>
-            </div>
+
+            {(dailyFilter !== 'all' || dailySummary.lv > 0) && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setDailyFilter('all')}
+                  className={`rounded-full px-3 py-1 text-[11px] font-extrabold transition ${
+                    dailyFilter === 'all'
+                      ? 'bg-[#146356] text-white'
+                      : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  All Staff ({activeStaff.length})
+                </button>
+                {dailySummary.lv > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setDailyFilter((prev) => (prev === 'leave' ? 'all' : 'leave'))}
+                    className={`rounded-full border px-3 py-1 text-[11px] font-extrabold transition ${
+                      dailyFilter === 'leave'
+                        ? 'border-violet-500 bg-violet-600 text-white'
+                        : 'border-violet-200 bg-violet-50 text-violet-900'
+                    }`}
+                  >
+                    Leave ({dailySummary.lv})
+                  </button>
+                )}
+                {dailyFilter !== 'all' && (
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    Showing: <strong className="text-slate-800">
+                      {dailyFilter === 'unmarked' ? 'Baqi (Not Marked)' : STATUS_BADGE[dailyFilter].label}
+                    </strong> ({filteredActiveStaff.length}) — click again for All
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Gentle Absent Streak Banner (Owner only) */}
@@ -591,136 +998,281 @@ export function StaffAttendanceTab({
           )}
 
           {/* Staff Cards */}
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-            {activeStaff.map((s) => {
-              const rec = recordMap.get(`${s.id}_${selectedDate}`)
-              const badge = rec ? STATUS_BADGE[rec.status] : null
-              return (
-                <div
-                  key={s.id}
-                  className={`rounded-2xl border bg-white p-3.5 shadow-2xs transition ${
-                    rec ? 'border-emerald-200/90' : 'border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E2EFEA] text-xs font-black text-[#146356]">
-                          {s.name.slice(0, 1).toUpperCase()}
-                        </span>
-                        <span className="text-sm font-extrabold text-slate-900">{s.name}</span>
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                          {s.role}
-                        </span>
-                        {badge ? (
-                          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${badge.cls}`}>
-                            {badge.emoji} {badge.label}
+          {filteredActiveStaff.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-8 text-center">
+              <div className="text-sm font-extrabold text-slate-700">
+                Is filter mein aaj koi staff nahi hai
+              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                {dailyFilter === 'unmarked'
+                  ? 'Sab staff ki haazri lag chuki hai!'
+                  : `${dailyFilter === 'all' ? '' : STATUS_BADGE[dailyFilter].label} list khali hai.`}
+              </p>
+              <button
+                type="button"
+                onClick={() => setDailyFilter('all')}
+                className="mt-3 h-9 rounded-xl bg-[#146356] px-4 text-xs font-extrabold text-white"
+              >
+                Show All Staff ({activeStaff.length})
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              {filteredActiveStaff.map((s) => {
+                const rec = recordMap.get(`${s.id}_${selectedDate}`)
+                const badge = rec ? STATUS_BADGE[rec.status] : null
+                const locked = Boolean(rec) && pinEnabled
+                return (
+                  <div
+                    key={s.id}
+                    className={`rounded-2xl border bg-white p-3.5 shadow-2xs transition ${
+                      rec ? 'border-emerald-200/90' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E2EFEA] text-xs font-black text-[#146356]">
+                            {s.name.slice(0, 1).toUpperCase()}
                           </span>
-                        ) : (
-                          <span className="rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-[10px] font-bold text-slate-400">
-                            Not Marked
+                          <span className="text-sm font-extrabold text-slate-900">{s.name}</span>
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                            {s.role}
                           </span>
-                        )}
+                          {badge ? (
+                            <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${badge.cls}`}>
+                              {badge.emoji} {badge.label}
+                              {locked && <Lock className="h-2.5 w-2.5 opacity-70" />}
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-[10px] font-bold text-slate-400">
+                              Not Marked
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500">
+                          {rec?.arrivalTime && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenArrivalEdit(s, rec)}
+                              title={locked ? 'In Time change (PIN zaroori)' : 'In Time change karein'}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-extrabold text-slate-800 hover:bg-slate-100"
+                            >
+                              <Clock className="h-3 w-3 text-[#146356]" />
+                              In: {formatTime12h(rec.arrivalTime)}
+                            </button>
+                          )}
+                          {rec?.departureTime && (
+                            <span className="rounded-lg bg-sky-50 px-2 py-0.5 font-extrabold text-sky-800 ring-1 ring-sky-200">
+                              Out: {formatTime12h(rec.departureTime)}
+                            </span>
+                          )}
+                          {rec?.markedBy && (
+                            <span className="text-[10px] text-slate-400">by {rec.markedBy}</span>
+                          )}
+                        </div>
                       </div>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-                        {rec?.arrivalTime && (
-                          <span className="flex items-center gap-1 font-semibold text-slate-700">
-                            In:
-                            <input
-                              type="time"
-                              value={rec.arrivalTime}
-                              onChange={(e) => commitMark(s, 'present', e.target.value)}
-                              className="rounded border border-slate-200 px-1 py-0.5 text-[11px] font-bold"
-                            />
-                          </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {rec && onDeleteAttendance && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearMark(s)}
+                            title={locked ? 'PIN laga kar Undo karein' : 'Galti se lagi? Hata dein (Undo)'}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 text-[10px] font-extrabold text-rose-700 active:scale-95"
+                          >
+                            {locked ? <Lock className="h-2.5 w-2.5" /> : <Trash2 className="h-3 w-3" />}
+                            Undo
+                          </button>
                         )}
-                        {rec?.departureTime && (
-                          <span className="font-bold text-sky-700">Out: {rec.departureTime}</span>
-                        )}
-                        {rec?.markedBy && (
-                          <span className="text-[10px] text-slate-400">by {rec.markedBy}</span>
+                        {isOwner && (
+                          <button
+                            type="button"
+                            onClick={() => handleArchiveToggle(s, false)}
+                            className="h-7 rounded-lg border border-slate-200 px-2 text-[10px] font-bold text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                          >
+                            Left
+                          </button>
                         )}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {rec && onDeleteAttendance && (
-                        <button
-                          type="button"
-                          onClick={() => handleClearMark(s)}
-                          title="Galti se lagi? Hata dein (Undo)"
-                          className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 text-[10px] font-extrabold text-rose-700 active:scale-95"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          Undo
-                        </button>
-                      )}
-                      {isOwner && (
-                        <button
-                          type="button"
-                          onClick={() => handleArchiveToggle(s, false)}
-                          className="h-7 rounded-lg border border-slate-200 px-2 text-[10px] font-bold text-slate-500 hover:bg-rose-50 hover:text-rose-700"
-                        >
-                          Left
-                        </button>
-                      )}
-                    </div>
-                  </div>
 
-                  {/* Big Thumb-Friendly 1-Tap Haazri Buttons */}
-                  <div className="mt-3 grid grid-cols-5 gap-1.5">
-                    {(
-                      [
-                        { st: 'present', label: 'Present' },
-                        { st: 'late', label: 'Late' },
-                        { st: 'half_day', label: 'Half' },
-                        { st: 'absent', label: 'Absent' },
-                        { st: 'leave', label: 'Leave' },
-                      ] as const
-                    ).map(({ st, label }) => {
-                      const active = rec?.status === st
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => handleQuickMark(s, st)}
-                          className={`flex h-10 items-center justify-center gap-0.5 rounded-xl text-[10.5px] font-extrabold transition active:scale-95 ${
-                            active
-                              ? STATUS_BADGE[st].btnActive
-                              : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          {active && <Check className="h-3 w-3" />}
-                          {label}
-                        </button>
-                      )
-                    })}
+                    {/* Big Thumb-Friendly 1-Tap Haazri Buttons */}
+                    <div className="mt-3 grid grid-cols-5 gap-1.5">
+                      {(
+                        [
+                          { st: 'present', label: 'Present' },
+                          { st: 'late', label: 'Late' },
+                          { st: 'half_day', label: 'Half' },
+                          { st: 'absent', label: 'Absent' },
+                          { st: 'leave', label: 'Leave' },
+                        ] as const
+                      ).map(({ st, label }) => {
+                        const active = rec?.status === st
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => handleQuickMark(s, st)}
+                            className={`flex h-10 items-center justify-center gap-0.5 rounded-xl text-[10.5px] font-extrabold transition active:scale-95 ${
+                              active
+                                ? STATUS_BADGE[st].btnActive
+                                : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {active && <Check className="h-3 w-3" />}
+                            {label}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
-                </div>
-              )
-            })}
-          </div>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 
       {view === 'report' && isOwner && (
         <div className="space-y-3">
-          {/* Range Picker + Select Boy Chips */}
+          {/* Range Picker with Arrows on Both Sides + 1-Day Stepper + Select Boy Chips */}
           <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5">
             <div className="flex flex-wrap items-center gap-2">
-              <label className="text-xs font-bold text-slate-600">From:</label>
-              <input
-                type="date"
-                value={reportFrom}
-                onChange={(e) => setReportFrom(e.target.value)}
-                className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-bold"
-              />
-              <label className="text-xs font-bold text-slate-600">To:</label>
-              <input
-                type="date"
-                value={reportTo}
-                onChange={(e) => setReportTo(e.target.value)}
-                className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-bold"
-              />
+              <div className="flex items-center gap-1">
+                <span className="mr-0.5 text-xs font-bold text-slate-600">From:</span>
+                <button
+                  type="button"
+                  aria-label="From previous day"
+                  onClick={() => setReportFrom((d) => shiftDateKey(d, -1))}
+                  className="flex h-9 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 active:scale-95"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <input
+                  type="date"
+                  value={reportFrom}
+                  onChange={(e) => {
+                    const v = e.target.value
+                    setReportFrom(v)
+                    if (v > reportTo) setReportTo(v)
+                  }}
+                  className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2 text-xs font-bold"
+                />
+                <button
+                  type="button"
+                  aria-label="From next day"
+                  onClick={() => {
+                    const next = shiftDateKey(reportFrom, 1)
+                    setReportFrom(next)
+                    if (next > reportTo) setReportTo(next)
+                  }}
+                  className="flex h-9 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 active:scale-95"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1">
+                <span className="mr-0.5 text-xs font-bold text-slate-600">To:</span>
+                <button
+                  type="button"
+                  aria-label="To previous day"
+                  onClick={() => {
+                    const prev = shiftDateKey(reportTo, -1)
+                    setReportTo(prev)
+                    if (prev < reportFrom) setReportFrom(prev)
+                  }}
+                  className="flex h-9 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 active:scale-95"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <input
+                  type="date"
+                  value={reportTo}
+                  onChange={(e) => {
+                    const v = e.target.value
+                    setReportTo(v)
+                    if (v < reportFrom) setReportFrom(v)
+                  }}
+                  className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2 text-xs font-bold"
+                />
+                <button
+                  type="button"
+                  aria-label="To next day"
+                  onClick={() => setReportTo((d) => shiftDateKey(d, 1))}
+                  className="flex h-9 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 active:scale-95"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {reportFrom === reportTo && (
+                  <div className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-1.5 py-1 ring-1 ring-emerald-200">
+                    <button
+                      type="button"
+                      title="Pichla din"
+                      onClick={() => {
+                        const prev = shiftDateKey(reportFrom, -1)
+                        setReportFrom(prev)
+                        setReportTo(prev)
+                      }}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-[#146356] shadow-2xs"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <span className="px-1 text-[11px] font-extrabold text-[#146356]">
+                      1 Day: {formatDateDMY(reportFrom)}
+                    </span>
+                    <button
+                      type="button"
+                      title="Agla din"
+                      onClick={() => {
+                        const next = shiftDateKey(reportFrom, 1)
+                        setReportFrom(next)
+                        setReportTo(next)
+                      }}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-[#146356] shadow-2xs"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReportFrom(todayKey)
+                    setReportTo(todayKey)
+                  }}
+                  className={`h-9 rounded-xl px-2.5 text-[11px] font-extrabold transition ${
+                    reportFrom === todayKey && reportTo === todayKey
+                      ? 'bg-[#146356] text-white'
+                      : 'border border-emerald-200 bg-emerald-50 text-[#146356]'
+                  }`}
+                >
+                  Today (1 Day)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReportFrom(getPktDateKey(startOfPktDay(Date.now()) - 6 * 86_400_000))
+                    setReportTo(todayKey)
+                  }}
+                  className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-700"
+                >
+                  7 Days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReportFrom(getPktDateKey(startOfPktDay(Date.now()) - 29 * 86_400_000))
+                    setReportTo(todayKey)
+                  }}
+                  className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-700"
+                >
+                  30 Days
+                </button>
+              </div>
             </div>
 
             {/* Boy Selector Chips with Checkmark Review Tracking */}
@@ -903,7 +1455,14 @@ export function StaffAttendanceTab({
                                   {STATUS_BADGE[d.att.status].label}
                                 </span>
                                 {d.att.arrivalTime && (
-                                  <span className="text-[10px] text-slate-500">{d.att.arrivalTime}</span>
+                                  <span className="text-[10px] font-semibold text-slate-600">
+                                    In {formatTime12h(d.att.arrivalTime)}
+                                  </span>
+                                )}
+                                {d.att.departureTime && (
+                                  <span className="text-[10px] font-semibold text-sky-700">
+                                    • Out {formatTime12h(d.att.departureTime)}
+                                  </span>
                                 )}
                               </div>
                             ) : (
@@ -1160,14 +1719,10 @@ export function StaffAttendanceTab({
               Half-Day — {halfDayModal.staff.name}
             </h3>
             <div>
-              <label className="mb-1 block text-xs font-bold text-slate-600">Departure Time *</label>
-              <input
-                type="time"
-                required
-                value={depTime}
-                onChange={(e) => setDepTime(e.target.value)}
-                className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm font-bold"
-              />
+              <label className="mb-1.5 block text-xs font-bold text-slate-600">
+                Departure Time * ({formatTime12h(depTime)})
+              </label>
+              <Time12hPicker value={depTime} onChange={setDepTime} />
             </div>
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-600">Note (optional)</label>
@@ -1191,6 +1746,220 @@ export function StaffAttendanceTab({
                 className="h-11 flex-1 rounded-xl bg-sky-600 text-xs font-extrabold text-white"
               >
                 Save Half-Day
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 12-Hour AM/PM In Time Edit Modal */}
+      {arrivalEditModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
+          onClick={() => setArrivalEditModal(null)}
+        >
+          <form
+            onSubmit={handleSaveArrivalEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-slate-900">
+                In Time — {arrivalEditModal.staff.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setArrivalEditModal(null)}
+                className="text-slate-400"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-slate-600">
+                Arrival Time ({formatTime12h(arrivalEditModal.time)})
+              </label>
+              <Time12hPicker
+                value={arrivalEditModal.time}
+                onChange={(t) =>
+                  setArrivalEditModal((prev) => (prev ? { ...prev, time: t } : null))
+                }
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setArrivalEditModal(null)}
+                className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-11 flex-1 rounded-xl bg-[#146356] text-xs font-extrabold text-white"
+              >
+                Save Time
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Haazri PIN Unlock Modal (Required before editing/undoing a marked row) */}
+      {pinPrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4"
+          onClick={() => setPinPrompt(null)}
+        >
+          <form
+            onSubmit={handleVerifyPinSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
+                <Lock className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900">{pinPrompt.title}</h3>
+                <p className="truncate text-[11px] font-semibold text-slate-500">
+                  {pinPrompt.subtitle}
+                </p>
+              </div>
+            </div>
+            <div>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                autoFocus
+                value={pinInput}
+                onChange={(e) => {
+                  setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))
+                  setPinError('')
+                }}
+                placeholder="••••"
+                className="h-12 w-full rounded-2xl border border-slate-300 bg-slate-50 text-center text-2xl font-black tracking-[0.5em] text-slate-900 outline-none focus:border-[#146356] focus:ring-2 focus:ring-[#146356]/20"
+              />
+              {pinError && (
+                <p className="mt-1.5 text-center text-[11px] font-bold text-rose-600">{pinError}</p>
+              )}
+              {isOwner && (
+                <p className="mt-1.5 text-center text-[10px] text-slate-400">
+                  Haazri PIN ya Owner 4-digit PIN dono chalenge.
+                </p>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPinPrompt(null)}
+                className="h-10 flex-1 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={pinChecking}
+                className="h-10 flex-1 rounded-xl bg-[#146356] text-xs font-extrabold text-white disabled:opacity-60"
+              >
+                {pinChecking ? 'Check...' : 'Unlock'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Owner Haazri PIN Setup Modal */}
+      {pinSetupOpen && isOwner && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onClick={() => setPinSetupOpen(false)}
+        >
+          <form
+            onSubmit={handleSavePinSetup}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm space-y-3.5 rounded-3xl bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#E2EFEA] text-[#146356]">
+                  <KeyRound className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">Haazri Edit PIN</h3>
+                  <p className="text-[10.5px] text-slate-500">
+                    Sirf lag chuki haazri edit/undo karne ka PIN
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPinSetupOpen(false)}
+                className="text-slate-400"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3">
+              <div>
+                <div className="text-xs font-extrabold text-slate-900">
+                  Lock Marked Haazri (PIN Zaroori)
+                </div>
+                <div className="text-[10.5px] text-slate-500">
+                  Ek dafa lag jaye to Undo / Change pe PIN maangega
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={setupPinEnabled}
+                onChange={(e) => setSetupPinEnabled(e.target.checked)}
+                className="h-5 w-5 accent-[#146356]"
+              />
+            </label>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                {hasHaazriPin ? 'Naya 4-digit PIN (khali chhorein to purana rahega)' : '4-digit Haazri PIN set karein *'}
+              </label>
+              <div className="relative">
+                <input
+                  type={showSetupPin ? 'text' : 'password'}
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={setupPinValue}
+                  onChange={(e) => setSetupPinValue(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder={hasHaazriPin ? '•••• (Already Set)' : 'e.g. 2580'}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 pr-10 text-base font-black tracking-[0.25em] text-slate-900 outline-none focus:border-[#146356]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSetupPin((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  {showSetupPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              <p className="mt-1.5 rounded-xl bg-emerald-50 p-2 text-[10.5px] font-semibold text-emerald-900">
+                Ye PIN aap haazri lagane wale bande ko de sakte hain — is se bills, cash, items ya owner settings bilkul nahi khultin.
+              </p>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPinSetupOpen(false)}
+                className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingPinSetup}
+                className="h-11 flex-1 rounded-xl bg-[#146356] text-xs font-extrabold text-white disabled:opacity-60"
+              >
+                {savingPinSetup ? 'Saving...' : 'Save PIN Settings'}
               </button>
             </div>
           </form>

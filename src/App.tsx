@@ -56,12 +56,14 @@ import {
   saveCloudCommitteeEntry,
   saveCloudDayLock,
   saveCloudMaalTrip,
+  saveAttendanceConfig,
   saveCloudOwnersConfig,
   saveStaffInvite,
   settleCloudReceiptBalance,
   softDeleteCloudReceipt,
   softDeleteCloudScrapIntake,
   subscribeAccessRequests,
+  subscribeAttendanceConfig,
   subscribeCloudShopLogo,
   subscribeHeldBills,
   subscribeItems,
@@ -170,11 +172,13 @@ import { StaffAttendanceTab } from './tabs/StaffAttendanceTab'
 import { StaffKhataTab } from './tabs/StaffKhataTab'
 import { TransfersTab } from './tabs/TransfersTab'
 import { TrashTab } from './tabs/TrashTab'
+import { verifyPinAgainstOwners } from './lib/ownerAuth'
 import type {
   AccessRequest,
   AccountChannel,
   AccountEntry,
   ActivityLogEntry,
+  AttendanceConfig,
   AttendanceRecord,
   CartItem,
   CatalogItem,
@@ -251,6 +255,14 @@ export function App() {
   // Phase 1-3 state
   const [staffRoster, setStaffRoster] = useState<StaffMember[]>([])
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([])
+  const [attendanceConfig, setAttendanceConfig] = useState<AttendanceConfig | null>(() => {
+    try {
+      const raw = localStorage.getItem('hanan_pos_attendance_cfg')
+      return raw ? (JSON.parse(raw) as AttendanceConfig) : null
+    } catch {
+      return null
+    }
+  })
   const [staffKhataEntries, setStaffKhataEntries] = useState<StaffKhataEntry[]>([])
   const [darazEntries, setDarazEntries] = useState<DarazEntry[]>([])
   const [accountEntries, setAccountEntries] = useState<AccountEntry[]>([])
@@ -1079,6 +1091,21 @@ export function App() {
             setAttendanceRecords(cloudList)
           },
           (err) => console.warn('attendance_records listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        subscribeAttendanceConfig(
+          (cfg) => {
+            if (cfg) {
+              setAttendanceConfig(cfg)
+              try {
+                localStorage.setItem('hanan_pos_attendance_cfg', JSON.stringify(cfg))
+              } catch {
+                // ignore storage quota
+              }
+            }
+          },
+          (err) => console.warn('config/attendance listener error:', err),
         ),
       )
     }
@@ -3450,6 +3477,63 @@ export function App() {
     [showToast],
   )
 
+  const handleSaveAttendanceConfig = useCallback(
+    async (cfg: AttendanceConfig) => {
+      setAttendanceConfig(cfg)
+      try {
+        localStorage.setItem('hanan_pos_attendance_cfg', JSON.stringify(cfg))
+      } catch {
+        // ignore quota
+      }
+      handleUpdateSettings({ lateAfterTime: cfg.lateAfterTime })
+      if (userRef.current && roleRef.current === 'owner') {
+        await saveAttendanceConfig(cfg)
+        logActivity(
+          'Settings Change',
+          `Haazri PIN lock ${cfg.pinEnabled ? 'ON' : 'OFF'} (Late after ${cfg.lateAfterTime})`,
+          userRef.current?.displayName || 'Owner',
+          'config/attendance',
+        )
+      }
+    },
+    [handleUpdateSettings, logActivity],
+  )
+
+  const handleChangeLateAfterTime = useCallback(
+    (time: string) => {
+      handleUpdateSettings({ lateAfterTime: time })
+      setAttendanceConfig((prev) => {
+        const next: AttendanceConfig = {
+          lateAfterTime: time,
+          pinEnabled: prev?.pinEnabled ?? false,
+          pinSalt: prev?.pinSalt,
+          pinHash: prev?.pinHash,
+          updatedAt: Date.now(),
+        }
+        try {
+          localStorage.setItem('hanan_pos_attendance_cfg', JSON.stringify(next))
+        } catch {
+          // ignore
+        }
+        if (userRef.current && roleRef.current === 'owner') {
+          void saveAttendanceConfig(next).catch((err) => {
+            showToast(`Late time sync error: ${err instanceof Error ? err.message : 'error'}`, 'error')
+          })
+        }
+        return next
+      })
+    },
+    [handleUpdateSettings, showToast],
+  )
+
+  const handleVerifyAttendanceOwnerPin = useCallback(
+    async (pin: string) => {
+      const matched = await verifyPinAgainstOwners(pin, ownersConfig, settings.ownerPin || '1234')
+      return Boolean(matched)
+    },
+    [ownersConfig, settings.ownerPin],
+  )
+
   const handleAddDarazEntry = useCallback(
     (entry: DarazEntry) => {
       setDarazEntries((prev) => [entry, ...prev])
@@ -4528,12 +4612,15 @@ export function App() {
           <StaffAttendanceTab
             roster={staffRoster}
             records={attendanceRecords}
-            lateAfterTime={settings.lateAfterTime || '10:30'}
+            lateAfterTime={attendanceConfig?.lateAfterTime || settings.lateAfterTime || '10:30'}
+            attendanceConfig={attendanceConfig}
             actorName={user.displayName || assignedSalesman || 'Haazri Boy'}
             isOwner={false}
             receipts={[]}
             staffKhataEntries={[]}
             onChangeLateAfterTime={() => {}}
+            onSaveAttendanceConfig={undefined}
+            onVerifyOwnerPin={undefined}
             onSaveStaffMember={handleSaveStaffMember}
             onMarkAttendance={handleMarkAttendance}
             onDeleteAttendance={handleDeleteAttendanceRecord}
@@ -4997,12 +5084,15 @@ export function App() {
           <StaffAttendanceTab
             roster={staffRoster}
             records={attendanceRecords}
-            lateAfterTime={settings.lateAfterTime || '10:30'}
+            lateAfterTime={attendanceConfig?.lateAfterTime || settings.lateAfterTime || '10:30'}
+            attendanceConfig={attendanceConfig}
             actorName={user.displayName || (isOwnerCloud ? 'Owner' : assignedSalesman || 'Haazri Boy')}
             isOwner={isOwnerCloud}
             receipts={isOwnerCloud ? receipts : []}
             staffKhataEntries={isOwnerCloud ? staffKhataEntries : []}
-            onChangeLateAfterTime={(time) => handleUpdateSettings({ lateAfterTime: time })}
+            onChangeLateAfterTime={handleChangeLateAfterTime}
+            onSaveAttendanceConfig={isOwnerCloud ? handleSaveAttendanceConfig : undefined}
+            onVerifyOwnerPin={isOwnerCloud ? handleVerifyAttendanceOwnerPin : undefined}
             onSaveStaffMember={handleSaveStaffMember}
             onMarkAttendance={handleMarkAttendance}
             onDeleteAttendance={handleDeleteAttendanceRecord}

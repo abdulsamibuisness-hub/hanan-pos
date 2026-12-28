@@ -251,6 +251,14 @@ export interface ShopSettings {
   invoicePrefix: string
 }
 
+export interface AttendanceConfig {
+  lateAfterTime: string // HH:mm 24h storage (always displayed in 12h AM/PM)
+  pinEnabled: boolean
+  pinSalt?: string
+  pinHash?: string
+  updatedAt: number
+}
+
 export interface PrintResult {
   ok: boolean
   mode: 'capacitor-tcp' | 'browser-print' | 'queued-lan' | 'error'

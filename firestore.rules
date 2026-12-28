@@ -8,6 +8,7 @@ rules_version = '2';
 // - /config/logo: logoDataUrl (string 1..500000 matching data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+), updatedAt (number)
 // - /config/owners_allowlist: emails (list 0..3 lowercase valid emails), updatedAt (timestamp ms) — owner-only (never staff-readable)
 // - /config/owners_pins: owners (list 0..3 OwnerAccount maps: id, displayName, email lowercase, optional pinSalt <= 128, optional pinHash <= 128, updatedAt), updatedAt (timestamp ms) — owner-only (never staff-readable)
+// - /config/attendance: lateAfterTime (string HH:MM 24h), pinEnabled (bool), pinSalt (optional string <= 128), pinHash (optional string <= 128), updatedAt (timestamp ms) — readable by owner or staff with canMarkAttendance; writable only by owner
 // - /access_requests/{uid} (UID): uid (string == docId, 1..128), email (string <= 320, lowercase == verified auth token email), displayName (string 1..100), requestedAt (number), status ('pending'|'approved'|'rejected')
 // - /items/{itemId}: id (string <= 128), name (<= 200), category (<= 80), sku (<= 64), price (number >= 0), createdByUid (immutable), updatedAt (number); optional: barcode (<= 80), purchaseCost (0..100000000), warranty (<= 160), stockByLocation (map keys in main/godown/branch2, each -1000000..1000000), lowStockThreshold (0..100000), hasPhoto (bool), photoUpdatedAt (timestamp ms), deletedAt (null|timestamp ms), deletedBy (<= 80), createdAt (timestamp ms)
 // - /item_photos/{itemId}: itemId (string == docId, 1..128), dataUrl (string 1..100000 matching data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+), updatedAt (timestamp ms)
@@ -43,6 +44,7 @@ rules_version = '2';
 // - /config/logo: get = isShopMember(); list = denied; create/update = isAdmin() || staffHasPermission('canEditSettings'); delete = isAdmin()
 // - /config/owners_allowlist: get/list/create/update/delete = isAdmin() (strictly owner-only, never staff-readable)
 // - /config/owners_pins: get/list/create/update/delete = isAdmin() (strictly owner-only, never staff-readable)
+// - /config/attendance: get = isAdmin() || staffHasPermission('canMarkAttendance'); list = denied; create/update/delete = isAdmin()
 // - /access_requests/{uid}: get = isAdmin() || (hasVerifiedEmail() && auth.uid == uid); list = isAdmin(); create = isAdmin() || (hasVerifiedEmail() && auth.uid == uid, email == verified lowercase token email, status == 'pending'); update = isAdmin() || (hasVerifiedEmail() && auth.uid == uid, current & new status == 'pending', uid/email immutable); delete = isAdmin() || (hasVerifiedEmail() && auth.uid == uid && status == 'pending')
 // - /items/{itemId}: get/list = isShopMember(); create = (isAdmin() || canManageProducts || canAddItems, no deletedAt/deletedBy for non-admin); update = (id/createdByUid immutable, createdAt immutable if present) && (isAdmin() || ((canManageProducts || canEditItems) with deletedAt/deletedBy unchanged) || ((canManageProducts || canDeleteItems) with affectedKeys only deletedAt/deletedBy/updatedAt) || ((canAccessTransfers || canEditItems || canManageProducts) with affectedKeys only stockByLocation/updatedAt) || (isShopMember with affectedKeys only stockByLocation/updatedAt, godown & branch2 unchanged, 0 <= main <= previous main)); delete = isAdmin()
 // - /item_photos/{itemId}: get = isShopMember(); list = false; create = isAdmin() || canManageProducts || canAddItems || canEditItems; update = isAdmin() || canManageProducts || canEditItems; delete = isAdmin() || canManageProducts || canDeleteItems
@@ -340,6 +342,17 @@ service cloud.firestore {
         && (data.owners.size() < 1 || isValidOwnerAccount(data.owners[0]))
         && (data.owners.size() < 2 || isValidOwnerAccount(data.owners[1]))
         && (data.owners.size() < 3 || isValidOwnerAccount(data.owners[2]))
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidAttendanceConfig(data) {
+      return data.keys().hasAll(['lateAfterTime', 'pinEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['lateAfterTime', 'pinEnabled', 'pinSalt', 'pinHash', 'updatedAt'])
+        && data.lateAfterTime is string
+        && data.lateAfterTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.pinEnabled is bool
+        && isValidOptionalString(data, 'pinSalt', 128)
+        && isValidOptionalString(data, 'pinHash', 128)
         && isValidTimestampMs(data.updatedAt);
     }
 
@@ -998,6 +1011,13 @@ service cloud.firestore {
     match /config/owners_pins {
       allow get, list: if isAdmin();
       allow create, update: if isAdmin() && isValidOwnersPins(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /config/attendance {
+      allow get: if isAdmin() || staffHasPermission('canMarkAttendance');
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidAttendanceConfig(request.resource.data);
       allow delete: if isAdmin();
     }
 

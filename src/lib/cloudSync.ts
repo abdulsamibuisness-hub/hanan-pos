@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore'
 import type {
   AccessRequest,
+  AttendanceConfig,
   CatalogItem,
   CloudRole,
   DitherMode,
@@ -957,6 +958,50 @@ export async function saveCloudOwnersConfig(
     owners: validOwners.map((o) => cleanUndefined(o)),
     updatedAt: now,
   })
+}
+
+export function subscribeAttendanceConfig(
+  onData: (cfg: AttendanceConfig | null) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'config', 'attendance'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null)
+        return
+      }
+      const d = snap.data() as Partial<AttendanceConfig>
+      const lateAfterTime =
+        typeof d.lateAfterTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(d.lateAfterTime)
+          ? d.lateAfterTime
+          : '10:30'
+      onData({
+        lateAfterTime,
+        pinEnabled: d.pinEnabled === true,
+        pinSalt: typeof d.pinSalt === 'string' ? d.pinSalt : undefined,
+        pinHash: typeof d.pinHash === 'string' ? d.pinHash : undefined,
+        updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : Date.now(),
+      })
+    },
+    (err) => {
+      onError?.(err)
+    },
+  )
+}
+
+export async function saveAttendanceConfig(cfg: AttendanceConfig): Promise<void> {
+  const safeTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.lateAfterTime || '')
+    ? cfg.lateAfterTime
+    : '10:30'
+  const payload = cleanUndefined({
+    lateAfterTime: safeTime,
+    pinEnabled: Boolean(cfg.pinEnabled),
+    pinSalt: cfg.pinSalt ? cfg.pinSalt.slice(0, 128) : undefined,
+    pinHash: cfg.pinHash ? cfg.pinHash.slice(0, 128) : undefined,
+    updatedAt: Date.now(),
+  })
+  await setDoc(doc(db, 'config', 'attendance'), payload)
 }
 
 export async function softDeleteCloudReceipt(receiptId: string, deletedBy: string): Promise<void> {
