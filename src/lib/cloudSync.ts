@@ -97,6 +97,59 @@ function cleanUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return out
 }
 
+const CACHED_ROLE_KEY = 'hanan_pos_cached_role_v1'
+
+interface CachedShopRole {
+  uid: string
+  email: string
+  role: 'owner' | 'staff'
+  salesmanName?: string
+  permissions: StaffPermissions
+  savedAt: number
+}
+
+function saveCachedShopRole(entry: CachedShopRole): void {
+  try {
+    localStorage.setItem(CACHED_ROLE_KEY, JSON.stringify(entry))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readCachedShopRole(uid: string, email: string): CachedShopRole | null {
+  try {
+    const raw = localStorage.getItem(CACHED_ROLE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<CachedShopRole>
+    if (
+      parsed &&
+      parsed.uid === uid &&
+      parsed.email === email &&
+      (parsed.role === 'owner' || parsed.role === 'staff')
+    ) {
+      return {
+        uid: parsed.uid,
+        email: parsed.email,
+        role: parsed.role,
+        salesmanName: typeof parsed.salesmanName === 'string' ? parsed.salesmanName : undefined,
+        permissions: normalizeStaffPermissions(parsed.permissions),
+        savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function clearCachedShopRole(): void {
+  try {
+    localStorage.removeItem(CACHED_ROLE_KEY)
+  } catch {
+    // ignore
+  }
+}
+
 export async function resolveUserShopRole(
   user: User,
 ): Promise<{ role: CloudRole; salesmanName?: string; permissions: StaffPermissions }> {
@@ -105,18 +158,39 @@ export async function resolveUserShopRole(
     return { role: 'pending', permissions: DEFAULT_STAFF_PERMISSIONS }
   }
   if (email === OWNER_EMAIL) {
+    saveCachedShopRole({
+      uid: user.uid,
+      email,
+      role: 'owner',
+      permissions: FULL_OWNER_PERMISSIONS,
+      savedAt: Date.now(),
+    })
     return { role: 'owner', permissions: FULL_OWNER_PERMISSIONS }
   }
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false
   try {
     const inviteSnap = await getDoc(doc(db, 'staff_invites', email))
     if (inviteSnap.exists()) {
       const data = inviteSnap.data() as StaffInvite
       if (data.active === true) {
+        const normalized = normalizeStaffPermissions(data.permissions)
+        saveCachedShopRole({
+          uid: user.uid,
+          email,
+          role: 'staff',
+          salesmanName: data.salesmanName,
+          permissions: normalized,
+          savedAt: Date.now(),
+        })
         return {
           role: 'staff',
           salesmanName: data.salesmanName,
-          permissions: normalizeStaffPermissions(data.permissions),
+          permissions: normalized,
         }
+      }
+      // Server explicitly confirmed staff is deactivated
+      if (!inviteSnap.metadata.fromCache) {
+        clearCachedShopRole()
       }
       return {
         role: 'deactivated',
@@ -124,8 +198,35 @@ export async function resolveUserShopRole(
         permissions: DEFAULT_STAFF_PERMISSIONS,
       }
     }
+    // If offline and only checked empty local cache, fall back to previously verified role
+    if (isOffline || inviteSnap.metadata.fromCache) {
+      const cached = readCachedShopRole(user.uid, email)
+      if (cached) {
+        return {
+          role: cached.role,
+          salesmanName: cached.salesmanName,
+          permissions: cached.permissions,
+        }
+      }
+    }
+    if (!inviteSnap.metadata.fromCache) {
+      clearCachedShopRole()
+    }
     return { role: 'pending', permissions: DEFAULT_STAFF_PERMISSIONS }
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    const networkErr =
+      isOffline || /offline|unavailable|network|failed to get document/i.test(msg)
+    if (networkErr) {
+      const cached = readCachedShopRole(user.uid, email)
+      if (cached) {
+        return {
+          role: cached.role,
+          salesmanName: cached.salesmanName,
+          permissions: cached.permissions,
+        }
+      }
+    }
     return { role: 'pending', permissions: DEFAULT_STAFF_PERMISSIONS }
   }
 }
@@ -138,10 +239,13 @@ export function subscribeMyStaffInvite(
   return onSnapshot(
     doc(db, 'staff_invites', cleanEmail),
     (snap) => {
+      if (!snap.exists() && snap.metadata.fromCache && typeof navigator !== 'undefined' && !navigator.onLine) {
+        return
+      }
       onData(snap.exists() ? (snap.data() as StaffInvite) : null)
     },
     () => {
-      onData(null)
+      // Ignore transient offline listener errors so active staff keep working offline
     },
   )
 }

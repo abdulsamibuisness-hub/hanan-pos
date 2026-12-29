@@ -93,7 +93,7 @@ export function ItemsTab({
 
   const filtered = useMemo(() => {
     const q = normalizeSearchText(search)
-    return activeCatalog.filter((item) => {
+    const matched = activeCatalog.filter((item) => {
       if (!q && selectedCategory !== 'All' && (item.category || 'General') !== selectedCategory) {
         return false
       }
@@ -101,10 +101,24 @@ export function ItemsTab({
         return false
       }
       if (!q) return true
-      return matchesSearchQuery(
-        [item.name, item.category, item.sku, item.barcode, item.warranty, item.price],
-        q,
-      )
+      return matchesSearchQuery([item.name, item.barcode, item.sku], q)
+    })
+    if (!q) return matched
+    const rank = (item: CatalogItem): number => {
+      const name = normalizeSearchText(item.name)
+      const bc = normalizeSearchText(item.barcode)
+      const sku = normalizeSearchText(item.sku)
+      if (bc === q || sku === q) return 0
+      if (name === q) return 1
+      if (name.startsWith(q)) return 2
+      if (name.split(' ').some((w) => w.startsWith(q))) return 3
+      if (bc.startsWith(q) || sku.startsWith(q)) return 4
+      return 5
+    }
+    return [...matched].sort((a, b) => {
+      const diff = rank(a) - rank(b)
+      if (diff !== 0) return diff
+      return (a.name || '').localeCompare(b.name || '')
     })
   }, [activeCatalog, search, selectedCategory, lowOnly, defaultLowThreshold])
 
@@ -228,21 +242,6 @@ export function ItemsTab({
             </button>
           )}
         </div>
-        {search.trim().length > 0 && (
-          <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-[#146356]">
-            <span>
-              {filtered.length} product{filtered.length === 1 ? '' : 's'} mile
-              {selectedCategory !== 'All' ? ' (All categories)' : ''}
-            </span>
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              className="rounded-lg bg-white px-2 py-0.5 text-[10.5px] font-extrabold text-[#146356] shadow-2xs"
-            >
-              Clear
-            </button>
-          </div>
-        )}
 
         <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
           {lowStockCount > 0 && (

@@ -323,16 +323,30 @@ export function RegisterTab({
 
   const filteredCatalog = useMemo(() => {
     const q = normalizeSearchText(search)
-    return activeCatalog.filter((item) => {
+    const matched = activeCatalog.filter((item) => {
       // When user types a search query, search across ALL categories so nothing stays hidden!
       if (!q && selectedCategory !== 'All' && (item.category || 'General') !== selectedCategory) {
         return false
       }
       if (!q) return true
-      return matchesSearchQuery(
-        [item.name, item.category, item.sku, item.barcode, item.warranty, item.price],
-        q,
-      )
+      return matchesSearchQuery([item.name, item.barcode, item.sku], q)
+    })
+    if (!q) return matched
+    const rank = (item: CatalogItem): number => {
+      const name = normalizeSearchText(item.name)
+      const bc = normalizeSearchText(item.barcode)
+      const sku = normalizeSearchText(item.sku)
+      if (bc === q || sku === q) return 0
+      if (name === q) return 1
+      if (name.startsWith(q)) return 2
+      if (name.split(' ').some((w) => w.startsWith(q))) return 3
+      if (bc.startsWith(q) || sku.startsWith(q)) return 4
+      return 5
+    }
+    return [...matched].sort((a, b) => {
+      const diff = rank(a) - rank(b)
+      if (diff !== 0) return diff
+      return (a.name || '').localeCompare(b.name || '')
     })
   }, [activeCatalog, search, selectedCategory])
 
@@ -2797,29 +2811,6 @@ export function RegisterTab({
               </button>
             </div>
           </div>
-
-          {hasSearchQuery && (
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#E2EFEA]/85 px-3 py-1.5 text-[11px] font-bold text-[#146356]">
-              <span>
-                {filteredCatalog.length > 0
-                  ? `${filteredCatalog.length} item${filteredCatalog.length === 1 ? '' : 's'} mile`
-                  : `0 items mile "${search.trim()}"`}
-                {selectedCategory !== 'All' ? ' (All categories)' : ''}
-              </span>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setSearch('')
-                  setMobileSearchFocused(false)
-                  mobileSearchRef.current?.blur()
-                }}
-                className="rounded-lg bg-white px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#146356] shadow-2xs"
-              >
-                Clear
-              </button>
-            </div>
-          )}
 
           {/* Category Chips */}
           <div className={`no-scrollbar -mx-4 gap-1.5 overflow-x-auto px-4 pb-0.5 lg:mx-0 lg:px-0 ${hasSearchQuery ? 'hidden lg:flex' : 'flex'}`}>

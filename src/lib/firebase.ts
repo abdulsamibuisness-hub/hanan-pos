@@ -13,10 +13,12 @@ import {
   type User,
 } from 'firebase/auth'
 import {
+  enableNetwork,
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  waitForPendingWrites,
   type Firestore,
 } from 'firebase/firestore'
 import firebaseConfig from '../../firebase-applet-config.json'
@@ -47,6 +49,27 @@ export const auth = getAuth(app)
 
 // Persist auth sessions cleanly in localStorage/IndexedDB across reloads
 void setPersistence(auth, browserLocalPersistence).catch(() => {})
+
+/**
+ * Re-enables Firestore network after connectivity returns and waits (bounded)
+ * for locally queued offline writes to flush to the server.
+ */
+export async function reconnectFirestoreNetwork(timeoutMs = 8000): Promise<boolean> {
+  try {
+    await enableNetwork(db)
+  } catch {
+    // ignore if already enabled
+  }
+  try {
+    await Promise.race([
+      waitForPendingWrites(db),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ])
+    return true
+  } catch {
+    return false
+  }
+}
 
 export const OperationType = {
   CREATE: 'create',

@@ -10,11 +10,14 @@ import {
   Package,
   Printer,
   ReceiptText,
+  RefreshCw,
   Settings,
   ShieldCheck,
   ShoppingCart,
   UserCheck,
   Wallet,
+  Wifi,
+  WifiOff,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AuthGate } from './components/AuthGate'
@@ -34,6 +37,7 @@ import { ThermalReceipt } from './components/ThermalReceipt'
 import { Toast, type ToastMessage } from './components/Toast'
 import {
   FULL_OWNER_PERMISSIONS,
+  clearCachedShopRole,
   createCloudReceipt,
   deleteAccessRequest,
   deleteCloudAttendanceRecord,
@@ -94,7 +98,13 @@ import {
 import { ditherImageToMonochrome } from './lib/dithering'
 import { checkLanPrinterStatus, printRawBytesToLan, printViaLanOrFallback } from './lib/escpos'
 import { buildRasterEscPosFromNode } from './lib/escposRaster'
-import { auth, db, signInWithGooglePopup, signOutFirebase } from './lib/firebase'
+import {
+  auth,
+  db,
+  reconnectFirestoreNetwork,
+  signInWithGooglePopup,
+  signOutFirebase,
+} from './lib/firebase'
 import {
   calculateUparGallaExpected,
   getAccountBalances,
@@ -289,6 +299,13 @@ export function App() {
   const scrapCloudReadyRef = useRef(false)
   const attendanceCloudReadyRef = useRef(false)
   const didOwnerBackfillRef = useRef(false)
+  const syncBusyRef = useRef(false)
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  )
+  const [cloudSyncState, setCloudSyncState] = useState<'idle' | 'syncing' | 'synced' | 'offline'>(() =>
+    typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'idle',
+  )
 
   // Firebase Auth & Cloud Sync State
   const [user, setUser] = useState<User | null>(null)
@@ -1422,6 +1439,96 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [hydrated, isOwnerCloud])
 
+  const runFullCloudSync = useCallback(
+    async (announce = false) => {
+      if (syncBusyRef.current) return
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false)
+        setCloudSyncState('offline')
+        if (announce) {
+          showToast('Internet band hai — offline data phone mein mehfooz hai.', 'info')
+        }
+        return
+      }
+      if (!userRef.current || (roleRef.current !== 'owner' && roleRef.current !== 'staff')) return
+
+      syncBusyRef.current = true
+      setCloudSyncState('syncing')
+      try {
+        await reconnectFirestoreNetwork(8000)
+
+        const pushMissing = async <T,>(
+          colName: string,
+          items: T[],
+          getId: (x: T) => string,
+          writer: (x: T) => Promise<void>,
+        ) => {
+          if (items.length === 0) return
+          try {
+            const snap = await getDocs(collection(db, colName))
+            const cloudIds = new Set(snap.docs.map((d) => d.id))
+            for (const item of items) {
+              const id = getId(item)
+              if (id && !cloudIds.has(id)) {
+                await writer(item).catch(() => {})
+              }
+            }
+          } catch {
+            // ignore transient errors; will retry on next reconnect
+          }
+        }
+
+        const cur = ownerBackfillDataRef.current
+        const jobs: Promise<void>[] = []
+        if (roleRef.current === 'owner' || permissionsRef.current.canMarkAttendance) {
+          jobs.push(pushMissing('attendance_records', cur.attendanceRecords, (x) => x.id, saveCloudAttendanceRecord))
+        }
+        if (roleRef.current === 'owner') {
+          jobs.push(
+            pushMissing('scrap_categories', cur.scrapCategories, (x) => x.id, saveCloudScrapCategory),
+            pushMissing('scrap_intakes', cur.scrapIntakes, (x) => x.id, saveCloudScrapIntake),
+            pushMissing('scrap_sales', cur.scrapSales, (x) => x.id, (x) => saveCloudScrapSale(x as unknown as Record<string, unknown> & { id: string })),
+            pushMissing('staff_roster', cur.staffRoster, (x) => x.id, saveCloudStaffMember),
+            pushMissing('staff_khata', cur.staffKhataEntries, (x) => x.id, saveCloudStaffKhataEntry),
+            pushMissing('daraz_entries', cur.darazEntries, (x) => x.id, saveCloudDarazEntry),
+            pushMissing('account_entries', cur.accountEntries, (x) => x.id, saveCloudAccountEntry),
+            pushMissing('committee_entries', cur.committeeEntries, (x) => x.id, saveCloudCommitteeEntry),
+            pushMissing('day_locks', cur.dayLocks, (x) => x.dateKey, saveCloudDayLock),
+            pushMissing('maal_trips', cur.maalTrips, (x) => x.id, (x) => saveCloudMaalTrip(x as unknown as Record<string, unknown> & { id: string })),
+          )
+        }
+        if (jobs.length > 0) await Promise.all(jobs)
+        setCloudSyncState('synced')
+        if (announce) {
+          showToast('Internet wapis aa gaya — sab data cloud par sync ho gaya!', 'success')
+        }
+      } catch {
+        setCloudSyncState('idle')
+      } finally {
+        syncBusyRef.current = false
+      }
+    },
+    [showToast],
+  )
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true)
+      void runFullCloudSync(true)
+    }
+    const handleOffline = () => {
+      setIsOnline(false)
+      setCloudSyncState('offline')
+      showToast('Internet band hai — Offline Mode ON (data phone mein save hoga).', 'info')
+    }
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [runFullCloudSync, showToast])
+
   // Keep live refs synced so handlers never rely on React 19 deferred updater callbacks
   useEffect(() => {
     catalogRef.current = catalog
@@ -1770,6 +1877,7 @@ export function App() {
   }, [showToast])
 
   const handleSignOut = useCallback(async () => {
+    clearCachedShopRole()
     await signOutFirebase()
     showToast('Signed out. Local offline mode active.', 'info')
   }, [showToast])
@@ -2490,6 +2598,7 @@ export function App() {
       setSettings((prev) => ({ ...prev, nextInvoiceSeq: prev.nextInvoiceSeq + 1 }))
       if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
         void createCloudReceipt(receipt, userRef.current.uid).catch((err) => {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) return
           showToast(
             `Cloud receipt save error: ${err instanceof Error ? err.message : 'Check connection'}`,
             'error',
@@ -3551,6 +3660,7 @@ export function App() {
           (roleRef.current === 'staff' && permissionsRef.current.canMarkAttendance))
       ) {
         void saveCloudAttendanceRecord(record).catch((err) => {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) return
           showToast(`Haazri sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
         })
       }
@@ -3567,6 +3677,7 @@ export function App() {
           (roleRef.current === 'staff' && permissionsRef.current.canMarkAttendance))
       ) {
         void deleteCloudAttendanceRecord(recordId).catch((err) => {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) return
           showToast(`Haazri undo sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
         })
       }
@@ -4695,15 +4806,45 @@ export function App() {
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 active:scale-95"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign Out
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void runFullCloudSync(true)}
+                title={isOnline ? 'Sync Now' : 'Offline — Data phone mein save ho raha hai'}
+                className={`flex h-9 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-extrabold transition active:scale-95 ${
+                  !isOnline
+                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    : cloudSyncState === 'syncing'
+                      ? 'border-sky-300 bg-sky-50 text-sky-900'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                {!isOnline ? (
+                  <WifiOff className="h-3.5 w-3.5" />
+                ) : cloudSyncState === 'syncing' ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Wifi className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {!isOnline ? 'Offline' : cloudSyncState === 'syncing' ? 'Syncing' : 'Online'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 active:scale-95"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out
+              </button>
+            </div>
           </div>
+          {!isOnline && (
+            <div className="border-t border-amber-200 bg-amber-50 px-3 py-1.5 text-center text-[11px] font-bold text-amber-950">
+              Internet band hai (Offline) — Haazri phone mein save ho rahi hai, net aate hi khud sync ho jayegi.
+            </div>
+          )}
         </header>
         <main className="flex-1 pb-6">
           <StaffAttendanceTab
@@ -4962,6 +5103,18 @@ export function App() {
             </button>
           </div>
         </div>
+        {!isOnline && (
+          <div className="flex items-center justify-center gap-2 border-t border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-950">
+            <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+            <span>Internet band hai (Offline Mode) — bills aur data phone mein save ho raha hai, net aane par khud sync ho jayega.</span>
+          </div>
+        )}
+        {isOnline && cloudSyncState === 'syncing' && (
+          <div className="flex items-center justify-center gap-2 border-t border-sky-200 bg-sky-50 px-3 py-1 text-[11px] font-bold text-sky-900">
+            <RefreshCw className="h-3 w-3 shrink-0 animate-spin" />
+            <span>Cloud par sync ho raha hai...</span>
+          </div>
+        )}
       </header>
 
       {/* Main Content */}

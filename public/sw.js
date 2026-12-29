@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hanan-pos-shell-v5.3.1'
+const CACHE_NAME = 'hanan-pos-shell-v5.4.0'
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -34,21 +34,41 @@ self.addEventListener('fetch', (event) => {
   // Never intercept cross-origin API calls (Firebase, Google Fonts, etc.)
   if (url.origin !== self.location.origin) return
 
-  // Network-first for HTML navigations so updates ship immediately
+  // Network-first for HTML navigations so updates ship immediately, with instant offline fallback
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const clone = res.clone()
-          caches.open(CACHE_NAME).then((c) => c.put('/', clone)).catch(() => {})
+          if (res && res.status === 200) {
+            const clone = res.clone()
+            caches.open(CACHE_NAME).then((c) => c.put('/', clone)).catch(() => {})
+          }
           return res
         })
-        .catch(() => caches.match('/') || caches.match('/index.html')),
+        .catch(() => caches.match('/').then((r) => r || caches.match('/index.html'))),
     )
     return
   }
 
-  // Stale-while-revalidate for local static assets
+  // Cache-first for Vite content-hashed /assets/* bundles (guaranteed instant offline boot!)
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(req).then(
+        (cached) =>
+          cached ||
+          fetch(req).then((res) => {
+            if (res && res.status === 200) {
+              const clone = res.clone()
+              caches.open(CACHE_NAME).then((c) => c.put(req, clone)).catch(() => {})
+            }
+            return res
+          }),
+      ),
+    )
+    return
+  }
+
+  // Stale-while-revalidate for other local static assets
   event.respondWith(
     caches.match(req).then((cached) => {
       const fetchPromise = fetch(req)
