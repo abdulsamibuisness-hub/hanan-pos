@@ -19,7 +19,7 @@ import { BulkAddCatalogModal } from '../components/modals/BulkAddCatalogModal'
 import { CsvImportModal } from '../components/modals/CsvImportModal'
 import { ItemFormModal } from '../components/modals/ItemFormModal'
 import { RapidScanModal } from '../components/modals/RapidScanModal'
-import { formatRs } from '../lib/format'
+import { formatRs, matchesSearchQuery, normalizeSearchText } from '../lib/format'
 import { getSmartStockStatus } from '../lib/financeHelpers'
 import type { CatalogItem, StockLocationId } from '../types'
 
@@ -80,7 +80,7 @@ export function ItemsTab({
   const activeCatalog = useMemo(() => catalog.filter((i) => !i.deletedAt), [catalog])
 
   const categories = useMemo(
-    () => Array.from(new Set(activeCatalog.map((i) => i.category))),
+    () => Array.from(new Set(activeCatalog.map((i) => i.category || 'General'))),
     [activeCatalog],
   )
 
@@ -92,19 +92,18 @@ export function ItemsTab({
   )
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
+    const q = normalizeSearchText(search)
     return activeCatalog.filter((item) => {
-      const catMatch = selectedCategory === 'All' || item.category === selectedCategory
-      if (!catMatch) return false
+      if (!q && selectedCategory !== 'All' && (item.category || 'General') !== selectedCategory) {
+        return false
+      }
       if (lowOnly && !getSmartStockStatus(item, defaultLowThreshold).isTrueLowStock) {
         return false
       }
       if (!q) return true
-      return (
-        item.name.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q) ||
-        item.sku.toLowerCase().includes(q) ||
-        (item.barcode || '').toLowerCase().includes(q)
+      return matchesSearchQuery(
+        [item.name, item.category, item.sku, item.barcode, item.warranty, item.price],
+        q,
       )
     })
   }, [activeCatalog, search, selectedCategory, lowOnly, defaultLowThreshold])
@@ -202,9 +201,18 @@ export function ItemsTab({
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
-            type="search"
+            type="text"
+            inputMode="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur()
+            }}
             placeholder="Scan barcode or search products..."
             aria-label="Search catalog items"
             className="h-12 w-full rounded-2xl border border-slate-200 bg-white pr-9 pl-10 text-sm font-medium text-slate-900 shadow-2xs placeholder:text-slate-400 focus:border-[#146356] focus:outline-none"
@@ -220,6 +228,21 @@ export function ItemsTab({
             </button>
           )}
         </div>
+        {search.trim().length > 0 && (
+          <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-[#146356]">
+            <span>
+              {filtered.length} product{filtered.length === 1 ? '' : 's'} mile
+              {selectedCategory !== 'All' ? ' (All categories)' : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              className="rounded-lg bg-white px-2 py-0.5 text-[10.5px] font-extrabold text-[#146356] shadow-2xs"
+            >
+              Clear
+            </button>
+          </div>
+        )}
 
         <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
           {lowStockCount > 0 && (

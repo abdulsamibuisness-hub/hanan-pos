@@ -34,7 +34,14 @@ import { OutsideItemModal, type OutsideItemPayload } from '../components/modals/
 import { QuickItemModal } from '../components/modals/QuickItemModal'
 import { ScrapBillModal } from '../components/modals/ScrapBillModal'
 import { ACCOUNT_CHANNELS, MONEY_SOURCES } from '../lib/financeHelpers'
-import { formatAmountPlain, formatRs, getPktDateKey, sanitizeNumberInput } from '../lib/format'
+import {
+  formatAmountPlain,
+  formatRs,
+  getPktDateKey,
+  matchesSearchQuery,
+  normalizeSearchText,
+  sanitizeNumberInput,
+} from '../lib/format'
 import type {
   AccountChannel,
   CartItem,
@@ -215,10 +222,12 @@ export function RegisterTab({
   })
   const [invoiceSearchOpen, setInvoiceSearchOpen] = useState(false)
   const [highlightIdx, setHighlightIdx] = useState(0)
+  const [mobileSearchFocused, setMobileSearchFocused] = useState(false)
 
   const desktopReceiptRef = useRef<HTMLDivElement>(null)
   const mobileReceiptRef = useRef<HTMLDivElement>(null)
   const invoiceSearchRef = useRef<HTMLInputElement>(null)
+  const mobileSearchRef = useRef<HTMLInputElement>(null)
   const invoiceSearchWrapRef = useRef<HTMLDivElement>(null)
   const cashReceivedRef = useRef<HTMLInputElement>(null)
   const printBtnRef = useRef<HTMLButtonElement>(null)
@@ -306,21 +315,23 @@ export function RegisterTab({
   }, [activeCatalog])
 
   const categories = useMemo(
-    () => ['All', ...Array.from(new Set(activeCatalog.map((i) => i.category)))],
+    () => ['All', ...Array.from(new Set(activeCatalog.map((i) => i.category || 'General')))],
     [activeCatalog],
   )
 
+  const hasSearchQuery = normalizeSearchText(search).length > 0
+
   const filteredCatalog = useMemo(() => {
-    const q = search.trim().toLowerCase()
+    const q = normalizeSearchText(search)
     return activeCatalog.filter((item) => {
-      const catMatch = selectedCategory === 'All' || item.category === selectedCategory
-      if (!catMatch) return false
+      // When user types a search query, search across ALL categories so nothing stays hidden!
+      if (!q && selectedCategory !== 'All' && (item.category || 'General') !== selectedCategory) {
+        return false
+      }
       if (!q) return true
-      return (
-        item.name.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q) ||
-        item.sku.toLowerCase().includes(q) ||
-        (item.barcode || '').toLowerCase().includes(q)
+      return matchesSearchQuery(
+        [item.name, item.category, item.sku, item.barcode, item.warranty, item.price],
+        q,
       )
     })
   }, [activeCatalog, search, selectedCategory])
@@ -1221,7 +1232,7 @@ export function RegisterTab({
     } else if (e.key === 'Escape') {
       setInvoiceSearchOpen(false)
     } else if (e.key === 'Enter') {
-      const q = search.trim().toLowerCase()
+      const q = normalizeSearchText(search)
       const list = filteredCatalog.slice(0, 12)
       if (!q) {
         if (invoiceSearchOpen && list.length > 0) {
@@ -1233,7 +1244,9 @@ export function RegisterTab({
       }
       e.preventDefault()
       const exactBarcode = activeCatalog.find(
-        (i) => (i.barcode || '').toLowerCase() === q || (i.sku || '').toLowerCase() === q,
+        (i) =>
+          normalizeSearchText(i.barcode) === q ||
+          normalizeSearchText(i.sku) === q,
       )
       const safeIdx = list.length > 0 ? Math.min(Math.max(0, highlightIdx), list.length - 1) : 0
       const pick = exactBarcode || list[safeIdx] || filteredCatalog[0]
@@ -1243,6 +1256,35 @@ export function RegisterTab({
         setQuickOpen(true)
       }
     }
+  }
+
+  const handleMobileSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return
+    const q = normalizeSearchText(search)
+    if (!q) {
+      mobileSearchRef.current?.blur()
+      return
+    }
+    e.preventDefault()
+    const exactBarcode = activeCatalog.find(
+      (i) =>
+        normalizeSearchText(i.barcode) === q ||
+        normalizeSearchText(i.sku) === q,
+    )
+    if (exactBarcode) {
+      onAddCatalogItem(exactBarcode)
+      setSearch('')
+      onToast?.(`Added: ${exactBarcode.name}`, 'success')
+      return
+    }
+    if (filteredCatalog.length === 1) {
+      onAddCatalogItem(filteredCatalog[0])
+      setSearch('')
+      onToast?.(`Added: ${filteredCatalog[0].name}`, 'success')
+      return
+    }
+    // Dismiss mobile keyboard so all matching results are visible
+    mobileSearchRef.current?.blur()
   }
 
   const renderDesktopInvoiceWorkspace = () => (
@@ -2486,7 +2528,7 @@ export function RegisterTab({
       >
         {/* Staff Personal Commission, 150k Target & My History (ONLY their own stats!) */}
         {isStaff && staffEarnings && (
-          <div className="mb-3 rounded-2xl border border-[#C5DDD4] bg-[#E2EFEA]/85 p-3">
+          <div className={`mb-3 rounded-2xl border border-[#C5DDD4] bg-[#E2EFEA]/85 p-3 ${hasSearchQuery || mobileSearchFocused ? 'hidden lg:block' : ''}`}>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-wider text-[#50665E]">
@@ -2609,7 +2651,7 @@ export function RegisterTab({
 
         {/* Quick Peach Toolbar Pills + Search Pill */}
         <div className="space-y-3">
-          <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+          <div className={`grid-cols-4 gap-1.5 sm:gap-2 ${hasSearchQuery || mobileSearchFocused ? 'hidden lg:grid' : 'grid'}`}>
             <button
               type="button"
               onClick={() => setBulkOpen(true)}
@@ -2654,7 +2696,7 @@ export function RegisterTab({
           </div>
 
           {scrapCategories.length > 0 && (onChangeBillScrapItems || (!isStaff && onDirectScrapBuy)) && (
-            <div className={`grid gap-1.5 ${!isStaff && onDirectScrapBuy ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            <div className={`gap-1.5 ${hasSearchQuery || mobileSearchFocused ? 'hidden lg:grid' : 'grid'} ${!isStaff && onDirectScrapBuy ? 'grid-cols-2' : 'grid-cols-1'}`}>
               {onChangeBillScrapItems && (
                 <button
                   type="button"
@@ -2684,19 +2726,35 @@ export function RegisterTab({
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-4 h-4.5 w-4.5 -translate-y-1/2 text-[#5A625D]" />
               <input
-                type="search"
+                ref={mobileSearchRef}
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 value={search}
+                onFocus={() => setMobileSearchFocused(true)}
+                onBlur={() => {
+                  window.setTimeout(() => setMobileSearchFocused(false), 180)
+                }}
                 onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={handleMobileSearchKeyDown}
                 placeholder="Search items by name or code..."
                 aria-label="Search register catalog"
-                className="h-12 w-full rounded-full border border-[#CBC8BE] bg-[#F6F4EE] pr-9 pl-11 text-sm font-medium text-[#1C211E] placeholder:text-[#6E7771] focus:border-[#146356] focus:bg-white focus:outline-none"
+                className="h-12 w-full rounded-full border border-[#CBC8BE] bg-[#F6F4EE] pr-10 pl-11 text-sm font-medium text-[#1C211E] placeholder:text-[#6E7771] focus:border-[#146356] focus:bg-white focus:outline-none"
               />
               {search && (
                 <button
                   type="button"
-                  onClick={() => setSearch('')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setSearch('')
+                    mobileSearchRef.current?.focus()
+                  }}
                   aria-label="Clear search"
-                  className="absolute top-1/2 right-3 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[#5A625D] hover:bg-white"
+                  className="absolute top-1/2 right-2.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-white text-[#5A625D] shadow-2xs hover:bg-slate-100"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -2740,8 +2798,31 @@ export function RegisterTab({
             </div>
           </div>
 
+          {hasSearchQuery && (
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#E2EFEA]/85 px-3 py-1.5 text-[11px] font-bold text-[#146356]">
+              <span>
+                {filteredCatalog.length > 0
+                  ? `${filteredCatalog.length} item${filteredCatalog.length === 1 ? '' : 's'} mile`
+                  : `0 items mile "${search.trim()}"`}
+                {selectedCategory !== 'All' ? ' (All categories)' : ''}
+              </span>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setSearch('')
+                  setMobileSearchFocused(false)
+                  mobileSearchRef.current?.blur()
+                }}
+                className="rounded-lg bg-white px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#146356] shadow-2xs"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+
           {/* Category Chips */}
-          <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-0.5 lg:mx-0 lg:px-0">
+          <div className={`no-scrollbar -mx-4 gap-1.5 overflow-x-auto px-4 pb-0.5 lg:mx-0 lg:px-0 ${hasSearchQuery ? 'hidden lg:flex' : 'flex'}`}>
             {categories.map((cat) => {
               const active = selectedCategory === cat
               return (
@@ -2765,18 +2846,33 @@ export function RegisterTab({
         {/* Clean White Product Tiles — matching Screenshot 4 */}
         <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-0.5">
           {filteredCatalog.length === 0 ? (
-            <div className="rounded-3xl border border-dashed border-[#CBC8BE] bg-white/70 px-6 py-12 text-center">
+            <div className="rounded-3xl border border-dashed border-[#CBC8BE] bg-white/70 px-6 py-10 text-center">
               <p className="text-sm font-semibold text-[#1C211E]">
                 No items match &quot;{search}&quot;
               </p>
-              <button
-                type="button"
-                onClick={() => setQuickOpen(true)}
-                className="mt-3 inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#FBEAD6] px-4 text-xs font-bold text-[#1C211E]"
-              >
-                <PlusCircle className="h-4 w-4" />
-                Add as Quick Item
-              </button>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('')
+                      setSelectedCategory('All')
+                    }}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#CBC8BE] bg-white px-4 text-xs font-bold text-[#1C211E]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Clear Search
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setQuickOpen(true)}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#FBEAD6] px-4 text-xs font-bold text-[#1C211E]"
+                >
+                  <PlusCircle className="h-4 w-4" />
+                  Add as Quick Item
+                </button>
+              </div>
             </div>
           ) : viewMode === 'grid' ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3">

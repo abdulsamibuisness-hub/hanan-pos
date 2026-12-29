@@ -13,7 +13,7 @@ import {
 import { useMemo, useState } from 'react'
 import { StatusBadge } from '../components/StatusBadge'
 import { ReceiptPreviewModal } from '../components/modals/ReceiptPreviewModal'
-import { formatDateTime, formatRs, getPktDateKey, startOfPktDay } from '../lib/format'
+import { formatDateTime, formatRs, getPktDateKey, matchesSearchQuery, startOfPktDay } from '../lib/format'
 import type { PaymentMethod, Receipt, ShopSettings } from '../types'
 
 interface StaffEarningsSummary {
@@ -164,12 +164,17 @@ export function ReceiptsTab({
           return false
         if (filter === 'shared' && r.status !== 'Shared') return false
         if (!q) return true
-        return (
-          r.invoiceNumber.toLowerCase().includes(q) ||
-          (r.customerName || '').toLowerCase().includes(q) ||
-          r.salesman.toLowerCase().includes(q) ||
-          r.paymentMethod.toLowerCase().includes(q) ||
-          r.items.some((i) => i.name.toLowerCase().includes(q))
+        return matchesSearchQuery(
+          [
+            r.invoiceNumber,
+            r.customerName,
+            r.salesman,
+            r.paymentMethod,
+            r.transferChannel,
+            r.total,
+            ...(Array.isArray(r.items) ? r.items.map((i) => i.name) : []),
+          ],
+          q,
         )
       })
   }, [activeReceipts, scopedReceipts, search, filter])
@@ -412,9 +417,18 @@ export function ReceiptsTab({
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
-            type="search"
+            type="text"
+            inputMode="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur()
+            }}
             placeholder={isStaff ? 'Search my invoice # or item...' : 'Search invoice #, salesman, or item...'}
             aria-label="Search receipts"
             className="h-11 w-full rounded-2xl border border-slate-200 bg-white pr-9 pl-10 text-sm font-medium text-slate-900 shadow-2xs placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"

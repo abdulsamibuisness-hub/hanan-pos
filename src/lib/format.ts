@@ -83,3 +83,33 @@ export function sanitizeNumberInput(value: string): number {
   const parsed = parseFloat(cleaned)
   return Number.isFinite(parsed) ? parsed : 0
 }
+
+/**
+ * Normalizes English, Roman Urdu, and Urdu/Arabic keyboard variants for reliable mobile search.
+ */
+export function normalizeSearchText(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  return String(value)
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200F\uFEFF\u0640]/g, '') // zero-width chars & tatweel
+    .replace(/[\u064B-\u065F\u0670]/g, '') // Arabic/Urdu diacritics
+    .replace(/[\u064A\u0649\u06D2\u06D3]/g, 'ی') // Yeh variants
+    .replace(/\u0643/g, 'ک') // Arabic Kaf -> Urdu Kaf
+    .replace(/[\u0629\u06C0\u06BE]/g, 'ہ') // Teh marbuta / Heh variants
+    .replace(/[\u0622\u0623\u0625\u0671]/g, 'ا') // Alef variants
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Returns true if every whitespace-separated query token appears across the combined fields.
+ */
+export function matchesSearchQuery(fields: unknown[], rawQuery: string): boolean {
+  const q = normalizeSearchText(rawQuery)
+  if (!q) return true
+  const haystack = normalizeSearchText(fields.map((f) => (f === null || f === undefined ? '' : String(f))).join(' '))
+  if (!haystack) return false
+  const tokens = q.split(' ').filter(Boolean)
+  return tokens.every((tok) => haystack.includes(tok))
+}

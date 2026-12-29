@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp, MessageCircle, Phone, Plus, Search, UserPlus, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { formatDateTime, formatRs, generateId, sanitizeNumberInput } from '../lib/format'
+import { formatDateTime, formatRs, generateId, matchesSearchQuery, sanitizeNumberInput } from '../lib/format'
 import type { CustomerKhataEntry } from '../types'
 
 interface CustomerKhataTabProps {
@@ -48,7 +48,7 @@ export function CustomerKhataTab({
       .sort((a, b) => (b.totalUdhaar - b.paymentsReceived) - (a.totalUdhaar - a.paymentsReceived))
       .filter((c) => {
         if (!q) return true
-        return c.name.toLowerCase().includes(q) || c.phone.toLowerCase().includes(q)
+        return matchesSearchQuery([c.name, c.phone], q)
       })
   }, [entries, search])
 
@@ -146,12 +146,31 @@ export function CustomerKhataTab({
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
         <input
-          type="search"
+          type="text"
+          inputMode="search"
+          enterKeyHint="search"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur()
+          }}
           placeholder="Search customer name or phone..."
-          className="h-11 w-full rounded-2xl border border-slate-200 bg-white pr-4 pl-10 text-sm font-medium focus:border-[#146356] focus:outline-none"
+          className="h-11 w-full rounded-2xl border border-slate-200 bg-white pr-9 pl-10 text-sm font-medium focus:border-[#146356] focus:outline-none"
         />
+        {search && (
+          <button
+            type="button"
+            onClick={() => setSearch('')}
+            aria-label="Clear customer search"
+            className="absolute top-1/2 right-2.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       {/* Customer Cards */}
