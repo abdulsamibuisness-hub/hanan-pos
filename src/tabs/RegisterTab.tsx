@@ -2307,11 +2307,24 @@ export function RegisterTab({
                               } else {
                                 invoiceSearchRef.current?.focus()
                               }
+                            } else if (e.key === 'Delete') {
+                              e.preventDefault()
+                              const remainingCount = cart.length - 1
+                              onRemoveCartItem(item.id)
+                              window.setTimeout(() => {
+                                if (remainingCount <= 0) {
+                                  invoiceSearchRef.current?.focus()
+                                } else {
+                                  const nextIdx = Math.min(idx, remainingCount - 1)
+                                  focusPriceRow(nextIdx)
+                                }
+                              }, 25)
                             } else if (e.key === 'Escape') {
                               e.preventDefault()
                               invoiceSearchRef.current?.focus()
                             }
                           }}
+                          title="↑↓ row • Enter next • Delete item • Esc search"
                           className="tabular-nums h-9 w-28 rounded-lg border border-[#D4D1C7] bg-[#F6F4EE]/70 px-2.5 text-right text-sm font-bold text-[#1C211E] placeholder:text-[#8A918C] focus:border-[#146356] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#146356]/25"
                         />
                       </td>
