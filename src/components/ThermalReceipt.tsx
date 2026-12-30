@@ -104,8 +104,19 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
 
           {/* Refined Address Strip */}
           {settings.address && (
-            <div className="mt-2 w-full whitespace-pre-line rounded-lg border-[1.25px] border-black border-dashed px-2 py-1.5 text-center text-[9.5px] font-bold leading-snug text-black">
-              {formatBalancedAddress(settings.address)}
+            <div
+              className="mt-2 w-full whitespace-pre-line rounded-lg border-[1.25px] border-black border-dashed px-1.5 py-1.5 text-center font-extrabold leading-snug text-black"
+              style={{
+                fontSize: paperWidth === 58 ? '8.5px' : paperWidth === 72 ? '11px' : '12px',
+              }}
+            >
+              {formatBalancedAddress(settings.address)
+                .split('\n')
+                .map((line, i) => (
+                  <div key={i} className={line.length <= 48 ? 'whitespace-nowrap' : undefined}>
+                    {line}
+                  </div>
+                ))}
             </div>
           )}
         </div>

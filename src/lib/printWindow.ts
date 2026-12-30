@@ -158,10 +158,10 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
   .addr-box {
     border: 1.25px dashed #000;
     border-radius: 6px;
-    padding: 5px 6px;
-    font-weight: 700;
-    font-size: ${widthMm === 58 ? '8.5px' : '9.5px'};
-    line-height: 1.35;
+    padding: 5px 4px;
+    font-weight: 800;
+    font-size: ${widthMm === 58 ? '8.2px' : widthMm === 72 ? '10.2px' : '10.8px'};
+    line-height: 1.32;
     text-align: center;
     white-space: pre-line;
     margin-top: 6px;
