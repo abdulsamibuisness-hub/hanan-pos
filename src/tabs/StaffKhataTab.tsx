@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   Sparkles,
+  Trash2,
   Wallet,
   X,
 } from 'lucide-react'
@@ -36,6 +37,7 @@ interface StaffKhataTabProps {
   actorName: string
   onAddEntry: (entry: StaffKhataEntry) => void
   onUpdateStaffSalary?: (staff: StaffMember, monthlySalary: number) => void
+  onDeleteStaffMember?: (staff: StaffMember) => void
 }
 
 function shiftMonthKey(monthKey: string, deltaMonths: number): string {
@@ -93,6 +95,7 @@ export function StaffKhataTab({
   actorName,
   onAddEntry,
   onUpdateStaffSalary,
+  onDeleteStaffMember,
 }: StaffKhataTabProps) {
   const todayKey = getPktDateKey(Date.now())
   const currentMonthKey = todayKey.slice(0, 7)
@@ -109,6 +112,7 @@ export function StaffKhataTab({
   const [ledgerFilter, setLedgerFilter] = useState<'all' | 'salary' | 'comm' | 'debit'>('all')
   const [salaryModalOpen, setSalaryModalOpen] = useState(false)
   const [salaryDraft, setSalaryDraft] = useState('')
+  const [removeTarget, setRemoveTarget] = useState<StaffMember | null>(null)
 
   useEffect(() => {
     if (initialStaffId) setSelectedStaffId(initialStaffId)
@@ -260,7 +264,17 @@ export function StaffKhataTab({
           </p>
         </div>
         {isOwner && activeStaff && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {!activeStaff.active && onDeleteStaffMember && (
+              <button
+                type="button"
+                onClick={() => setRemoveTarget(activeStaff)}
+                className="flex h-10 items-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-3 text-xs font-extrabold text-rose-700 hover:bg-rose-100"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Remove Left Staff
+              </button>
+            )}
             <button
               type="button"
               onClick={() => openModal('credit')}
@@ -724,6 +738,45 @@ export function StaffKhataTab({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {removeTarget && onDeleteStaffMember && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onClick={() => setRemoveTarget(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+          >
+            <h3 className="text-base font-extrabold text-slate-900">
+              Remove {removeTarget.name}?
+            </h3>
+            <p className="rounded-xl bg-rose-50 p-3 text-xs font-medium text-rose-900">
+              Ye left larka staff list se permanently remove ho jayega. Purana khata / bill history mehfooz rahegi.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setRemoveTarget(null)}
+                className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = removeTarget
+                  setRemoveTarget(null)
+                  onDeleteStaffMember(target)
+                }}
+                className="h-11 flex-1 rounded-xl bg-rose-600 text-xs font-extrabold text-white"
+              >
+                Haan, Remove
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

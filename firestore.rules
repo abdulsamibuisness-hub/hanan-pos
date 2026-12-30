@@ -1406,7 +1406,17 @@ service cloud.firestore {
     // Strictly owner-only: staffName binding is not globally unique (linkedEmail not bound to khata entries).
     match /staff_khata/{entryId} {
       allow get, list: if isAdmin();
-      allow create: if isAdmin() && isValidStaffKhataEntry(request.resource.data, entryId);
+      allow create: if isValidStaffKhataEntry(request.resource.data, entryId) && (
+        isAdmin()
+        || (
+          staffHasPermission('canMarkAttendance')
+          && request.resource.data.direction == 'debit'
+          && request.resource.data.type in ['advance', 'other_debit']
+          && request.resource.data.amount > 0
+          && request.resource.data.amount <= 50000
+          && exists(/databases/$(database)/documents/staff_roster/$(request.resource.data.staffId))
+        )
+      );
       allow update: if isAdmin()
         && isValidStaffKhataEntry(request.resource.data, entryId)
         && areImmutableFieldsUnchanged(['id', 'staffId', 'createdAt']);

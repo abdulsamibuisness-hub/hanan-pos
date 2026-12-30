@@ -19,6 +19,7 @@ import {
   Trash2,
   UserPlus,
   Users,
+  Wallet,
   X,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -30,6 +31,7 @@ import type {
   AttendanceConfig,
   AttendanceRecord,
   AttendanceStatus,
+  MoneySource,
   Receipt,
   StaffKhataEntry,
   StaffMember,
@@ -49,6 +51,8 @@ interface StaffAttendanceTabProps {
   onSaveAttendanceConfig?: (cfg: AttendanceConfig) => void | Promise<void>
   onVerifyOwnerPin?: (pin: string) => Promise<boolean>
   onSaveStaffMember: (member: StaffMember) => void
+  onDeleteStaffMember?: (member: StaffMember) => void
+  onAddStaffDeduction?: (entry: StaffKhataEntry) => void
   onMarkAttendance: (record: AttendanceRecord) => void
   onDeleteAttendance?: (recordId: string) => void
   onOpenStaffKhata?: (staffId: string) => void
@@ -237,6 +241,8 @@ export function StaffAttendanceTab({
   onSaveAttendanceConfig,
   onVerifyOwnerPin,
   onSaveStaffMember,
+  onDeleteStaffMember,
+  onAddStaffDeduction,
   onMarkAttendance,
   onDeleteAttendance,
   onOpenStaffKhata,
@@ -254,6 +260,12 @@ export function StaffAttendanceTab({
   const [selectedDate, setSelectedDate] = useState(todayKey)
   const [dailyFilter, setDailyFilter] = useState<'all' | AttendanceStatus | 'unmarked'>('all')
   const [addOpen, setAddOpen] = useState(false)
+  const [removeTarget, setRemoveTarget] = useState<StaffMember | null>(null)
+  const [deductionModal, setDeductionModal] = useState<StaffMember | null>(null)
+  const [dedAmount, setDedAmount] = useState('')
+  const [dedNote, setDedNote] = useState('')
+  const [dedType, setDedType] = useState<'advance' | 'other_debit'>('other_debit')
+  const [dedSource, setDedSource] = useState<MoneySource | ''>('upar_galla')
   const [halfDayModal, setHalfDayModal] = useState<{ staff: StaffMember; record?: AttendanceRecord } | null>(null)
   const [arrivalEditModal, setArrivalEditModal] = useState<{
     staff: StaffMember
@@ -1091,6 +1103,23 @@ export function StaffAttendanceTab({
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
+                        {onAddStaffDeduction && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDedAmount('')
+                              setDedNote('')
+                              setDedType('other_debit')
+                              setDedSource('upar_galla')
+                              setDeductionModal(s)
+                            }}
+                            title="Salary mein se Kharcha / Advance kaatein"
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 text-[10px] font-extrabold text-amber-900 hover:bg-amber-100 active:scale-95"
+                          >
+                            <Wallet className="h-3 w-3" />
+                            Rs. Kharcha
+                          </button>
+                        )}
                         {rec && onDeleteAttendance && (
                           <button
                             type="button"
@@ -1605,14 +1634,26 @@ export function StaffAttendanceTab({
                     {s.leftAt ? ` • Left ${getPktDateKey(s.leftAt)}` : ''}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleArchiveToggle(s, true)}
-                  className="flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Re-Activate / Rejoin
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleArchiveToggle(s, true)}
+                    className="flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Rejoin
+                  </button>
+                  {onDeleteStaffMember && (
+                    <button
+                      type="button"
+                      onClick={() => setRemoveTarget(s)}
+                      className="flex h-9 items-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-3 text-xs font-extrabold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove
+                    </button>
+                  )}
+                </div>
               </div>
             ))
           )}
@@ -2047,6 +2088,183 @@ export function StaffAttendanceTab({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Rs. Kharcha / Advance Deduction Modal (Owner & Mark Haazri Only) */}
+      {deductionModal && onAddStaffDeduction && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center sm:p-4"
+          onClick={() => setDeductionModal(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const numAmt = Math.round(Number(dedAmount.replace(/,/g, '')) || 0)
+              if (numAmt <= 0 || numAmt > 50000) {
+                onToast('1 se 50,000 Rs. ke darmiyan amount darj karein.', 'error')
+                return
+              }
+              const entry: StaffKhataEntry = {
+                id: generateId('skh'),
+                staffId: deductionModal.id,
+                staffName: deductionModal.name,
+                dateKey: selectedDate,
+                direction: 'debit',
+                type: dedType,
+                amount: numAmt,
+                source: dedSource || undefined,
+                note: dedNote.trim() || (dedType === 'advance' ? 'Advance / Peshgi' : 'Kharcha'),
+                handledBy: actorName || (isOwner ? 'Owner' : 'Haazri Boy'),
+                createdAt: Date.now(),
+              }
+              onAddStaffDeduction(entry)
+              onToast(
+                `${deductionModal.name}: ${formatRs(numAmt)} (${entry.note}) salary khata mein minus ho gaye!`,
+                'success',
+              )
+              setDeductionModal(null)
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-3 rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Rs. Kharcha / Advance — {deductionModal.name}
+                </h3>
+                <p className="text-[11px] font-medium text-slate-500">
+                  Ye rakam is larke ki tankhwah (khata) mein se minus ho jayegi ({selectedDate})
+                </p>
+              </div>
+              <button type="button" onClick={() => setDeductionModal(null)} className="text-slate-400">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Kitne Paise Diye (Rs.) *
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={50000}
+                required
+                autoFocus
+                value={dedAmount}
+                onChange={(e) => setDedAmount(e.target.value)}
+                placeholder="e.g., 100"
+                className="h-12 w-full rounded-xl border border-amber-300 bg-amber-50/40 px-3 text-base font-extrabold tabular-nums text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Kis cheez ke liye? (Quick Select)
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { label: 'Khana / Roti', type: 'other_debit' },
+                    { label: 'Chai', type: 'other_debit' },
+                    { label: 'Peshgi / Advance', type: 'advance' },
+                    { label: 'Kiraya / Fare', type: 'other_debit' },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    onClick={() => {
+                      setDedNote(chip.label)
+                      setDedType(chip.type)
+                    }}
+                    className={`rounded-full px-3 py-1 text-[11px] font-extrabold transition ${
+                      dedNote === chip.label
+                        ? 'bg-amber-600 text-white'
+                        : 'border border-amber-200 bg-amber-50 text-amber-900'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+              <input
+                value={dedNote}
+                onChange={(e) => setDedNote(e.target.value)}
+                placeholder="e.g., Dophar ka khana, nashta, waghaira..."
+                className="mt-2 h-10 w-full rounded-xl border border-slate-200 px-3 text-xs font-semibold"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Paise Kahan Se Diye?
+              </label>
+              <select
+                value={dedSource}
+                onChange={(e) => setDedSource(e.target.value as MoneySource | '')}
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold"
+              >
+                <option value="upar_galla">Upar Galla (Counter Cash)</option>
+                <option value="neeche_daraz">Neeche Daraz (Safe)</option>
+                <option value="">Sirf Khata mein minus (Galla nahi)</option>
+              </select>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDeductionModal(null)}
+                className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-11 flex-1 rounded-xl bg-amber-600 text-xs font-extrabold text-white"
+              >
+                Save &amp; Minus Salary
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Confirm Permanent Remove Left Staff Modal (Owner only) */}
+      {removeTarget && onDeleteStaffMember && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onClick={() => setRemoveTarget(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+          >
+            <h3 className="text-base font-extrabold text-slate-900">
+              Remove {removeTarget.name}?
+            </h3>
+            <p className="rounded-xl bg-rose-50 p-3 text-xs font-medium text-rose-900">
+              Ye left larka staff list se permanently remove ho jayega. Purani haazri / bill history safe rahegi.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setRemoveTarget(null)}
+                className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = removeTarget
+                  setRemoveTarget(null)
+                  onDeleteStaffMember(target)
+                }}
+                className="h-11 flex-1 rounded-xl bg-rose-600 text-xs font-extrabold text-white"
+              >
+                Haan, Remove
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

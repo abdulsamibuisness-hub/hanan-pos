@@ -90,6 +90,7 @@ interface SettingsTabProps {
   onUpdateSettings: (patch: Partial<ShopSettings>) => void
   onTestPrint: () => void
   onTestComputerPrint: () => void
+  onOpenGoLiveReset?: () => void
   onToast: (text: string, tone?: 'success' | 'info' | 'error') => void
 }
 
@@ -146,10 +147,12 @@ export function SettingsTab({
   onUpdateSettings,
   onTestPrint,
   onTestComputerPrint,
+  onOpenGoLiveReset,
   onToast,
 }: SettingsTabProps) {
   const [newStaff, setNewStaff] = useState('')
   const [activeTheme, setActiveTheme] = useState<AppThemeId>(() => loadSavedTheme())
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1142,6 +1145,42 @@ export function SettingsTab({
             )
           })}
         </ul>
+      </section>
+      )}
+
+      {/* 7. Quiet Locked Go-Live Reset (Collapsed by default, Owner only) */}
+      {!isStaff && onOpenGoLiveReset && (
+      <section className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+        <button
+          type="button"
+          onClick={() => setAdvancedOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 text-left text-xs font-bold text-slate-500 hover:text-slate-700"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Lock className="h-3.5 w-3.5" />
+            Advanced (Go-Live / Clear Demo Data)
+          </span>
+          <span className="text-[11px] font-semibold">
+            {advancedOpen ? 'Hide ▲' : 'Show ▼'}
+          </span>
+        </button>
+        {advancedOpen && (
+          <div className="mt-3 space-y-2.5 border-t border-slate-200 pt-3">
+            <p className="text-[11.5px] leading-relaxed text-slate-600">
+              Demo testing khatam hone ke baad ek dafa purani <strong>receipts, bills, staff khata, haazri, galla, aur test entries</strong> clear karne ke liye.
+              <br />
+              <strong>Safe rahega:</strong> Shop Settings, Logo, Receipt Design, Printer IP, Saari Items, Scrap Categories/Rates, aur Saare Larke (Staff).
+            </p>
+            <button
+              type="button"
+              onClick={onOpenGoLiveReset}
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 text-xs font-extrabold text-rose-700 transition hover:bg-rose-100 active:scale-[0.98]"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              Open Locked Go-Live Reset (PIN + RESET Required)…
+            </button>
+          </div>
+        )}
       </section>
       )}
     </div>

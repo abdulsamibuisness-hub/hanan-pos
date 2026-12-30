@@ -171,6 +171,7 @@ import {
 import { buildNightlyWhatsAppText, openNightlyWhatsApp } from './lib/whatsappSummary'
 import { collection, deleteDoc, doc, getDocs, onSnapshot, setDoc, updateDoc } from 'firebase/firestore'
 import { UpdateBanner } from './components/UpdateBanner'
+import { GoLiveResetModal, type GoLiveResetOptions } from './components/modals/GoLiveResetModal'
 import { AccountsTab } from './tabs/AccountsTab'
 import { ActivityLogTab } from './tabs/ActivityLogTab'
 import { ComplaintsTab } from './tabs/ComplaintsTab'
@@ -294,6 +295,7 @@ export function App() {
   const [scrapSales, setScrapSales] = useState<ScrapDealerSale[]>([])
   const [maalTrips, setMaalTrips] = useState<MaalTrip[]>([])
   const [closeDayOpen, setCloseDayOpen] = useState(false)
+  const [goLiveResetOpen, setGoLiveResetOpen] = useState(false)
   const [scrapLinkTripId, setScrapLinkTripId] = useState<string | null>(null)
   const [ownerPinPrompt, setOwnerPinPrompt] = useState<{
     title: string
@@ -3925,41 +3927,221 @@ export function App() {
 
   const handleAddStaffKhataEntry = useCallback(
     (entry: StaffKhataEntry) => {
-      setStaffKhataEntries((prev) => [entry, ...prev])
-      if (userRef.current && roleRef.current === 'owner') {
+      const isOwnerRole = roleRef.current === 'owner'
+      const isAllowedHaazriDebit =
+        !isOwnerRole &&
+        Boolean(permissionsRef.current.canMarkAttendance) &&
+        entry.direction === 'debit' &&
+        (entry.type === 'advance' || entry.type === 'other_debit') &&
+        entry.amount > 0 &&
+        entry.amount <= 50000
+      if (!isOwnerRole && !isAllowedHaazriDebit) {
+        showToast('Sirf Owner ye khata entry daal sakta hai.', 'error')
+        return
+      }
+      if (isOwnerRole) {
+        setStaffKhataEntries((prev) => [entry, ...prev])
+      }
+      if (userRef.current && (isOwnerRole || isAllowedHaazriDebit)) {
         void saveCloudStaffKhataEntry(entry).catch((err) => {
           showToast(`Staff khata sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
         })
       }
-      if (entry.direction === 'debit' && entry.source === 'neeche_daraz') {
-        handleAddDarazEntry({
-          id: generateId('drz'),
-          dateKey: entry.dateKey,
-          direction: 'out',
-          category: 'Staff Payment / Advance',
-          amount: entry.amount,
-          handledBy: entry.handledBy,
-          refId: entry.id,
-          note: `${entry.staffName} — ${entry.type}`,
-          createdAt: Date.now(),
-        })
-      } else if (entry.direction === 'debit' && entry.source && entry.source !== 'upar_galla') {
-        handleAddAccountEntry({
-          id: generateId('acc'),
-          dateKey: entry.dateKey,
-          channel: entry.source as 'bank' | 'jazzcash' | 'easypaisa',
-          direction: 'out',
-          category: 'Staff Payment',
-          amount: entry.amount,
-          handledBy: entry.handledBy,
-          refId: entry.id,
-          note: `${entry.staffName} — ${entry.type}`,
-          createdAt: Date.now(),
-        })
+      if (isOwnerRole) {
+        if (entry.direction === 'debit' && entry.source === 'neeche_daraz') {
+          handleAddDarazEntry({
+            id: generateId('drz'),
+            dateKey: entry.dateKey,
+            direction: 'out',
+            category: 'Staff Payment / Advance',
+            amount: entry.amount,
+            handledBy: entry.handledBy,
+            refId: entry.id,
+            note: `${entry.staffName} — ${entry.type}`,
+            createdAt: Date.now(),
+          })
+        } else if (entry.direction === 'debit' && entry.source && entry.source !== 'upar_galla') {
+          handleAddAccountEntry({
+            id: generateId('acc'),
+            dateKey: entry.dateKey,
+            channel: entry.source as 'bank' | 'jazzcash' | 'easypaisa',
+            direction: 'out',
+            category: 'Staff Payment',
+            amount: entry.amount,
+            handledBy: entry.handledBy,
+            refId: entry.id,
+            note: `${entry.staffName} — ${entry.type}`,
+            createdAt: Date.now(),
+          })
+        }
+        logActivity('Staff Khata', `${entry.staffName}: ${entry.direction} Rs.${entry.amount} (${entry.type})`, entry.handledBy, entry.id)
       }
-      logActivity('Staff Khata', `${entry.staffName}: ${entry.direction} Rs.${entry.amount} (${entry.type})`, entry.handledBy, entry.id)
     },
     [handleAddAccountEntry, handleAddDarazEntry, logActivity, showToast],
+  )
+
+  const handleDeleteStaffMember = useCallback(
+    (member: StaffMember) => {
+      if (roleRef.current !== 'owner') {
+        showToast('Sirf Owner staff member remove kar sakta hai.', 'error')
+        return
+      }
+      setStaffRoster((prev) => prev.filter((s) => s.id !== member.id))
+      if (userRef.current) {
+        void deleteDoc(doc(db, 'staff_roster', member.id)).catch((err) => {
+          showToast(`Staff remove sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
+      }
+      setSettings((prev) => {
+        const nextSalesmen = prev.salesmen.filter((n) => n.toLowerCase() !== member.name.toLowerCase())
+        return nextSalesmen.length === prev.salesmen.length
+          ? prev
+          : {
+              ...prev,
+              salesmen: nextSalesmen.length > 0 ? nextSalesmen : ['Walk In Customer'],
+              defaultSalesman:
+                prev.defaultSalesman.toLowerCase() === member.name.toLowerCase()
+                  ? nextSalesmen[0] || 'Walk In Customer'
+                  : prev.defaultSalesman,
+            }
+      })
+      logActivity('Staff Remove', `Removed Left Staff: ${member.name} (${member.role})`, userRef.current?.displayName || 'Owner', member.id)
+      showToast(`${member.name} permanently remove ho gaya.`, 'info')
+    },
+    [logActivity, showToast],
+  )
+
+  const handleExecuteGoLiveReset = useCallback(
+    async (
+      options: GoLiveResetOptions,
+      onProgress: (label: string, pct: number) => void,
+    ): Promise<{ deletedCount: number; errors: string[] }> => {
+      if (roleRef.current !== 'owner') {
+        return { deletedCount: 0, errors: ['Sirf Owner Go-Live Reset chala sakta hai.'] }
+      }
+      const collectionsToClear: { name: string; label: string }[] = []
+      if (options.clearReceiptsAndHeld) {
+        collectionsToClear.push(
+          { name: 'receipts', label: 'Receipts' },
+          { name: 'heldBills', label: 'Held Bills' },
+        )
+      }
+      if (options.clearStaffKhataAndAttendance) {
+        collectionsToClear.push(
+          { name: 'staff_khata', label: 'Staff Khata' },
+          { name: 'attendance_records', label: 'Haazri Records' },
+        )
+      }
+      if (options.clearCashAndAccounts) {
+        collectionsToClear.push(
+          { name: 'galla_records', label: 'Galla Records' },
+          { name: 'daraz_entries', label: 'Daraz Entries' },
+          { name: 'account_entries', label: 'Account Entries' },
+          { name: 'daily_expenses', label: 'Daily Expenses' },
+          { name: 'committee_entries', label: 'Committee Entries' },
+          { name: 'day_locks', label: 'Day Locks' },
+        )
+      }
+      if (options.clearPartiesAndLogs) {
+        collectionsToClear.push(
+          { name: 'customer_khata', label: 'Customer Udhaar' },
+          { name: 'outside_udhaar', label: 'Outside Udhaar' },
+          { name: 'dada_abu_entries', label: 'Dada Abu Entries' },
+          { name: 'dada_abu_settlements', label: 'Dada Abu Settlements' },
+          { name: 'complaints', label: 'Complaints' },
+          { name: 'stock_movements', label: 'Stock Movements' },
+          { name: 'stock_transfers', label: 'Stock Transfers' },
+          { name: 'maal_trips', label: 'Maal Trips' },
+          { name: 'chai_slips', label: 'Chai Slips' },
+        )
+      }
+      if (options.clearScrapTransactions) {
+        collectionsToClear.push(
+          { name: 'scrap_intakes', label: 'Scrap Intakes' },
+          { name: 'scrap_sales', label: 'Scrap Sales' },
+        )
+      }
+
+      let deletedCount = 0
+      const errors: string[] = []
+      const totalSteps = Math.max(1, collectionsToClear.length)
+
+      if (userRef.current) {
+        for (let i = 0; i < collectionsToClear.length; i += 1) {
+          const { name, label } = collectionsToClear[i]
+          const pct = Math.round(10 + ((i + 0.2) / totalSteps) * 80)
+          onProgress(`${label} clear ho rahe hain…`, pct)
+          try {
+            const snap = await getDocs(collection(db, name))
+            const docs = snap.docs
+            const CHUNK = 15
+            for (let j = 0; j < docs.length; j += CHUNK) {
+              const slice = docs.slice(j, j + CHUNK)
+              await Promise.all(slice.map((d) => deleteDoc(d.ref)))
+              deletedCount += slice.length
+            }
+          } catch (err) {
+            errors.push(`${label}: ${err instanceof Error ? err.message : 'delete error'}`)
+          }
+        }
+      }
+
+      // Clear matching local React state (Settings, Items, Scrap Categories/Rates, Staff Roster/Logins & Owners stay 100% untouched!)
+      if (options.clearReceiptsAndHeld) {
+        setReceipts([])
+        setHeldBills([])
+      }
+      if (options.clearStaffKhataAndAttendance) {
+        setStaffKhataEntries([])
+        setAttendanceRecords([])
+      }
+      if (options.clearCashAndAccounts) {
+        setGallaRecords([])
+        setDarazEntries([])
+        setAccountEntries([])
+        setDailyExpenses([])
+        setCommitteeEntries([])
+        setDayLocks([])
+      }
+      if (options.clearPartiesAndLogs) {
+        setCustomerKhata([])
+        setOutsideEntries([])
+        setDadaAbuEntries([])
+        setDadaAbuSettlements([])
+        setComplaints([])
+        setStockMovements([])
+        setStockTransfers([])
+        setMaalTrips([])
+        setChaiSlips([])
+        saveAllChaiSlips([])
+      }
+      if (options.clearScrapTransactions) {
+        setScrapIntakes([])
+        setScrapSales([])
+        setScrapCategories((prev) => {
+          const resetCats = prev.map((c) => ({ ...c, currentWeightKg: 0, costBasis: 0 }))
+          if (userRef.current && roleRef.current === 'owner') {
+            for (const cat of resetCats) {
+              void saveCloudScrapCategory(cat).catch(() => {})
+            }
+          }
+          return resetCats
+        })
+      }
+      if (options.resetReceiptSeq) {
+        handleUpdateSettings({ nextInvoiceSeq: 1 })
+      }
+
+      logActivity(
+        'Go-Live Reset',
+        `Cleared ${deletedCount} demo records (Settings, Items, Scrap Types & Staff kept intact)`,
+        userRef.current?.displayName || 'Owner',
+      )
+      onProgress('Complete!', 100)
+      showToast(`Go-Live Reset complete — ${deletedCount} demo entries clear ho gayi!`, 'success')
+      return { deletedCount, errors }
+    },
+    [handleUpdateSettings, logActivity, showToast],
   )
 
   const handleAddCommitteeEntry = useCallback(
@@ -5046,6 +5228,7 @@ export function App() {
             onSaveAttendanceConfig={undefined}
             onVerifyOwnerPin={undefined}
             onSaveStaffMember={handleSaveStaffMember}
+            onAddStaffDeduction={handleAddStaffKhataEntry}
             onMarkAttendance={handleMarkAttendance}
             onDeleteAttendance={handleDeleteAttendanceRecord}
             onOpenStaffKhata={undefined}
@@ -5531,6 +5714,8 @@ export function App() {
             onSaveAttendanceConfig={isOwnerCloud ? handleSaveAttendanceConfig : undefined}
             onVerifyOwnerPin={isOwnerCloud ? handleVerifyAttendanceOwnerPin : undefined}
             onSaveStaffMember={handleSaveStaffMember}
+            onDeleteStaffMember={isOwnerCloud ? handleDeleteStaffMember : undefined}
+            onAddStaffDeduction={handleAddStaffKhataEntry}
             onMarkAttendance={handleMarkAttendance}
             onDeleteAttendance={handleDeleteAttendanceRecord}
             onOpenStaffKhata={
@@ -5562,6 +5747,7 @@ export function App() {
                     })
                 : undefined
             }
+            onDeleteStaffMember={isOwnerCloud ? handleDeleteStaffMember : undefined}
           />
         ) : activeTab === 'scrap' && isOwnerCloud ? (
           <ScrapTab
@@ -5653,6 +5839,7 @@ export function App() {
             onUpdateSettings={handleUpdateSettings}
             onTestPrint={handleTestPrint}
             onTestComputerPrint={handleTestComputerPrint}
+            onOpenGoLiveReset={isOwnerCloud ? () => setGoLiveResetOpen(true) : undefined}
             onToast={showToast}
           />
         )}
@@ -5808,6 +5995,41 @@ export function App() {
         onClose={() => setOwnerPinPrompt(null)}
         onVerified={(owner) => ownerPinPrompt?.onConfirm(owner)}
       />
+
+      {/* Locked Owner-Only Go-Live / Clear Demo Data Modal */}
+      {isOwnerCloud && (
+        <GoLiveResetModal
+          open={goLiveResetOpen}
+          counts={{
+            receipts: receipts.length,
+            heldBills: heldBills.length,
+            staffKhata: staffKhataEntries.length,
+            attendance: attendanceRecords.length,
+            cashAndAccounts:
+              gallaRecords.length +
+              darazEntries.length +
+              accountEntries.length +
+              dailyExpenses.length +
+              committeeEntries.length +
+              dayLocks.length,
+            partiesAndLogs:
+              customerKhata.length +
+              outsideEntries.length +
+              dadaAbuEntries.length +
+              dadaAbuSettlements.length +
+              complaints.length +
+              stockMovements.length +
+              stockTransfers.length +
+              maalTrips.length +
+              chaiSlips.length,
+            scrapTx: scrapIntakes.length + scrapSales.length,
+          }}
+          onClose={() => setGoLiveResetOpen(false)}
+          onVerifyOwnerPin={handleVerifyAttendanceOwnerPin}
+          onExportBackupFirst={handleExportBackupJson}
+          onExecuteReset={handleExecuteGoLiveReset}
+        />
+      )}
 
       {/* Guided 4-Step Close Day Wizard */}
       <CloseDayModal
