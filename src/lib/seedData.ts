@@ -27,7 +27,7 @@ export const DEFAULT_URDU_POLICY =
 export const DEFAULT_SETTINGS: ShopSettings = {
   shopName: 'Hanan Steel Electronics & Crockery Centre',
   shortName: 'Hanan Crockery Centre',
-  address: 'Front Of Jamia Masjid Ahle Hadees Main Bazaar Raiwind',
+  address: 'Front Of Jamia Masjid Ahle Hadees Main Bazaar\nRaiwind',
   phone: '03262611100',
   urduPolicy: DEFAULT_URDU_POLICY,
   originalLogoUrl: defaultLogoUrl,

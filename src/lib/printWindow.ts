@@ -160,11 +160,10 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
     border-radius: 6px;
     padding: 5px 6px;
     font-weight: 700;
-    font-size: ${widthMm === 58 ? '9.5px' : '10.5px'};
+    font-size: ${widthMm === 58 ? '8.5px' : '9.5px'};
     line-height: 1.35;
     text-align: center;
     white-space: pre-line;
-    text-wrap: balance;
     margin-top: 6px;
   }
   .ticket {

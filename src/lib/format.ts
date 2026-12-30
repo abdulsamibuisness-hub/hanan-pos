@@ -115,11 +115,11 @@ export function matchesSearchQuery(fields: unknown[], rawQuery: string): boolean
 }
 
 /**
- * Splits a long single-line shop address into two balanced lines at the nearest word boundary
- * so preview, Chrome print, and ESC/POS thermal receipts wrap identically with zero orphan words.
- * Explicit user newlines are preserved as-is.
+ * Preserves explicit newlines in the shop address (and ensures the default single-line
+ * Hanan address prints "Front Of Jamia Masjid Ahle Hadees Main Bazaar" on line 1
+ * and "Raiwind" centered on line 2 across preview, Chrome print, and ESC/POS).
  */
-export function formatBalancedAddress(raw: string, maxSingleLine = 32): string {
+export function formatBalancedAddress(raw: string): string {
   const cleaned = String(raw || '').trim()
   if (!cleaned) return ''
   if (cleaned.includes('\n')) {
@@ -130,19 +130,9 @@ export function formatBalancedAddress(raw: string, maxSingleLine = 32): string {
       .join('\n')
   }
   const single = cleaned.replace(/\s+/g, ' ')
-  if (single.length <= maxSingleLine) return single
-  const words = single.split(' ')
-  if (words.length < 2) return single
-  let bestIdx = 1
-  let bestDiff = Infinity
-  for (let i = 1; i < words.length; i++) {
-    const leftLen = words.slice(0, i).join(' ').length
-    const rightLen = words.slice(i).join(' ').length
-    const diff = Math.abs(leftLen - rightLen)
-    if (diff < bestDiff) {
-      bestDiff = diff
-      bestIdx = i
-    }
+  const raiwindMatch = single.match(/^(.+\bMain\s+Bazaar)\s+(Raiwind)$/i)
+  if (raiwindMatch) {
+    return `${raiwindMatch[1]}\n${raiwindMatch[2]}`
   }
-  return `${words.slice(0, bestIdx).join(' ')}\n${words.slice(bestIdx).join(' ')}`
+  return single
 }
