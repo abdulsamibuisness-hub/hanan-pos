@@ -261,7 +261,8 @@ export function StaffAttendanceTab({
   const [dailyFilter, setDailyFilter] = useState<'all' | AttendanceStatus | 'unmarked'>('all')
   const [addOpen, setAddOpen] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<StaffMember | null>(null)
-  const [deductionModal, setDeductionModal] = useState<StaffMember | null>(null)
+  const [deductionOpen, setDeductionOpen] = useState(false)
+  const [dedStaffId, setDedStaffId] = useState('')
   const [dedAmount, setDedAmount] = useState('')
   const [dedNote, setDedNote] = useState('')
   const [dedType, setDedType] = useState<'advance' | 'other_debit'>('other_debit')
@@ -798,6 +799,23 @@ export function StaffAttendanceTab({
                 {pinEnabled && hasHaazriPin ? 'Haazri PIN: ON' : 'Set Haazri PIN'}
               </button>
             )}
+            {onAddStaffDeduction && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDedStaffId('')
+                  setDedAmount('')
+                  setDedNote('')
+                  setDedType('other_debit')
+                  setDedSource('upar_galla')
+                  setDeductionOpen(true)
+                }}
+                className="flex h-10 items-center gap-1.5 rounded-2xl bg-amber-300 px-3.5 text-xs font-extrabold text-slate-900 shadow-sm hover:bg-amber-200 active:scale-95"
+              >
+                <Wallet className="h-4 w-4" />
+                Rs. Kharcha
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setAddOpen(true)}
@@ -1103,23 +1121,6 @@ export function StaffAttendanceTab({
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        {onAddStaffDeduction && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDedAmount('')
-                              setDedNote('')
-                              setDedType('other_debit')
-                              setDedSource('upar_galla')
-                              setDeductionModal(s)
-                            }}
-                            title="Salary mein se Kharcha / Advance kaatein"
-                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 text-[10px] font-extrabold text-amber-900 hover:bg-amber-100 active:scale-95"
-                          >
-                            <Wallet className="h-3 w-3" />
-                            Rs. Kharcha
-                          </button>
-                        )}
                         {rec && onDeleteAttendance && (
                           <button
                             type="button"
@@ -2091,15 +2092,20 @@ export function StaffAttendanceTab({
         </div>
       )}
 
-      {/* Rs. Kharcha / Advance Deduction Modal (Owner & Mark Haazri Only) */}
-      {deductionModal && onAddStaffDeduction && (
+      {/* Single Top-Level Rs. Kharcha / Advance Deduction Modal (Owner & Mark Haazri Only) */}
+      {deductionOpen && onAddStaffDeduction && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center sm:p-4"
-          onClick={() => setDeductionModal(null)}
+          onClick={() => setDeductionOpen(false)}
         >
           <form
             onSubmit={(e) => {
               e.preventDefault()
+              const targetStaff = activeStaff.find((s) => s.id === dedStaffId)
+              if (!targetStaff) {
+                onToast('Pehle larka select karein.', 'error')
+                return
+              }
               const numAmt = Math.round(Number(dedAmount.replace(/,/g, '')) || 0)
               if (numAmt <= 0 || numAmt > 50000) {
                 onToast('1 se 50,000 Rs. ke darmiyan amount darj karein.', 'error')
@@ -2107,8 +2113,8 @@ export function StaffAttendanceTab({
               }
               const entry: StaffKhataEntry = {
                 id: generateId('skh'),
-                staffId: deductionModal.id,
-                staffName: deductionModal.name,
+                staffId: targetStaff.id,
+                staffName: targetStaff.name,
                 dateKey: selectedDate,
                 direction: 'debit',
                 type: dedType,
@@ -2120,10 +2126,10 @@ export function StaffAttendanceTab({
               }
               onAddStaffDeduction(entry)
               onToast(
-                `${deductionModal.name}: ${formatRs(numAmt)} (${entry.note}) salary khata mein minus ho gaye!`,
+                `${targetStaff.name}: ${formatRs(numAmt)} (${entry.note}) salary khata mein minus ho gaye!`,
                 'success',
               )
-              setDeductionModal(null)
+              setDeductionOpen(false)
             }}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md space-y-3 rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl"
@@ -2131,15 +2137,33 @@ export function StaffAttendanceTab({
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  Rs. Kharcha / Advance — {deductionModal.name}
+                  Rs. Kharcha / Advance
                 </h3>
                 <p className="text-[11px] font-medium text-slate-500">
-                  Ye rakam is larke ki tankhwah (khata) mein se minus ho jayegi ({selectedDate})
+                  Ye rakam chune hue larke ki tankhwah (khata) mein se minus ho jayegi ({selectedDate})
                 </p>
               </div>
-              <button type="button" onClick={() => setDeductionModal(null)} className="text-slate-400">
+              <button type="button" onClick={() => setDeductionOpen(false)} className="text-slate-400">
                 <X className="h-5 w-5" />
               </button>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">
+                Kis Larke ko Diye? *
+              </label>
+              <select
+                required
+                value={dedStaffId}
+                onChange={(e) => setDedStaffId(e.target.value)}
+                className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm font-extrabold text-slate-900"
+              >
+                <option value="">-- Larka Select Karein --</option>
+                {activeStaff.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.name} ({st.role})
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-600">
@@ -2212,7 +2236,7 @@ export function StaffAttendanceTab({
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setDeductionModal(null)}
+                onClick={() => setDeductionOpen(false)}
                 className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
               >
                 Cancel
