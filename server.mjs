@@ -38,11 +38,14 @@ createServer((req, res) => {
   const ext = extname(filePath).toLowerCase()
   const isManifest = urlPath === '/manifest.json'
   const isSw = urlPath === '/sw.js'
+  const isVersionJson = urlPath === '/version.json'
   const contentType = isManifest
     ? 'application/manifest+json; charset=utf-8'
     : MIME[ext] || 'application/octet-stream'
   const cacheControl =
-    ext === '.html' || isManifest || isSw ? 'no-cache' : 'public, max-age=31536000, immutable'
+    ext === '.html' || isManifest || isSw || isVersionJson
+      ? 'no-cache, no-store, must-revalidate'
+      : 'public, max-age=31536000, immutable'
   res.writeHead(200, {
     'Content-Type': contentType,
     'Cache-Control': cacheControl,

@@ -169,6 +169,7 @@ import {
 } from './lib/storage'
 import { buildNightlyWhatsAppText, openNightlyWhatsApp } from './lib/whatsappSummary'
 import { collection, deleteDoc, doc, getDocs, onSnapshot, setDoc, updateDoc } from 'firebase/firestore'
+import { UpdateBanner } from './components/UpdateBanner'
 import { AccountsTab } from './tabs/AccountsTab'
 import { ActivityLogTab } from './tabs/ActivityLogTab'
 import { ComplaintsTab } from './tabs/ComplaintsTab'
@@ -4896,6 +4897,7 @@ export function App() {
     return (
       <>
         <Toast toast={toast} onDismiss={() => setToast(null)} />
+      <UpdateBanner />
         <AuthGate
           authReady={authReady}
           user={user}
@@ -4914,6 +4916,7 @@ export function App() {
     return (
       <div className="flex min-h-screen flex-col bg-[#F6F4EE] text-[#1C211E]">
         <Toast toast={toast} onDismiss={() => setToast(null)} />
+      <UpdateBanner />
         <header className="sticky top-0 z-30 border-b border-[#E8E4DA] bg-[#F6F4EE]/95 backdrop-blur-md pt-safe">
           <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-3 sm:h-16 sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -5003,6 +5006,7 @@ export function App() {
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F4EE] text-[#1C211E]">
       <Toast toast={toast} onDismiss={() => setToast(null)} />
+      <UpdateBanner />
 
       {/* Top App Header */}
       <header className="sticky top-0 z-30 border-b border-[#E8E4DA] bg-[#F6F4EE]/95 backdrop-blur-md pt-safe">

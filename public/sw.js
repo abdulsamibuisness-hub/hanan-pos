@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hanan-pos-shell-v5.5.2'
+const CACHE_NAME = 'hanan-pos-shell-v5.6.0'
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -33,6 +33,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url)
   // Never intercept cross-origin API calls (Firebase, Google Fonts, etc.)
   if (url.origin !== self.location.origin) return
+  // Never cache live version manifest so update checks are always fresh
+  if (url.pathname === '/version.json') return
 
   // Network-first for HTML navigations so updates ship immediately, with instant offline fallback
   if (req.mode === 'navigate') {
