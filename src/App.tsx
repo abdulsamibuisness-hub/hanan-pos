@@ -2361,7 +2361,7 @@ export function App() {
 
   // Held Bills Operations
   const handleHoldBill = useCallback(() => {
-    if (cart.length === 0) return
+    if (cart.length === 0 && billScrapItems.length === 0) return
     const nextNum = heldBills.length + 1
     const newHeld: HeldBill = {
       id: generateId('held'),
@@ -2385,7 +2385,7 @@ export function App() {
     setCustomTotal(null)
     setAdvancePaid(null)
     showToast(`Bill parked in Held Bills (${newHeld.label})`, 'success')
-  }, [cart, heldBills.length, customerName, paymentMethod, transferChannel, salesman, customTotal, advancePaid, isCloudMember, showToast])
+  }, [cart, billScrapItems.length, heldBills.length, customerName, paymentMethod, transferChannel, salesman, customTotal, advancePaid, isCloudMember, showToast])
 
   const handleResumeHeldBill = useCallback(
     (bill: HeldBill) => {
@@ -2888,15 +2888,15 @@ export function App() {
   )
 
   const handleSaveBill = useCallback(() => {
-    if (cart.length === 0) return
+    if (cart.length === 0 && billScrapItems.length === 0) return
     const receipt = buildCurrentReceipt('Saved')
     commitReceipt(receipt, true)
     showToast(`Saved bill ${receipt.invoiceNumber}`, 'success')
-  }, [cart.length, buildCurrentReceipt, commitReceipt, showToast])
+  }, [cart.length, billScrapItems.length, buildCurrentReceipt, commitReceipt, showToast])
 
   const handlePrintLan = useCallback(
     (receiptNode: HTMLElement | null) => {
-      if (cart.length === 0) return
+      if (cart.length === 0 && billScrapItems.length === 0) return
       void receiptNode
       // Staff without Direct Print sends bill to Owner for approval before printing
       if (roleRef.current === 'staff' && !permissionsRef.current.canDirectPrint) {
@@ -2918,7 +2918,7 @@ export function App() {
         showToast(`Saved & sent ${draftReceipt.invoiceNumber} to printer.`, 'success')
       }
     },
-    [cart.length, buildCurrentReceipt, commitReceipt, enqueuePrintJob, showToast],
+    [cart.length, billScrapItems.length, buildCurrentReceipt, commitReceipt, enqueuePrintJob, showToast],
   )
 
   useEffect(() => {
@@ -3063,7 +3063,7 @@ export function App() {
 
   const handleShareReceipt = useCallback(
     async (receiptNode: HTMLElement | null) => {
-      if (cart.length === 0) return
+      if (cart.length === 0 && billScrapItems.length === 0) return
       const draftReceipt = buildCurrentReceipt('Shared')
       try {
         const res = await shareReceiptImage(receiptNode, draftReceipt, settings)
@@ -3077,7 +3077,7 @@ export function App() {
         showToast('Could not export receipt image. Try opening Receipt Preview.', 'error')
       }
     },
-    [cart.length, buildCurrentReceipt, settings, commitReceipt, showToast],
+    [cart.length, billScrapItems.length, buildCurrentReceipt, settings, commitReceipt, showToast],
   )
 
   // Past Receipt Actions

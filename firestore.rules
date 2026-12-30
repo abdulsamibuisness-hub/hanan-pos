@@ -469,7 +469,8 @@ service cloud.firestore {
         && isValidOptionalString(data, 'customerName', 120)
         && data.salesman is string && data.salesman.size() > 0 && data.salesman.size() <= 80
         && data.paymentMethod in ['Cash', 'Card', 'Transfer']
-        && data.items is list && data.items.size() >= 1 && data.items.size() <= 200
+        && data.items is list && data.items.size() <= 200
+        && (data.items.size() >= 1 || ('scrapItems' in data && data.scrapItems is list && data.scrapItems.size() >= 1))
         && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000000
         && data.discount is number && data.discount >= 0 && data.discount <= data.subtotal
         && data.total is number && data.total >= 0 && data.total <= data.subtotal

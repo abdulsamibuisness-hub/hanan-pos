@@ -1120,7 +1120,7 @@ export function RegisterTab({
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            disabled={cart.length === 0}
+            disabled={cart.length === 0 && billScrapItems.length === 0}
             onClick={() => {
               onPrintLan(activeReceiptNode())
               setPaidInput('')
@@ -1140,7 +1140,7 @@ export function RegisterTab({
           </button>
           <button
             type="button"
-            disabled={cart.length === 0 || !canShare}
+            disabled={(cart.length === 0 && billScrapItems.length === 0) || !canShare}
             title={!canShare ? 'Share disabled by Owner' : undefined}
             onClick={() => {
               if (!canShare) return
@@ -1160,7 +1160,7 @@ export function RegisterTab({
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            disabled={cart.length === 0}
+            disabled={cart.length === 0 && billScrapItems.length === 0}
             onClick={() => {
               onHoldBill()
               setPaidInput('')
@@ -1176,7 +1176,7 @@ export function RegisterTab({
           </button>
           <button
             type="button"
-            disabled={cart.length === 0}
+            disabled={cart.length === 0 && billScrapItems.length === 0}
             onClick={() => {
               onSaveBill()
               setPaidInput('')
@@ -2401,7 +2401,7 @@ export function RegisterTab({
             <button
               ref={printBtnRef}
               type="button"
-              disabled={cart.length === 0}
+              disabled={cart.length === 0 && billScrapItems.length === 0}
               onClick={() => {
                 onPrintLan(activeReceiptNode())
                 setPaidInput('')
@@ -2421,7 +2421,7 @@ export function RegisterTab({
             </button>
             <button
               type="button"
-              disabled={cart.length === 0}
+              disabled={cart.length === 0 && billScrapItems.length === 0}
               onClick={() => {
                 onSaveBill()
                 setPaidInput('')
@@ -2436,7 +2436,7 @@ export function RegisterTab({
             </button>
             <button
               type="button"
-              disabled={cart.length === 0 || !canShare}
+              disabled={(cart.length === 0 && billScrapItems.length === 0) || !canShare}
               onClick={() => {
                 if (!canShare) return
                 setPanelTab('receipt')
@@ -2449,7 +2449,7 @@ export function RegisterTab({
             </button>
             <button
               type="button"
-              disabled={cart.length === 0}
+              disabled={cart.length === 0 && billScrapItems.length === 0}
               onClick={() => {
                 onHoldBill()
                 setPaidInput('')
@@ -2497,7 +2497,7 @@ export function RegisterTab({
             <div className="grid grid-cols-2 gap-2 border-t border-[#E5E2D9] bg-white p-3">
               <button
                 type="button"
-                disabled={cart.length === 0}
+                disabled={cart.length === 0 && billScrapItems.length === 0}
                 onClick={() => {
                   onPrintLan(desktopReceiptRef.current)
                   setPaidInput('')
@@ -2510,7 +2510,7 @@ export function RegisterTab({
               </button>
               <button
                 type="button"
-                disabled={cart.length === 0 || !canShare}
+                disabled={(cart.length === 0 && billScrapItems.length === 0) || !canShare}
                 onClick={() => onShareReceipt(desktopReceiptRef.current)}
                 className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#FBEAD6] text-xs font-extrabold text-[#1C211E] ring-1 ring-[#ECCDA5]"
               >
