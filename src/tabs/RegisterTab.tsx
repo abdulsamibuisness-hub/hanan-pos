@@ -2484,49 +2484,18 @@ export function RegisterTab({
               />
             </div>
             <div>
-              <label className="mb-0.5 flex items-center gap-1 text-[10px] font-bold uppercase text-[#146356]">
-                <span>Cash Received</span>
-                <kbd className="rounded bg-[#146356]/15 px-1 py-0.2 text-[9px] font-extrabold text-[#146356]">
-                  F9
-                </kbd>
+              <label className="mb-0.5 block text-[10px] font-bold uppercase text-[#146356]">
+                Baki (Wapis)
               </label>
-              <input
-                ref={cashReceivedRef}
-                type="text"
-                inputMode="numeric"
-                value={
-                  paidInput.trim() && sanitizeNumberInput(paidInput) > 0
-                    ? formatAmountPlain(Math.round(sanitizeNumberInput(paidInput)))
-                    : paidInput
-                }
-                onChange={(e) => {
-                  const digits = e.target.value.replace(/[^\d]/g, '')
-                  setPaidInput(digits)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (cart.length > 0 || billScrapItems.length > 0)) {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    if (e.repeat) return
-                    printBtnRef.current?.click()
-                    return
-                  }
-                  if (e.key === 'Tab' && !e.shiftKey) {
-                    if (cart.length === 0) return
-                    e.preventDefault()
-                    const now = Date.now()
-                    if (now - lastCashTabRef.current < 550) {
-                      lastCashTabRef.current = 0
-                      printBtnRef.current?.click()
-                    } else {
-                      lastCashTabRef.current = now
-                      printBtnRef.current?.focus()
-                    }
-                  }
-                }}
-                placeholder="0"
-                className="tabular-nums h-9 w-full rounded-xl border-2 border-[#146356]/40 bg-[#F6F4EE]/70 px-2.5 text-sm font-extrabold text-[#1C211E] focus:border-[#146356] focus:bg-white focus:outline-none"
-              />
+              <div
+                className={`tabular-nums flex h-9 w-full items-center justify-center rounded-xl border px-2.5 text-sm font-black transition ${
+                  changeToReturn > 0
+                    ? 'border-emerald-400 bg-emerald-600 text-white shadow-xs'
+                    : 'border-[#D4D1C7] bg-[#F6F4EE]/80 text-[#1C211E]'
+                }`}
+              >
+                {formatRs(changeToReturn)}
+              </div>
             </div>
           </div>
 
@@ -2793,27 +2762,51 @@ export function RegisterTab({
               <Share2 className="h-3.5 w-3.5" />
               Share
             </button>
-            <div
-              className={`flex h-10 flex-col items-center justify-center rounded-xl border px-2 text-center transition ${
-                changeToReturn > 0
-                  ? 'border-emerald-400 bg-emerald-600 text-white shadow-xs'
-                  : 'border-[#D4D1C7] bg-[#F6F4EE]/80 text-[#5A625D]'
-              }`}
-            >
-              <span
-                className={`text-[9px] font-bold uppercase leading-none ${
-                  changeToReturn > 0 ? 'text-emerald-100' : 'text-[#6A736E]'
-                }`}
-              >
-                Baki (Wapis)
-              </span>
-              <span
-                className={`tabular-nums mt-0.5 text-xs font-black leading-none ${
-                  changeToReturn > 0 ? 'text-white' : 'text-[#1C211E]'
-                }`}
-              >
-                {formatRs(changeToReturn)}
-              </span>
+            <div className="flex h-10 items-center gap-1 rounded-xl border-2 border-[#146356]/50 bg-[#F6F4EE]/80 px-2 focus-within:border-[#146356] focus-within:bg-white">
+              <div className="flex shrink-0 flex-col leading-none">
+                <span className="text-[8px] font-extrabold uppercase text-[#146356]">Cash</span>
+                <kbd className="mt-0.5 rounded bg-[#146356]/15 px-1 py-0.2 text-[8px] font-extrabold text-[#146356]">
+                  F9
+                </kbd>
+              </div>
+              <input
+                ref={cashReceivedRef}
+                type="text"
+                inputMode="numeric"
+                aria-label="Cash Received (F9)"
+                value={
+                  paidInput.trim() && sanitizeNumberInput(paidInput) > 0
+                    ? formatAmountPlain(Math.round(sanitizeNumberInput(paidInput)))
+                    : paidInput
+                }
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/[^\d]/g, '')
+                  setPaidInput(digits)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (cart.length > 0 || billScrapItems.length > 0)) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    if (e.repeat) return
+                    printBtnRef.current?.click()
+                    return
+                  }
+                  if (e.key === 'Tab' && !e.shiftKey) {
+                    if (cart.length === 0) return
+                    e.preventDefault()
+                    const now = Date.now()
+                    if (now - lastCashTabRef.current < 550) {
+                      lastCashTabRef.current = 0
+                      printBtnRef.current?.click()
+                    } else {
+                      lastCashTabRef.current = now
+                      printBtnRef.current?.focus()
+                    }
+                  }
+                }}
+                placeholder="0"
+                className="tabular-nums h-full min-w-0 flex-1 bg-transparent text-right text-sm font-black text-[#1C211E] focus:outline-none"
+              />
             </div>
           </div>
         </div>
