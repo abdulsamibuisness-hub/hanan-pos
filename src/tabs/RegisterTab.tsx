@@ -226,6 +226,8 @@ export function RegisterTab({
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [bulkOpen, setBulkOpen] = useState(false)
   const [quickOpen, setQuickOpen] = useState(false)
+  const [quickInitialName, setQuickInitialName] = useState('')
+  const searchNavigatedRef = useRef(false)
   const [outsideOpen, setOutsideOpen] = useState(false)
   const [scrapModalMode, setScrapModalMode] = useState<'exchange' | 'buy' | null>(null)
   const [heldOpen, setHeldOpen] = useState(false)
@@ -1442,6 +1444,7 @@ export function RegisterTab({
       setInvoiceSearchOpen(true)
       const len = filteredCatalog.slice(0, 12).length
       if (len === 0) return
+      searchNavigatedRef.current = true
       const next = invoiceSearchOpen ? (highlightIdx + 1) % len : 0
       setHighlightIdx(next)
       setTimeout(() => {
@@ -1453,6 +1456,7 @@ export function RegisterTab({
       setInvoiceSearchOpen(true)
       const len = filteredCatalog.slice(0, 12).length
       if (len === 0) return
+      searchNavigatedRef.current = true
       const next = invoiceSearchOpen ? (highlightIdx - 1 + len) % len : len - 1
       setHighlightIdx(next)
       setTimeout(() => {
@@ -1473,16 +1477,24 @@ export function RegisterTab({
         return
       }
       e.preventDefault()
+      if (e.repeat) return
       const exactBarcode = activeCatalog.find(
         (i) =>
           normalizeSearchText(i.barcode) === q ||
           normalizeSearchText(i.sku) === q,
       )
+      const exactName = activeCatalog.find((i) => normalizeSearchText(i.name) === q)
       const safeIdx = list.length > 0 ? Math.min(Math.max(0, highlightIdx), list.length - 1) : 0
-      const pick = exactBarcode || list[safeIdx] || filteredCatalog[0]
+      const pick =
+        exactBarcode ||
+        exactName ||
+        (searchNavigatedRef.current && list.length > 0 ? list[safeIdx] : undefined)
       if (pick) {
         handleSelectInvoiceItem(pick)
+        searchNavigatedRef.current = false
       } else {
+        setQuickInitialName(search.trim())
+        setInvoiceSearchOpen(false)
         setQuickOpen(true)
       }
     }
@@ -1496,6 +1508,7 @@ export function RegisterTab({
       return
     }
     e.preventDefault()
+    if (e.repeat) return
     const exactBarcode = activeCatalog.find(
       (i) =>
         normalizeSearchText(i.barcode) === q ||
@@ -1505,6 +1518,19 @@ export function RegisterTab({
       onAddCatalogItem(exactBarcode)
       setSearch('')
       onToast?.(`Added: ${exactBarcode.name}`, 'success')
+      return
+    }
+    const exactName = activeCatalog.find((i) => normalizeSearchText(i.name) === q)
+    if (exactName) {
+      onAddCatalogItem(exactName)
+      setSearch('')
+      onToast?.(`Added: ${exactName.name}`, 'success')
+      return
+    }
+    if (filteredCatalog.length === 0) {
+      setQuickInitialName(search.trim())
+      mobileSearchRef.current?.blur()
+      setQuickOpen(true)
       return
     }
     if (filteredCatalog.length === 1) {
@@ -1751,6 +1777,7 @@ export function RegisterTab({
                   onChange={(e) => {
                     setSearch(e.target.value)
                     setHighlightIdx(0)
+                    searchNavigatedRef.current = false
                     setInvoiceSearchOpen(true)
                   }}
                   onKeyDown={handleInvoiceSearchKeyDown}
@@ -1764,6 +1791,7 @@ export function RegisterTab({
                     onClick={() => {
                       setSearch('')
                       setHighlightIdx(0)
+                      searchNavigatedRef.current = false
                       invoiceSearchRef.current?.focus()
                     }}
                     aria-label="Clear search"
@@ -1775,7 +1803,10 @@ export function RegisterTab({
               </div>
               <button
                 type="button"
-                onClick={() => setQuickOpen(true)}
+                onClick={() => {
+                  setQuickInitialName('')
+                  setQuickOpen(true)
+                }}
                 title="Add Quick One-Off Item"
                 aria-label="Add Quick Item"
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FBEAD6] text-[#8E5615] ring-1 ring-[#ECCDA5] transition hover:bg-[#F5DDC0]"
@@ -1788,11 +1819,12 @@ export function RegisterTab({
               <div className="absolute inset-x-0 top-full z-50 mt-1.5 max-h-72 overflow-y-auto rounded-2xl border border-[#D4D1C7] bg-white p-1.5 shadow-2xl">
                 {invoiceDropdownItems.length === 0 ? (
                   <div className="flex items-center justify-between gap-2 px-3 py-3 text-xs text-slate-500">
-                    <span>&quot;{search}&quot; nahi mila.</span>
+                    <span>&quot;{search}&quot; nahi mila — Enter se Quick Add!</span>
                     <button
                       type="button"
                       onMouseDown={(e) => {
                         e.preventDefault()
+                        setQuickInitialName(search.trim())
                         setInvoiceSearchOpen(false)
                         setQuickOpen(true)
                       }}
@@ -3389,8 +3421,21 @@ export function RegisterTab({
       />
       <QuickItemModal
         open={quickOpen}
-        onClose={() => setQuickOpen(false)}
-        onSubmit={onQuickAddItem}
+        initialName={quickInitialName}
+        onClose={() => {
+          setQuickOpen(false)
+          setQuickInitialName('')
+        }}
+        onSubmit={(payload) => {
+          onQuickAddItem(payload)
+          setSearch('')
+          setQuickInitialName('')
+          searchNavigatedRef.current = false
+          setInvoiceSearchOpen(false)
+          if (window.innerWidth >= 1024) {
+            window.setTimeout(() => invoiceSearchRef.current?.focus(), 40)
+          }
+        }}
       />
       <OutsideItemModal
         open={outsideOpen}

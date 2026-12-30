@@ -1,10 +1,11 @@
 import { PlusCircle, X } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_CATEGORIES } from '../../lib/seedData'
 import { sanitizeNumberInput } from '../../lib/format'
 
 interface QuickItemModalProps {
   open: boolean
+  initialName?: string
   onClose: () => void
   onSubmit: (payload: {
     name: string
@@ -15,17 +16,65 @@ interface QuickItemModalProps {
   }) => void
 }
 
-export function QuickItemModal({ open, onClose, onSubmit }: QuickItemModalProps) {
+export function QuickItemModal({ open, initialName = '', onClose, onSubmit }: QuickItemModalProps) {
   const [name, setName] = useState('')
   const [price, setPrice] = useState('')
   const [qty, setQty] = useState('1')
   const [saveToCatalog, setSaveToCatalog] = useState(false)
   const [category, setCategory] = useState(DEFAULT_CATEGORIES[0])
+  const nameRef = useRef<HTMLInputElement | null>(null)
+  const priceRef = useRef<HTMLInputElement | null>(null)
+  const submitArmedRef = useRef(false)
+
+  useEffect(() => {
+    if (!open) {
+      submitArmedRef.current = false
+      return
+    }
+    const cleanInit = (initialName || '').trim()
+    setName(cleanInit)
+    setPrice('')
+    setQty('1')
+    setSaveToCatalog(false)
+
+    // Guard against the Enter press from the search bar immediately submitting this modal
+    submitArmedRef.current = false
+    const timer = window.setTimeout(() => {
+      submitArmedRef.current = true
+    }, 280)
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Enter') submitArmedRef.current = true
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('keydown', onKeyDown)
+
+    window.requestAnimationFrame(() => {
+      if (cleanInit) {
+        priceRef.current?.focus()
+        priceRef.current?.select()
+      } else {
+        nameRef.current?.focus()
+      }
+    })
+
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open, initialName, onClose])
 
   if (!open) return null
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!submitArmedRef.current) return
     const trimmed = name.trim()
     const parsedPrice = Math.max(0, Math.round(sanitizeNumberInput(price)))
     const parsedQty = Math.max(1, Math.round(sanitizeNumberInput(qty)) || 1)
@@ -68,7 +117,11 @@ export function QuickItemModal({ open, onClose, onSubmit }: QuickItemModalProps)
               <h2 id="quick-item-title" className="text-base font-bold text-slate-900">
                 Quick Item Entry
               </h2>
-              <p className="text-xs text-slate-500">Add a one-off item directly to this bill</p>
+              <p className="text-xs text-slate-500">
+                {initialName.trim()
+                  ? 'Price likhein ya seedha Enter daba kar bill mein add karein'
+                  : 'Add a one-off item directly to this bill'}
+              </p>
             </div>
           </div>
           <button
@@ -87,10 +140,10 @@ export function QuickItemModal({ open, onClose, onSubmit }: QuickItemModalProps)
               Item Name *
             </label>
             <input
+              ref={nameRef}
               id="quick-name"
               type="text"
               required
-              autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g., Fancy Crystal Vase"
@@ -104,6 +157,7 @@ export function QuickItemModal({ open, onClose, onSubmit }: QuickItemModalProps)
                 Price (Rs.) <span className="font-normal text-slate-400">(optional)</span>
               </label>
               <input
+                ref={priceRef}
                 id="quick-price"
                 type="number"
                 inputMode="numeric"
@@ -180,9 +234,12 @@ export function QuickItemModal({ open, onClose, onSubmit }: QuickItemModalProps)
           </button>
           <button
             type="submit"
+            onClick={() => {
+              submitArmedRef.current = true
+            }}
             className="h-12 flex-[1.5] rounded-2xl bg-teal-700 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800 active:scale-[0.98]"
           >
-            Add to Bill
+            Add to Bill (Enter)
           </button>
         </div>
       </form>
