@@ -379,6 +379,11 @@ export function ChaiSlipModal({
                             {s.salesman}
                           </span>
                         )}
+                        {!s.salesman && s.createdBy && (
+                          <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {s.createdBy}
+                          </span>
+                        )}
                         {s.note && <span className="ml-1.5 text-[#6E7771]">({s.note})</span>}
                         <span className="ml-1.5 text-[10.5px] text-[#8A918C]">
                           {formatShortTime(s.createdAt)}

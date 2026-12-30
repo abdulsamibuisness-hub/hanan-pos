@@ -5,13 +5,18 @@ import {
   GoogleAuthProvider,
   browserLocalPersistence,
   browserPopupRedirectResolver,
+  createUserWithEmailAndPassword,
   getAuth,
+  inMemoryPersistence,
   setPersistence,
   signInWithCredential,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth'
+import { parseLoginIdentifier } from './staffCredentials'
 import {
   enableNetwork,
   getFirestore,
@@ -227,6 +232,97 @@ export async function signInWithGooglePopup(): Promise<SignInResult> {
           : message,
       needsExternalBrowser,
     }
+  }
+}
+
+export async function signInWithStaffCredentials(
+  identifier: string,
+  password: string,
+): Promise<SignInResult> {
+  const parsed = parseLoginIdentifier(identifier)
+  if (!parsed) {
+    return {
+      ok: false,
+      errorCode: 'auth/invalid-identifier',
+      errorMessage: 'Sahi Phone Number (e.g. 03001234567), Username, ya Email likhein.',
+    }
+  }
+  const cleanPass = (password || '').trim()
+  if (cleanPass.length < 6) {
+    return {
+      ok: false,
+      errorCode: 'auth/weak-password',
+      errorMessage: 'Password kam az kam 6 characters ka hona chahiye.',
+    }
+  }
+  try {
+    const cred = await signInWithEmailAndPassword(auth, parsed.authEmail, cleanPass)
+    return { ok: true, user: cred.user }
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err && 'code' in err ? String((err as { code: unknown }).code) : ''
+    const rawMsg = err instanceof Error ? err.message : String(err)
+    let errorMessage = rawMsg
+    if (code === 'auth/operation-not-allowed' || /PASSWORD_LOGIN_DISABLED/i.test(rawMsg)) {
+      errorMessage =
+        'Firebase Console mein "Email/Password" sign-in abhi OFF hai. Owner Firebase Console → Authentication → Sign-in method → Email/Password ko Enable karein.'
+    } else if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      errorMessage = 'Phone/Username ya Password ghalat hai. Owner se apna login check karwayein.'
+    } else if (code === 'auth/too-many-requests') {
+      errorMessage = 'Zyada ghalat tries — thori der baad dobara koshish karein.'
+    } else if (code === 'auth/network-request-failed') {
+      errorMessage = 'Pehli dafa sign-in ke liye internet zaroori hai.'
+    }
+    return { ok: false, errorCode: code, errorMessage }
+  }
+}
+
+export async function createStaffCredentialAccount(
+  authEmail: string,
+  password: string,
+  displayName: string,
+): Promise<{ ok: boolean; uid?: string; errorCode?: string; errorMessage?: string }> {
+  const cleanPass = (password || '').trim()
+  if (cleanPass.length < 6) {
+    return {
+      ok: false,
+      errorCode: 'auth/weak-password',
+      errorMessage: 'Password kam az kam 6 characters ka hona chahiye.',
+    }
+  }
+  try {
+    const secondaryName = 'hananStaffCreator'
+    const secondaryApp =
+      getApps().find((a) => a.name === secondaryName) ||
+      initializeApp(firebaseConfig, secondaryName)
+    const secondaryAuth = getAuth(secondaryApp)
+    await setPersistence(secondaryAuth, inMemoryPersistence)
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, authEmail, cleanPass)
+    if (displayName.trim()) {
+      await updateProfile(cred.user, { displayName: displayName.trim().slice(0, 80) }).catch(() => {})
+    }
+    const uid = cred.user.uid
+    await signOut(secondaryAuth).catch(() => {})
+    return { ok: true, uid }
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err && 'code' in err ? String((err as { code: unknown }).code) : ''
+    const rawMsg = err instanceof Error ? err.message : String(err)
+    let errorMessage = rawMsg
+    if (code === 'auth/operation-not-allowed' || /PASSWORD_LOGIN_DISABLED|ADMIN_ONLY_OPERATION/i.test(rawMsg)) {
+      errorMessage =
+        'Firebase Console mein "Email/Password" sign-in abhi OFF hai. Authentication → Sign-in method → Email/Password ko Enable kar ke dobara save karein.'
+    } else if (code === 'auth/email-already-in-use') {
+      errorMessage =
+        'Ye Phone Number / Username pehle se bana hua hai. Naya username ya doosra number use karein.'
+    } else if (code === 'auth/weak-password') {
+      errorMessage = 'Password kam az kam 6 characters ka rakhein.'
+    }
+    return { ok: false, errorCode: code, errorMessage }
   }
 }
 

@@ -61,6 +61,7 @@ export interface ChaiSlipRecord {
   itemType?: QuickSlipItemType
   salesman?: string
   note?: string
+  createdBy?: string
   createdAt: number
 }
 

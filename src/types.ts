@@ -190,6 +190,9 @@ export interface StaffInvite {
   active: boolean
   addedAt: number
   permissions?: Partial<StaffPermissions>
+  boundUid?: string
+  loginType?: 'google' | 'phone' | 'username'
+  loginLabel?: string
 }
 
 export type CloudRole = 'signed-out' | 'owner' | 'staff' | 'pending' | 'deactivated'

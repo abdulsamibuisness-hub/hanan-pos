@@ -78,6 +78,12 @@ interface SettingsTabProps {
   onExportBackupJson?: () => void
   onExportBackupExcel?: () => void
   onAddStaffInvite: (email: string, salesmanName: string, permissions: StaffPermissions) => void
+  onCreateStaffCredentials?: (
+    identifier: string,
+    password: string,
+    salesmanName: string,
+    permissions: StaffPermissions,
+  ) => Promise<{ ok: boolean; errorMessage?: string }>
   onToggleStaffInvite: (invite: StaffInvite, active: boolean) => void
   onUpdateStaffPermissions: (invite: StaffInvite, permissions: StaffPermissions) => void
   onDeleteStaffInvite: (email: string) => void
@@ -133,6 +139,7 @@ export function SettingsTab({
   onExportBackupJson,
   onExportBackupExcel,
   onAddStaffInvite,
+  onCreateStaffCredentials,
   onToggleStaffInvite,
   onUpdateStaffPermissions,
   onDeleteStaffInvite,
@@ -210,6 +217,7 @@ export function SettingsTab({
         onSyncSeedToCloud={onSyncSeedToCloud}
         onOpenAccessRequests={onOpenAccessRequests}
         onAddStaffInvite={onAddStaffInvite}
+        onCreateStaffCredentials={onCreateStaffCredentials}
         onToggleStaffInvite={onToggleStaffInvite}
         onUpdateStaffPermissions={onUpdateStaffPermissions}
         onDeleteStaffInvite={onDeleteStaffInvite}

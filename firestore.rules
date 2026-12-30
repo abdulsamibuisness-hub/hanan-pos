@@ -3,7 +3,7 @@ rules_version = '2';
 // Assumed Data Model (database: hanan-pos-db, Hanan POS v4.0.0 — Phases 1–3 + v3.2.0 backward-compatible):
 // - /users/{userId} (UID): uid (string, immutable), displayName (string <= 100), salesmanName (string <= 80, optional), role ('owner'|'staff'), updatedAt (number) — PII-free
 // - /users_private/{userId} (UID): uid (string, immutable), email (string <= 320, lowercase == verified auth token email), updatedAt (number)
-// - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number), permissions (optional map: canDirectPrint, canAddItems, canEditItems, canDeleteItems, canShareReceipts, canEditSettings, canPrintChaiSlip, canManageProducts, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, canAddScrapExchange, canMarkAttendance — each optional bool; canPrintChaiSlip defaults false, canMarkAttendance defaults false)
+// - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number), permissions (optional map: canDirectPrint, canAddItems, canEditItems, canDeleteItems, canShareReceipts, canEditSettings, canPrintChaiSlip, canManageProducts, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, canAddScrapExchange, canMarkAttendance — each optional bool; canPrintChaiSlip defaults false, canMarkAttendance defaults false), boundUid (optional string <= 128), loginType (optional 'google'|'phone'|'username'), loginLabel (optional string <= 80)
 // - /config/shop: shopName, shortName, address, phone, urduPolicy, salesmen (list 1..100), showLogoOnReceipt, logoSizePx (int 60..400), ditherThreshold (optional int 0..255), ditherMode (optional 'floyd-steinberg'|'atkinson'|'threshold'), paperWidthMm, marginMm, printerIp, printerPort (int 1..65535), autoCut, openDrawer, requireApprovalBeforePrint (bool), approvalPrintTarget ('owner-computer'|'staff-phone'), updatedAt
 // - /config/logo: logoDataUrl (string 1..500000 matching data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+), updatedAt (number)
 // - /config/owners_allowlist: emails (list 0..3 lowercase valid emails), updatedAt (timestamp ms) — owner-only (never staff-readable)
@@ -35,11 +35,12 @@ rules_version = '2';
 // - /scrap_intakes/{intakeId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD), kind ('exchange'|'direct_purchase'), lines (list 1..100), totalWeightKg (0..1000000), totalAmount (0..1000000000), handledBy (1..100), createdAt (timestamp ms, immutable); optional: source (MoneySource), receiptId (<= 128), invoiceNumber (<= 64), customerName (<= 120), note (<= 500), deletedAt (null|timestamp ms)
 // - /scrap_sales/{saleId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD), dealerName (1..120), lines (list 1..100), totals & settlement fields, handledBy (1..100), createdAt (timestamp ms, immutable); optional: linkedTripId (null|<= 128), maalPartyNote (<= 200), cashReceivedSource/extraPaidSource (MoneySource), cashReceivedTrxId (<= 128), settlementLines (list <= 200), note (<= 500), deletedAt (null|timestamp ms)
 // - /maal_trips/{tripId}: id (== docId, 1..128, immutable), dateKey (YYYY-MM-DD), city ('Lahore ka Maal'|'Gujranwala ka Maal'), whoWent (1..100), status ('open'|'closed'), openingCashFlows (list <= 50), topUpCashFlows (list <= 100), vendorPayments (list <= 100), expenses (list <= 100), createdAt (timestamp ms, immutable); optional: companion (<= 100), note (<= 500), scrapEnabled (bool), returnCashFlows (list <= 50), expectedPocketAtClose/actualReturnedTotal/difference, closeNote (<= 500), closedBy (<= 100), closedByOwnerId (<= 128), closedAt (null|timestamp ms), deletedAt (null|timestamp ms)
+// - /chai_slips/{slipId}: id (== docId, 1..128, immutable), slipNumber (int 1..100000), dateKey (YYYY-MM-DD), cups (int 1..99), createdAt (timestamp ms, immutable); optional: itemType ('chai'|'washing_machine'|'pankha'|'silai_machine'), salesman (<= 100), note (<= 300), createdBy (<= 100)
 //
-// Access Matrix (isAdmin() = verified hanan4611100@gmail.com OR verified email in /config/owners_allowlist with size <= 3):
+// Access Matrix (isAdmin() = verified hanan4611100@gmail.com OR verified email in /config/owners_allowlist with size <= 3; synthetic staff emails require boundUid == request.auth.uid):
 // - /users/{userId}: get/list = isShopMember(); create = isShopMember() && isOwner (role=='staff' unless isAdmin); update = isAdmin() or (isShopMember() && isOwner with role immutable); delete = isAdmin() || (isShopMember() && isOwner)
 // - /users_private/{userId}: get/delete = isOwner or isAdmin; list = isAdmin; create/update = isShopMember() && isOwner (uid immutable, email == verified lowercase token email)
-// - /staff_invites/{email}: get = isAdmin or matching verified lowercase email; list/create/update/delete = isAdmin
+// - /staff_invites/{email}: get = isAdmin or matching verified email or matching synthetic email with boundUid == auth.uid; list/create/update/delete = isAdmin
 // - /config/shop: get = isShopMember(); list = denied; create = isAdmin; update = isAdmin OR (staffHasPermission('canEditSettings') with salesmen, requireApprovalBeforePrint, approvalPrintTarget unchanged); delete = denied
 // - /config/logo: get = isShopMember(); list = denied; create/update = isAdmin() || staffHasPermission('canEditSettings'); delete = isAdmin()
 // - /config/owners_allowlist: get/list/create/update/delete = isAdmin() (strictly owner-only, never staff-readable)
@@ -71,6 +72,7 @@ rules_version = '2';
 // - /scrap_intakes/{intakeId}: get/list/update/delete = isAdmin(); create = isAdmin() || (staffHasPermission('canAddScrapExchange') && kind == 'exchange' && no deletedAt) (id/createdAt immutable on update)
 // - /scrap_sales/{saleId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
 // - /maal_trips/{tripId}: get/list/create/update/delete = isAdmin() (id/createdAt immutable on update)
+// - /chai_slips/{slipId}: get/list/create/update/delete = isAdmin() || staffHasPermission('canPrintChaiSlip') (id/createdAt immutable on update)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -103,11 +105,38 @@ service cloud.firestore {
       );
     }
 
+    function isSyntheticStaffEmail(email) {
+      return email is string
+        && email.matches("^[pu]_[a-z0-9._-]{3,32}@login[.]hananpos[.]app$");
+    }
+
+    function hasStaffIdentity() {
+      return hasVerifiedEmail() || (
+        isAuthenticated()
+        && request.auth.token.email is string
+        && isSyntheticStaffEmail(request.auth.token.email.lower())
+      );
+    }
+
+    function isBoundInviteForCaller(email) {
+      let invitePath = /databases/$(database)/documents/staff_invites/$(email);
+      return exists(invitePath)
+        && get(invitePath).data.get('active', false) == true
+        && (
+          hasVerifiedEmail()
+          || (
+            isSyntheticStaffEmail(email)
+            && get(invitePath).data.get('boundUid', '') is string
+            && get(invitePath).data.get('boundUid', '').size() > 0
+            && get(invitePath).data.get('boundUid', '') == request.auth.uid
+          )
+        );
+    }
+
     function isShopMember() {
       return isAdmin() || (
-        hasVerifiedEmail()
-        && exists(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower()))
-        && get(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower())).data.active == true
+        hasStaffIdentity()
+        && isBoundInviteForCaller(request.auth.token.email.lower())
       );
     }
 
@@ -121,7 +150,8 @@ service cloud.firestore {
 
     function staffHasPermission(permKey) {
       return isShopMember()
-        && hasVerifiedEmail()
+        && hasStaffIdentity()
+        && isBoundInviteForCaller(request.auth.token.email.lower())
         && inviteHasPermission(request.auth.token.email.lower(), permKey);
     }
 
@@ -136,7 +166,8 @@ service cloud.firestore {
 
     function staffCanShare() {
       return isShopMember()
-        && hasVerifiedEmail()
+        && hasStaffIdentity()
+        && isBoundInviteForCaller(request.auth.token.email.lower())
         && inviteCanShare(request.auth.token.email.lower());
     }
 
@@ -256,14 +287,20 @@ service cloud.firestore {
 
     function isValidStaffInvite(data, emailDocId) {
       return data.keys().hasAll(['email', 'salesmanName', 'active', 'addedAt'])
-        && data.keys().hasOnly(['email', 'salesmanName', 'active', 'addedAt', 'permissions'])
+        && data.keys().hasOnly([
+          'email', 'salesmanName', 'active', 'addedAt', 'permissions',
+          'boundUid', 'loginType', 'loginLabel'
+        ])
         && isValidEmail(data.email)
         && data.email == data.email.lower()
         && data.email == emailDocId
         && data.salesmanName is string && data.salesmanName.size() > 0 && data.salesmanName.size() <= 80
         && data.active is bool
         && isValidTimestampMs(data.addedAt)
-        && (!('permissions' in data) || isValidStaffPermissions(data.permissions));
+        && (!('permissions' in data) || isValidStaffPermissions(data.permissions))
+        && isValidOptionalString(data, 'boundUid', 128)
+        && (!('loginType' in data) || data.loginType in ['google', 'phone', 'username'])
+        && isValidOptionalString(data, 'loginLabel', 80);
     }
 
     function isValidShopConfig(data) {
@@ -926,6 +963,21 @@ service cloud.firestore {
         && isValidOptionalNullableTimestampMs(data, 'deletedAt');
     }
 
+    function isValidChaiSlip(data, slipId) {
+      return data.keys().hasAll(['id', 'slipNumber', 'dateKey', 'cups', 'createdAt'])
+        && data.keys().hasOnly(['id', 'slipNumber', 'dateKey', 'cups', 'itemType', 'salesman', 'note', 'createdBy', 'createdAt'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.id == slipId
+        && data.slipNumber is int && data.slipNumber >= 1 && data.slipNumber <= 100000
+        && isValidDateKey(data.dateKey)
+        && data.cups is int && data.cups >= 1 && data.cups <= 99
+        && (!('itemType' in data) || data.itemType in ['chai', 'washing_machine', 'pankha', 'silai_machine'])
+        && isValidOptionalString(data, 'salesman', 100)
+        && isValidOptionalString(data, 'note', 300)
+        && isValidOptionalString(data, 'createdBy', 100)
+        && isValidTimestampMs(data.createdAt);
+    }
+
     match /users/{userId} {
       allow get, list: if isShopMember();
       allow create: if isShopMember()
@@ -961,8 +1013,18 @@ service cloud.firestore {
 
     match /staff_invites/{email} {
       allow get: if isAdmin() || (
-        hasVerifiedEmail()
-        && request.auth.token.email.lower() == email
+        hasStaffIdentity()
+        && request.auth.token.email.lower() == email.lower()
+        && (
+          hasVerifiedEmail()
+          || (
+            isSyntheticStaffEmail(request.auth.token.email.lower())
+            && resource != null
+            && resource.data.get('boundUid', '') is string
+            && resource.data.get('boundUid', '').size() > 0
+            && resource.data.get('boundUid', '') == request.auth.uid
+          )
+        )
       );
       allow list: if isAdmin();
       allow create: if isAdmin() && isValidStaffInvite(request.resource.data, email);
@@ -1411,6 +1473,16 @@ service cloud.firestore {
         && isValidMaalTrip(request.resource.data, tripId)
         && areImmutableFieldsUnchanged(['id', 'createdAt']);
       allow delete: if isAdmin();
+    }
+
+    match /chai_slips/{slipId} {
+      allow get, list: if isAdmin() || staffHasPermission('canPrintChaiSlip');
+      allow create: if (isAdmin() || staffHasPermission('canPrintChaiSlip'))
+        && isValidChaiSlip(request.resource.data, slipId);
+      allow update: if (isAdmin() || staffHasPermission('canPrintChaiSlip'))
+        && isValidChaiSlip(request.resource.data, slipId)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin() || staffHasPermission('canPrintChaiSlip');
     }
 
     match /{document=**} {

@@ -41,6 +41,7 @@ import {
   createCloudReceipt,
   deleteAccessRequest,
   deleteCloudAttendanceRecord,
+  deleteCloudChaiSlip,
   deleteCloudStaffKhataEntry,
   deleteCloudHeldBill,
   deleteStaffInvite,
@@ -55,6 +56,7 @@ import {
   saveCloudScrapSale,
   saveCloudStaffMember,
   saveCloudAttendanceRecord,
+  saveCloudChaiSlip,
   saveCloudStaffKhataEntry,
   saveCloudDarazEntry,
   saveCloudAccountEntry,
@@ -69,6 +71,7 @@ import {
   softDeleteCloudScrapIntake,
   subscribeAccessRequests,
   subscribeAttendanceConfig,
+  subscribeChaiSlips,
   subscribeCloudShopLogo,
   subscribeHeldBills,
   subscribeItems,
@@ -100,11 +103,14 @@ import { checkLanPrinterStatus, printRawBytesToLan, printViaLanOrFallback } from
 import { buildRasterEscPosFromNode } from './lib/escposRaster'
 import {
   auth,
+  createStaffCredentialAccount,
   db,
   reconnectFirestoreNetwork,
   signInWithGooglePopup,
+  signInWithStaffCredentials,
   signOutFirebase,
 } from './lib/firebase'
+import { parseLoginIdentifier } from './lib/staffCredentials'
 import {
   calculateUparGallaExpected,
   getAccountBalances,
@@ -1133,10 +1139,22 @@ export function App() {
         ),
       )
     }
+    // Shared Cloud Chai ki Parchi tally (Owner + any staff with canPrintChaiSlip)
+    if (isOwnerCloud || canPrintChaiSlip) {
+      modUnsubs.push(
+        subscribeChaiSlips(
+          (cloudSlips) => {
+            setChaiSlips(cloudSlips)
+            saveAllChaiSlips(cloudSlips)
+          },
+          (err) => console.warn('chai_slips listener error:', err),
+        ),
+      )
+    }
     return () => {
       for (const u of modUnsubs) u()
     }
-  }, [isCloudMember, isOwnerCloud, isAttendanceOnlyStaff, canAccessTransfers, canAccessComplaints, canAccessDadaAbu, canMarkAttendance])
+  }, [isCloudMember, isOwnerCloud, isAttendanceOnlyStaff, canAccessTransfers, canAccessComplaints, canAccessDadaAbu, canMarkAttendance, canPrintChaiSlip])
 
   // Auto-reconcile Scrap Exchange intakes from saved/approved receipts missing in scrap_intakes (Owner only, idempotent!)
   useEffect(() => {
@@ -1881,6 +1899,66 @@ export function App() {
     await signOutFirebase()
     showToast('Signed out. Local offline mode active.', 'info')
   }, [showToast])
+
+  const handleSignInWithCredentials = useCallback(
+    async (identifier: string, password: string) => {
+      const res = await signInWithStaffCredentials(identifier, password)
+      if (res.ok && res.user) {
+        const parsed = parseLoginIdentifier(identifier)
+        showToast(`Signed in as ${parsed?.displayLabel || res.user.displayName || 'Staff'}!`, 'success')
+        return { ok: true }
+      }
+      return { ok: false, errorMessage: res.errorMessage || 'Login failed.' }
+    },
+    [showToast],
+  )
+
+  const handleCreateStaffCredentials = useCallback(
+    async (
+      identifier: string,
+      password: string,
+      salesmanName: string,
+      permissions: StaffPermissions,
+    ) => {
+      if (roleRef.current !== 'owner') {
+        return { ok: false, errorMessage: 'Sirf Owner naya staff login bana sakta hai.' }
+      }
+      const parsed = parseLoginIdentifier(identifier)
+      if (!parsed || parsed.kind === 'email') {
+        return { ok: false, errorMessage: 'Sahi Phone Number ya Username likhein.' }
+      }
+      const created = await createStaffCredentialAccount(
+        parsed.authEmail,
+        password,
+        salesmanName,
+      )
+      if (!created.ok || !created.uid) {
+        return { ok: false, errorMessage: created.errorMessage || 'Account nahi ban saka.' }
+      }
+      try {
+        await saveStaffInvite({
+          email: parsed.authEmail,
+          salesmanName,
+          active: true,
+          permissions,
+          boundUid: created.uid,
+          loginType: parsed.kind,
+          loginLabel: parsed.displayLabel,
+        })
+        showToast(
+          `Staff login ready: ${parsed.displayLabel} (${salesmanName})`,
+          'success',
+        )
+        return { ok: true }
+      } catch (err) {
+        return {
+          ok: false,
+          errorMessage: `Permissions save error: ${err instanceof Error ? err.message : 'Check connection'}`,
+        }
+      }
+    },
+    [showToast],
+  )
 
   const handleSyncSeedToCloud = useCallback(async () => {
     if (!user || cloudRole !== 'owner') return
@@ -4610,6 +4688,7 @@ export function App() {
         itemType,
         salesman: meta.needsSalesman ? slipSalesman?.trim() || undefined : undefined,
         note: note || undefined,
+        createdBy: (assignedSalesman || userRef.current?.displayName || salesman || (roleRef.current === 'owner' ? 'Owner' : 'Staff')).slice(0, 100),
         createdAt: Date.now(),
       }
       setChaiSlips((prev) => {
@@ -4617,6 +4696,16 @@ export function App() {
         saveAllChaiSlips(next)
         return next
       })
+      if (
+        userRef.current &&
+        (roleRef.current === 'owner' ||
+          (roleRef.current === 'staff' && permissionsRef.current.canPrintChaiSlip))
+      ) {
+        void saveCloudChaiSlip(slip).catch((err) => {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) return
+          showToast(`Chai sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+        })
+      }
       const slipLabel =
         itemType === 'chai'
           ? `Chai slip #${slip.slipNumber} (${cups} cup${cups > 1 ? 's' : ''})`
@@ -4636,7 +4725,7 @@ export function App() {
         showToast(`${slipLabel} sent to printer!`, 'success')
       }
     },
-    [chaiSlips, showToast],
+    [assignedSalesman, chaiSlips, salesman, showToast],
   )
 
   const handleDeleteChaiSlip = useCallback((id: string) => {
@@ -4645,17 +4734,34 @@ export function App() {
       saveAllChaiSlips(next)
       return next
     })
+    if (
+      userRef.current &&
+      (roleRef.current === 'owner' ||
+        (roleRef.current === 'staff' && permissionsRef.current.canPrintChaiSlip))
+    ) {
+      void deleteCloudChaiSlip(id).catch(() => {})
+    }
   }, [])
 
   const handleResetTodayChai = useCallback(() => {
     const todayKey = getTodayDateKey()
+    const removedIds = chaiSlips.filter((s) => s.dateKey === todayKey).map((s) => s.id)
     setChaiSlips((prev) => {
       const next = prev.filter((s) => s.dateKey !== todayKey)
       saveAllChaiSlips(next)
       return next
     })
+    if (
+      userRef.current &&
+      (roleRef.current === 'owner' ||
+        (roleRef.current === 'staff' && permissionsRef.current.canPrintChaiSlip))
+    ) {
+      for (const id of removedIds) {
+        void deleteCloudChaiSlip(id).catch(() => {})
+      }
+    }
     showToast("Today's chai tally cleared.", 'info')
-  }, [showToast])
+  }, [chaiSlips, showToast])
 
   useEffect(() => {
     if (isAttendanceOnlyStaff && activeTab !== 'staff_attendance') {
@@ -4773,6 +4879,7 @@ export function App() {
           cloudRole={cloudRole}
           needsExternalBrowser={needsExternalBrowser}
           onSignIn={() => void handleSignIn()}
+          onSignInWithCredentials={handleSignInWithCredentials}
           onSignOut={() => void handleSignOut()}
         />
       </>
@@ -5459,6 +5566,7 @@ export function App() {
             onExportBackupJson={isOwnerCloud ? handleExportBackupJson : undefined}
             onExportBackupExcel={isOwnerCloud ? handleExportBackupExcel : undefined}
             onAddStaffInvite={handleAddStaffInvite}
+            onCreateStaffCredentials={handleCreateStaffCredentials}
             onToggleStaffInvite={handleToggleStaffInvite}
             onUpdateStaffPermissions={handleUpdateStaffPermissions}
             onDeleteStaffInvite={handleDeleteStaffInvite}

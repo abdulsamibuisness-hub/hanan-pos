@@ -27,7 +27,9 @@ import type {
   StaffInvite,
   StaffPermissions,
 } from '../types'
+import type { ChaiSlipRecord } from './chaiSlip'
 import { db, handleFirestoreError, OWNER_EMAIL, OperationType } from './firebase'
+import { isSyntheticStaffEmail } from './staffCredentials'
 
 export const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
   canDirectPrint: false,
@@ -154,10 +156,11 @@ export async function resolveUserShopRole(
   user: User,
 ): Promise<{ role: CloudRole; salesmanName?: string; permissions: StaffPermissions }> {
   const email = (user.email || '').trim().toLowerCase()
-  if (!user.emailVerified || !email) {
+  const isSynthetic = isSyntheticStaffEmail(email)
+  if (!email || (!user.emailVerified && !isSynthetic)) {
     return { role: 'pending', permissions: DEFAULT_STAFF_PERMISSIONS }
   }
-  if (email === OWNER_EMAIL) {
+  if (!isSynthetic && user.emailVerified && email === OWNER_EMAIL) {
     saveCachedShopRole({
       uid: user.uid,
       email,
@@ -172,6 +175,11 @@ export async function resolveUserShopRole(
     const inviteSnap = await getDoc(doc(db, 'staff_invites', email))
     if (inviteSnap.exists()) {
       const data = inviteSnap.data() as StaffInvite
+      // Synthetic phone/username logins MUST match the exact UID bound by the Owner!
+      if (isSynthetic && (!data.boundUid || data.boundUid !== user.uid)) {
+        clearCachedShopRole()
+        return { role: 'deactivated', permissions: DEFAULT_STAFF_PERMISSIONS }
+      }
       if (data.active === true) {
         const normalized = normalizeStaffPermissions(data.permissions)
         saveCachedShopRole({
@@ -1256,23 +1264,29 @@ export async function saveStaffInvite(invite: {
   salesmanName: string
   active?: boolean
   permissions?: Partial<StaffPermissions>
+  boundUid?: string
+  loginType?: 'google' | 'phone' | 'username'
+  loginLabel?: string
 }): Promise<void> {
   const email = invite.email.trim().toLowerCase()
   const path = `staff_invites/${email}`
   const ref = doc(db, 'staff_invites', email)
   try {
     const existing = await getDoc(ref)
+    const prev = existing.exists() ? (existing.data() as Partial<StaffInvite>) : undefined
     const addedAt =
-      existing.exists() && typeof existing.data()?.addedAt === 'number'
-        ? existing.data().addedAt
-        : Date.now()
-    await setDoc(ref, {
+      prev && typeof prev.addedAt === 'number' ? prev.addedAt : Date.now()
+    const payload = cleanUndefined({
       email,
       salesmanName: invite.salesmanName.trim().slice(0, 80),
       active: invite.active ?? true,
       addedAt,
       permissions: normalizeStaffPermissions(invite.permissions),
+      boundUid: (invite.boundUid || prev?.boundUid || undefined)?.slice(0, 128),
+      loginType: invite.loginType || prev?.loginType || undefined,
+      loginLabel: (invite.loginLabel || prev?.loginLabel || undefined)?.slice(0, 80),
     })
+    await setDoc(ref, payload)
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path)
   }
@@ -1286,13 +1300,16 @@ export async function toggleStaffInviteActive(
   try {
     await setDoc(
       doc(db, 'staff_invites', invite.email),
-      {
+      cleanUndefined({
         email: invite.email,
         salesmanName: invite.salesmanName,
         active,
         addedAt: invite.addedAt,
         permissions: normalizeStaffPermissions(invite.permissions),
-      },
+        boundUid: invite.boundUid ? invite.boundUid.slice(0, 128) : undefined,
+        loginType: invite.loginType || undefined,
+        loginLabel: invite.loginLabel ? invite.loginLabel.slice(0, 80) : undefined,
+      }),
     )
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path)
@@ -1307,17 +1324,67 @@ export async function updateStaffInvitePermissions(
   try {
     await setDoc(
       doc(db, 'staff_invites', invite.email),
-      {
+      cleanUndefined({
         email: invite.email,
         salesmanName: invite.salesmanName,
         active: invite.active,
         addedAt: invite.addedAt,
         permissions: normalizeStaffPermissions(permissions),
-      },
+        boundUid: invite.boundUid ? invite.boundUid.slice(0, 128) : undefined,
+        loginType: invite.loginType || undefined,
+        loginLabel: invite.loginLabel ? invite.loginLabel.slice(0, 80) : undefined,
+      }),
     )
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path)
   }
+}
+
+// --- Shared Cloud Chai ki Parchi (Live multi-device tally!) ---
+export function subscribeChaiSlips(
+  onData: (slips: ChaiSlipRecord[]) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'chai_slips'),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as ChaiSlipRecord)
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      onData(list)
+    },
+    (err) => {
+      onError?.(err)
+    },
+  )
+}
+
+export async function saveCloudChaiSlip(slip: ChaiSlipRecord): Promise<void> {
+  const safeCups = Math.max(1, Math.min(99, Math.round(slip.cups || 1)))
+  const safeNum = Math.max(1, Math.min(100000, Math.round(slip.slipNumber || 1)))
+  const payload = cleanUndefined({
+    id: slip.id.slice(0, 128),
+    slipNumber: safeNum,
+    dateKey: slip.dateKey,
+    cups: safeCups,
+    itemType:
+      slip.itemType === 'chai' ||
+      slip.itemType === 'washing_machine' ||
+      slip.itemType === 'pankha' ||
+      slip.itemType === 'silai_machine'
+        ? slip.itemType
+        : undefined,
+    salesman: slip.salesman ? slip.salesman.slice(0, 100) : undefined,
+    note: slip.note ? slip.note.slice(0, 300) : undefined,
+    createdBy: slip.createdBy ? slip.createdBy.slice(0, 100) : undefined,
+    createdAt: Math.round(slip.createdAt || Date.now()),
+  })
+  await setDoc(doc(db, 'chai_slips', slip.id), payload)
+}
+
+export async function deleteCloudChaiSlip(slipId: string): Promise<void> {
+  if (!slipId) return
+  await deleteDoc(doc(db, 'chai_slips', slipId))
 }
 
 export async function deleteStaffInvite(email: string): Promise<void> {

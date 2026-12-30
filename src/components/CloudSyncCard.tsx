@@ -5,8 +5,12 @@ import {
   Cloud,
   CloudOff,
   ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
   LogIn,
   LogOut,
+  Phone,
   Shield,
   Trash2,
   UploadCloud,
@@ -19,6 +23,7 @@ import {
   normalizeStaffPermissions,
 } from '../lib/cloudSync'
 import { LIVE_WEB_APP_URL } from '../lib/firebase'
+import { formatUserLoginLabel, parseLoginIdentifier } from '../lib/staffCredentials'
 import type { AccessRequest, CloudRole, StaffInvite, StaffPermissions } from '../types'
 
 interface CloudSyncCardProps {
@@ -35,6 +40,12 @@ interface CloudSyncCardProps {
   onSyncSeedToCloud: () => void
   onOpenAccessRequests?: () => void
   onAddStaffInvite: (email: string, salesmanName: string, permissions: StaffPermissions) => void
+  onCreateStaffCredentials?: (
+    identifier: string,
+    password: string,
+    salesmanName: string,
+    permissions: StaffPermissions,
+  ) => Promise<{ ok: boolean; errorMessage?: string }>
   onToggleStaffInvite: (invite: StaffInvite, active: boolean) => void
   onUpdateStaffPermissions: (invite: StaffInvite, permissions: StaffPermissions) => void
   onDeleteStaffInvite: (email: string) => void
@@ -48,7 +59,7 @@ const PERMISSION_META: {
   { key: 'canDirectPrint', label: 'Direct Print', hint: 'Bina approval ke print' },
   { key: 'canManageProducts', label: 'Manage Products', hint: 'Add / Edit / Delete / Bulk Import' },
   { key: 'canAccessComplaints', label: 'Breakage & Complaints', hint: 'Complaints module access' },
-  { key: 'canPrintChaiSlip', label: 'Chai ki Parchi', hint: 'Print tea slip' },
+  { key: 'canPrintChaiSlip', label: 'Chai ki Parchi', hint: 'Print tea slip (shared tally)' },
   { key: 'canAccessTransfers', label: 'Stock Transfer', hint: 'Main / Godown / Branch 2' },
   { key: 'canAccessDadaAbu', label: 'Dada Abu Khata', hint: 'Weekly Khata access' },
   { key: 'canMarkAttendance', label: 'Mark Haazri (Only)', hint: 'Sirf Haazri screen — Bill, Items, Receipts, Print sab band!' },
@@ -71,23 +82,62 @@ export function CloudSyncCard({
   onSyncSeedToCloud,
   onOpenAccessRequests,
   onAddStaffInvite,
+  onCreateStaffCredentials,
   onToggleStaffInvite,
   onUpdateStaffPermissions,
   onDeleteStaffInvite,
 }: CloudSyncCardProps) {
+  const [addMode, setAddMode] = useState<'phone' | 'gmail'>('phone')
   const [inviteEmail, setInviteEmail] = useState('')
+  const [credIdentifier, setCredIdentifier] = useState('')
+  const [credPassword, setCredPassword] = useState('')
+  const [showCredPass, setShowCredPass] = useState(false)
+  const [credBusy, setCredBusy] = useState(false)
+  const [credErr, setCredErr] = useState('')
   const [inviteSalesman, setInviteSalesman] = useState(salesmen[0] || 'Staff')
   const [invitePerms, setInvitePerms] = useState<StaffPermissions>({
     ...DEFAULT_STAFF_PERMISSIONS,
   })
 
-  const handleSubmitInvite = (e: React.FormEvent) => {
+  const handleSubmitInvite = async (e: React.FormEvent) => {
     e.preventDefault()
-    const clean = inviteEmail.trim().toLowerCase()
-    if (!clean || !clean.includes('@')) return
-    onAddStaffInvite(clean, inviteSalesman || salesmen[0] || 'Staff', invitePerms)
-    setInviteEmail('')
-    setInvitePerms({ ...DEFAULT_STAFF_PERMISSIONS })
+    setCredErr('')
+    if (addMode === 'gmail') {
+      const clean = inviteEmail.trim().toLowerCase()
+      if (!clean || !clean.includes('@')) return
+      onAddStaffInvite(clean, inviteSalesman || salesmen[0] || 'Staff', invitePerms)
+      setInviteEmail('')
+      setInvitePerms({ ...DEFAULT_STAFF_PERMISSIONS })
+      return
+    }
+    if (!onCreateStaffCredentials) return
+    const parsed = parseLoginIdentifier(credIdentifier)
+    if (!parsed || parsed.kind === 'email') {
+      setCredErr('Sahi Phone Number (e.g. 03001234567) ya Username (e.g. ali_sales) likhein.')
+      return
+    }
+    if (credPassword.trim().length < 6) {
+      setCredErr('Password kam az kam 6 characters ka rakhein.')
+      return
+    }
+    setCredBusy(true)
+    try {
+      const res = await onCreateStaffCredentials(
+        credIdentifier,
+        credPassword,
+        inviteSalesman || salesmen[0] || 'Staff',
+        invitePerms,
+      )
+      if (!res.ok) {
+        setCredErr(res.errorMessage || 'Account nahi ban saka.')
+        return
+      }
+      setCredIdentifier('')
+      setCredPassword('')
+      setInvitePerms({ ...DEFAULT_STAFF_PERMISSIONS })
+    } finally {
+      setCredBusy(false)
+    }
   }
 
   const toggleInvitePerm = (key: keyof StaffPermissions) => {
@@ -268,15 +318,98 @@ export function CloudSyncCard({
                 </p>
 
                 <form onSubmit={handleSubmitInvite} className="space-y-2.5">
-                  <input
-                    type="email"
-                    required
-                    value={inviteEmail}
-                    onChange={(e) => setInviteEmail(e.target.value)}
-                    placeholder="staff.name@gmail.com"
-                    aria-label="Staff Gmail address"
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 focus:border-[#146356] focus:outline-none"
-                  />
+                  {/* Add Mode Switcher */}
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-white p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddMode('phone')
+                        setCredErr('')
+                      }}
+                      className={`flex h-8 items-center justify-center gap-1 rounded-lg text-[11px] font-extrabold transition ${
+                        addMode === 'phone'
+                          ? 'bg-[#146356] text-white'
+                          : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Phone className="h-3 w-3" />
+                      Phone / Username
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddMode('gmail')
+                        setCredErr('')
+                      }}
+                      className={`flex h-8 items-center justify-center gap-1 rounded-lg text-[11px] font-extrabold transition ${
+                        addMode === 'gmail'
+                          ? 'bg-[#146356] text-white'
+                          : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <LogIn className="h-3 w-3" />
+                      Gmail
+                    </button>
+                  </div>
+
+                  {addMode === 'phone' ? (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        required
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        value={credIdentifier}
+                        onChange={(e) => {
+                          setCredIdentifier(e.target.value)
+                          setCredErr('')
+                        }}
+                        placeholder="03001234567 ya abdul"
+                        aria-label="Staff phone number or username"
+                        className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#146356] focus:outline-none"
+                      />
+                      <div className="relative">
+                        <input
+                          type={showCredPass ? 'text' : 'password'}
+                          required
+                          autoComplete="new-password"
+                          value={credPassword}
+                          onChange={(e) => {
+                            setCredPassword(e.target.value)
+                            setCredErr('')
+                          }}
+                          placeholder="Password (min 6)"
+                          aria-label="Staff login password"
+                          className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 pr-9 text-xs font-semibold text-slate-900 focus:border-[#146356] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowCredPass((v) => !v)}
+                          aria-label="Toggle password"
+                          className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        >
+                          {showCredPass ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <input
+                      type="email"
+                      required
+                      value={inviteEmail}
+                      onChange={(e) => setInviteEmail(e.target.value)}
+                      placeholder="staff.name@gmail.com"
+                      aria-label="Staff Gmail address"
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 focus:border-[#146356] focus:outline-none"
+                    />
+                  )}
+
+                  {credErr && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-bold leading-snug text-rose-800">
+                      {credErr}
+                    </div>
+                  )}
+
                   <div className="flex gap-2">
                     <input
                       type="text"
@@ -295,10 +428,11 @@ export function CloudSyncCard({
                     </datalist>
                     <button
                       type="submit"
-                      className="flex h-10 shrink-0 items-center gap-1 rounded-xl bg-[#146356] px-3.5 text-xs font-bold text-white transition hover:bg-[#0F4E44] active:scale-[0.98]"
+                      disabled={credBusy}
+                      className="flex h-10 shrink-0 items-center gap-1 rounded-xl bg-[#146356] px-3.5 text-xs font-bold text-white transition hover:bg-[#0F4E44] active:scale-[0.98] disabled:opacity-60"
                     >
-                      <UserPlus className="h-3.5 w-3.5" />
-                      Approve
+                      {addMode === 'phone' ? <KeyRound className="h-3.5 w-3.5" /> : <UserPlus className="h-3.5 w-3.5" />}
+                      {credBusy ? 'Saving...' : addMode === 'phone' ? 'Create' : 'Approve'}
                     </button>
                   </div>
 
@@ -329,6 +463,9 @@ export function CloudSyncCard({
                   <ul className="mt-3.5 space-y-2.5">
                     {staffInvites.map((inv) => {
                       const perms = normalizeStaffPermissions(inv.permissions)
+                      const prettyLogin = inv.loginLabel || formatUserLoginLabel(inv.email)
+                      const isPhone = inv.loginType === 'phone' || inv.email.startsWith('p_') && inv.email.endsWith('@login.hananpos.app')
+                      const isUser = inv.loginType === 'username' || inv.email.startsWith('u_') && inv.email.endsWith('@login.hananpos.app')
                       return (
                         <li
                           key={inv.email}
@@ -336,11 +473,16 @@ export function CloudSyncCard({
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-xs font-bold text-slate-900">
-                                {inv.salesmanName}
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-900">
+                                <span className="truncate">{inv.salesmanName}</span>
+                                {(isPhone || isUser) && (
+                                  <span className="rounded-full bg-teal-50 px-1.5 py-0.5 text-[9.5px] font-extrabold text-teal-800 ring-1 ring-teal-200">
+                                    {isPhone ? 'Phone' : 'User'}
+                                  </span>
+                                )}
                               </div>
                               <div className="truncate text-[10.5px] text-slate-500">
-                                {inv.email}
+                                {prettyLogin}
                               </div>
                             </div>
                             <button
