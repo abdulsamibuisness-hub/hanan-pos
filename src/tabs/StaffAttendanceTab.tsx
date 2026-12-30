@@ -257,8 +257,9 @@ export function StaffAttendanceTab({
   const [halfDayModal, setHalfDayModal] = useState<{ staff: StaffMember; record?: AttendanceRecord } | null>(null)
   const [arrivalEditModal, setArrivalEditModal] = useState<{
     staff: StaffMember
-    record: AttendanceRecord
+    record: AttendanceRecord | null
     time: string
+    mode?: 'mark_present' | 'edit_arrival'
   } | null>(null)
   const [nightConfirm, setNightConfirm] = useState<{
     staff: StaffMember
@@ -490,6 +491,16 @@ export function StaffAttendanceTab({
 
     const execute = () => {
       const nowTime = arrivalOverride ?? getCurrentPktTimeHHMM()
+      // Always ask arrival time when tapping Present so late entry reflects actual arrival (e.g. 9:05 AM)
+      if (arrivalOverride === undefined && status === 'present') {
+        setArrivalEditModal({
+          staff,
+          record: existing || null,
+          time: existing?.arrivalTime || nowTime,
+          mode: 'mark_present',
+        })
+        return
+      }
       const isArrivalMark = status === 'present' || status === 'late' || status === 'half_day'
       // Friendly safety check for accidental 1 AM / off-hours marks or future dates
       if (arrivalOverride === undefined && isArrivalMark) {
@@ -532,6 +543,7 @@ export function StaffAttendanceTab({
         staff,
         record: rec,
         time: rec.arrivalTime || getCurrentPktTimeHHMM(),
+        mode: 'edit_arrival',
       })
     requirePinIfMarked(staff, 'In Time tabdeel karein', open)
   }
@@ -539,8 +551,8 @@ export function StaffAttendanceTab({
   const handleSaveArrivalEdit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!arrivalEditModal) return
-    const { staff, record, time } = arrivalEditModal
-    if (record.status === 'half_day') {
+    const { staff, record, time, mode } = arrivalEditModal
+    if (mode === 'edit_arrival' && record?.status === 'half_day') {
       const updated: AttendanceRecord = {
         ...record,
         arrivalTime: time,
@@ -1762,58 +1774,101 @@ export function StaffAttendanceTab({
         </div>
       )}
 
-      {/* 12-Hour AM/PM In Time Edit Modal */}
-      {arrivalEditModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
-          onClick={() => setArrivalEditModal(null)}
-        >
-          <form
-            onSubmit={handleSaveArrivalEdit}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+      {/* 12-Hour AM/PM Arrival / In Time Picker Modal */}
+      {arrivalEditModal && (() => {
+        const isMarkMode = arrivalEditModal.mode === 'mark_present'
+        const keepHalfDay = !isMarkMode && arrivalEditModal.record?.status === 'half_day'
+        const willBeLate = !keepHalfDay && isTimeAfter(arrivalEditModal.time, lateAfterTime)
+        const isFutureDate = selectedDate > todayKey
+        const isOffHour = selectedDate === todayKey && isOffHoursPkt(getCurrentPktTimeHHMM())
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
+            onClick={() => setArrivalEditModal(null)}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-extrabold text-slate-900">
-                In Time — {arrivalEditModal.staff.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setArrivalEditModal(null)}
-                className="text-slate-400"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-bold text-slate-600">
-                Arrival Time ({formatTime12h(arrivalEditModal.time)})
-              </label>
-              <Time12hPicker
-                value={arrivalEditModal.time}
-                onChange={(t) =>
-                  setArrivalEditModal((prev) => (prev ? { ...prev, time: t } : null))
-                }
-              />
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setArrivalEditModal(null)}
-                className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="h-11 flex-1 rounded-xl bg-[#146356] text-xs font-extrabold text-white"
-              >
-                Save Time
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+            <form
+              onSubmit={handleSaveArrivalEdit}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    {isMarkMode
+                      ? `Kis time aaya? — ${arrivalEditModal.staff.name}`
+                      : `In Time — ${arrivalEditModal.staff.name}`}
+                  </h3>
+                  {isMarkMode && (
+                    <p className="text-[11px] font-medium text-slate-500">
+                      Actual aane ka time select karein ({formatDateDMY(selectedDate)})
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setArrivalEditModal(null)}
+                  className="text-slate-400"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              {(isFutureDate || (isMarkMode && isOffHour)) && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900">
+                  {isFutureDate
+                    ? `Ye future date (${formatDateDMY(selectedDate)}) hai — confirm kar ke hi save karein.`
+                    : `Abhi raat / off-time (${formatTime12h(getCurrentPktTimeHHMM())} PKT) hai — galti se to nahi daba?`}
+                </div>
+              )}
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-600">
+                  Arrival Time ({formatTime12h(arrivalEditModal.time)})
+                </label>
+                <Time12hPicker
+                  value={arrivalEditModal.time}
+                  onChange={(t) =>
+                    setArrivalEditModal((prev) => (prev ? { ...prev, time: t } : null))
+                  }
+                />
+              </div>
+              {!keepHalfDay && (
+                <div
+                  className={`flex items-center justify-between rounded-xl border px-3 py-2 text-[11.5px] font-extrabold ${
+                    willBeLate
+                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  }`}
+                >
+                  <span>{willBeLate ? '⏰ Late mark hoga' : '✅ Present mark hoga'}</span>
+                  <span className="text-[10.5px] font-bold opacity-80">
+                    Cutoff: {formatTime12h(lateAfterTime)}
+                  </span>
+                </div>
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setArrivalEditModal(null)}
+                  className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className={`h-11 flex-1 rounded-xl text-xs font-extrabold text-white ${
+                    willBeLate ? 'bg-amber-600' : 'bg-[#146356]'
+                  }`}
+                >
+                  {isMarkMode
+                    ? willBeLate
+                      ? 'Save Late'
+                      : 'Save Present'
+                    : 'Save Time'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )
+      })()}
 
       {/* Haazri PIN Unlock Modal (Required before editing/undoing a marked row) */}
       {pinPrompt && (
