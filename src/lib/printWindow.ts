@@ -263,13 +263,17 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
             ((receipt.remainingBalance ?? 0) > 0 &&
               (receipt.paidAmount ?? receipt.advancePaid ?? 0) === 0)
             ? 'CREDIT'
-            : receipt.paymentMethod === 'Transfer' && receipt.transferChannel
-              ? receipt.transferChannel === 'bank'
-                ? 'Meezan Bank'
-                : receipt.transferChannel === 'jazzcash'
-                  ? 'JazzCash'
-                  : 'EasyPaisa'
-              : receipt.paymentMethod,
+            : receipt.paymentBreakdown &&
+                receipt.paymentBreakdown.some((p) => p.source === 'cash' && p.amount > 0) &&
+                receipt.paymentBreakdown.some((p) => p.source !== 'cash' && p.amount > 0)
+              ? 'SPLIT'
+              : receipt.paymentMethod === 'Transfer' && receipt.transferChannel
+                ? receipt.transferChannel === 'bank'
+                  ? 'Meezan Bank'
+                  : receipt.transferChannel === 'jazzcash'
+                    ? 'JazzCash'
+                    : 'EasyPaisa'
+                : receipt.paymentMethod,
         )}</div>
       </div>
     </div>
@@ -348,19 +352,38 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
     ${
       (typeof receipt.advancePaid === 'number' && receipt.advancePaid > 0) ||
       (receipt.remainingBalance ?? 0) > 0 ||
-      Boolean(receipt.balanceSettledAt)
+      Boolean(receipt.balanceSettledAt) ||
+      Boolean(receipt.paymentBreakdown && receipt.paymentBreakdown.length > 0)
         ? `<div style="margin-top:6px;border:1.5px dashed #000;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:800;overflow:hidden;box-sizing:border-box;">
              ${
-               (receipt.advancePaid ?? 0) > 0
-                 ? `<div style="display:flex;justify-content:space-between;">
-                      <span style="font-size:9.5px;text-transform:uppercase;">Advance Paid (Biyana)</span>
-                      <span>${formatReceiptRs(receipt.advancePaid || 0)}</span>
-                    </div>`
-                 : ''
+               receipt.paymentBreakdown && receipt.paymentBreakdown.length > 0
+                 ? receipt.paymentBreakdown
+                     .map((p) => {
+                       const label =
+                         p.source === 'cash'
+                           ? 'Cash Received'
+                           : p.source === 'bank'
+                             ? 'Meezan Bank'
+                             : p.source === 'jazzcash'
+                               ? 'JazzCash'
+                               : 'EasyPaisa'
+                       const trx = p.trxId ? ` (${p.trxId})` : ''
+                       return `<div style="display:flex;justify-content:space-between;gap:6px;">
+                                 <span style="font-size:9.5px;text-transform:uppercase;">${escHtml(label + trx)}</span>
+                                 <span>${formatReceiptRs(p.amount)}</span>
+                               </div>`
+                     })
+                     .join('')
+                 : (receipt.advancePaid ?? 0) > 0
+                   ? `<div style="display:flex;justify-content:space-between;">
+                        <span style="font-size:9.5px;text-transform:uppercase;">Advance Paid (Biyana)</span>
+                        <span>${formatReceiptRs(receipt.advancePaid || 0)}</span>
+                      </div>`
+                   : ''
              }
              ${
                (receipt.remainingBalance ?? 0) > 0
-                 ? `<div style="display:flex;justify-content:space-between;${(receipt.advancePaid ?? 0) > 0 ? 'border-top:1px dashed #333;margin-top:3px;padding-top:3px;' : ''}font-size:12.5px;">
+                 ? `<div style="display:flex;justify-content:space-between;${(receipt.advancePaid ?? 0) > 0 || (receipt.paymentBreakdown?.length ?? 0) > 0 ? 'border-top:1px dashed #333;margin-top:3px;padding-top:3px;' : ''}font-size:12.5px;">
                       <span style="font-size:9.5px;text-transform:uppercase;">Credit / Baqi Due</span>
                       <span>${formatReceiptRs(receipt.remainingBalance ?? 0)}</span>
                     </div>`

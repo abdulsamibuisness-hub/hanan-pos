@@ -1,4 +1,4 @@
-import { Check, Phone, Printer, User, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Phone, Printer, User, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 interface PrePrintConfirmModalProps {
@@ -31,9 +31,20 @@ export function PrePrintConfirmModal({
   const [nameDraft, setNameDraft] = useState(customerName)
   const [phoneDraft, setPhoneDraft] = useState(customerPhone)
   const modalRef = useRef<HTMLDivElement | null>(null)
-  const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
   const confirmArmedRef = useRef(false)
   const enterNeedsReleaseRef = useRef(false)
+
+  const stepPrev = () => {
+    confirmArmedRef.current = true
+    enterNeedsReleaseRef.current = false
+    setActiveIndex((prev) => (prev - 1 + safeList.length) % safeList.length)
+  }
+
+  const stepNext = () => {
+    confirmArmedRef.current = true
+    enterNeedsReleaseRef.current = false
+    setActiveIndex((prev) => (prev + 1) % safeList.length)
+  }
 
   useEffect(() => {
     if (!open) {
@@ -64,15 +75,6 @@ export function PrePrintConfirmModal({
     return () => window.clearTimeout(timer)
   }, [open, selectedSalesman, customerName, customerPhone, salesmen.length])
 
-  // Always keep the keyboard-highlighted salesman fully visible inside the list
-  useEffect(() => {
-    if (!open) return
-    const el = itemRefs.current[activeIndex]
-    if (el) {
-      el.scrollIntoView({ block: 'nearest' })
-    }
-  }, [open, activeIndex, safeList.length])
-
   useEffect(() => {
     if (!open) return
     const onKeyUp = (e: KeyboardEvent) => {
@@ -82,18 +84,26 @@ export function PrePrintConfirmModal({
       }
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowDown') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+        if (
+          e.key === 'ArrowRight' &&
+          (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+        ) {
+          return
+        }
         e.preventDefault()
         e.stopPropagation()
-        confirmArmedRef.current = true
-        enterNeedsReleaseRef.current = false
-        setActiveIndex((prev) => (prev + 1) % safeList.length)
-      } else if (e.key === 'ArrowUp') {
+        stepNext()
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+        if (
+          e.key === 'ArrowLeft' &&
+          (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+        ) {
+          return
+        }
         e.preventDefault()
         e.stopPropagation()
-        confirmArmedRef.current = true
-        enterNeedsReleaseRef.current = false
-        setActiveIndex((prev) => (prev - 1 + safeList.length) % safeList.length)
+        stepPrev()
       } else if (e.key === 'Enter') {
         e.preventDefault()
         e.stopPropagation()
@@ -132,20 +142,15 @@ export function PrePrintConfirmModal({
         ref={modalRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md space-y-3 rounded-t-3xl bg-white p-5 shadow-2xl outline-none sm:rounded-3xl"
+        className="w-full max-w-sm space-y-3.5 rounded-t-3xl bg-white p-5 shadow-2xl outline-none sm:rounded-3xl"
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h3 className="text-base font-extrabold text-slate-900">
-                {requiresApproval ? 'Salesman Select — Send to Approve' : 'Salesman Select & Print'}
-              </h3>
-              <span className="tabular-nums shrink-0 rounded-full bg-[#E2EFEA] px-2 py-0.5 text-[10.5px] font-extrabold text-[#146356]">
-                {activeIndex + 1}/{safeList.length}
-              </span>
-            </div>
+            <h3 className="text-base font-extrabold text-slate-900">
+              {requiresApproval ? 'Salesman Select — Send to Approve' : 'Salesman Select & Print'}
+            </h3>
             <p className="text-[11px] font-medium text-slate-500">
-              Keyboard: <strong>↑ / ↓</strong> se salesman chunein, <strong>Enter</strong> se print!
+              <strong>↑ / ↓</strong> se naam badlein, <strong>Enter</strong> se print!
             </p>
           </div>
           <button
@@ -154,6 +159,43 @@ export function PrePrintConfirmModal({
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100"
           >
             <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Single-Slot Salesman Switcher */}
+        <div
+          onWheel={(e) => {
+            if (safeList.length <= 1) return
+            if (e.deltaY > 0) stepNext()
+            else if (e.deltaY < 0) stepPrev()
+          }}
+          className="flex items-center justify-between gap-2 rounded-2xl border-2 border-[#146356] bg-[#E2EFEA]/70 p-2 shadow-inner"
+        >
+          <button
+            type="button"
+            onClick={stepPrev}
+            aria-label="Previous salesman"
+            disabled={safeList.length <= 1}
+            className="flex h-12 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-[#146356] shadow-xs transition hover:bg-[#146356] hover:text-white active:scale-95 disabled:opacity-40"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+          <div className="min-w-0 flex-1 px-2 text-center">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#146356]/80">
+              Salesman ({activeIndex + 1}/{safeList.length})
+            </div>
+            <div className="truncate text-xl font-black tracking-tight text-[#0F2E27]">
+              {activeName}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={stepNext}
+            aria-label="Next salesman"
+            disabled={safeList.length <= 1}
+            className="flex h-12 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-[#146356] shadow-xs transition hover:bg-[#146356] hover:text-white active:scale-95 disabled:opacity-40"
+          >
+            <ChevronRight className="h-5 w-5" />
           </button>
         </div>
 
@@ -182,50 +224,11 @@ export function PrePrintConfirmModal({
           </div>
         </div>
 
-        {/* Salesman Keyboard List */}
-        <div className="max-h-[48vh] space-y-1 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50/70 p-2 sm:max-h-80">
-          {safeList.map((name, idx) => {
-            const active = idx === activeIndex
-            return (
-              <button
-                key={name}
-                ref={(el) => {
-                  itemRefs.current[idx] = el
-                }}
-                type="button"
-                onClick={() => {
-                  setActiveIndex(idx)
-                  onConfirm({
-                    salesman: name,
-                    customerName: nameDraft.trim(),
-                    customerPhone: phoneDraft.trim(),
-                  })
-                }}
-                onMouseEnter={() => setActiveIndex(idx)}
-                className={`flex w-full scroll-my-2 items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-sm font-extrabold transition ${
-                  active
-                    ? 'bg-[#146356] text-white shadow-sm'
-                    : 'bg-white text-slate-800 hover:bg-emerald-50'
-                }`}
-              >
-                <span className="truncate">{name}</span>
-                {active && <Check className="h-4 w-4 shrink-0" />}
-              </button>
-            )
-          })}
-        </div>
-
-        {/* Always-visible currently selected salesman indicator */}
-        <div className="flex items-center justify-between rounded-xl bg-[#E2EFEA]/85 px-3 py-1.5 text-xs font-bold text-[#146356]">
-          <span className="text-[11px] font-semibold opacity-80">Selected:</span>
-          <span className="truncate font-extrabold">{activeName}</span>
-        </div>
-
         <div className="flex gap-2">
           <button
             type="button"
             onClick={onCancel}
-            className="h-11 flex-1 rounded-2xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
+            className="h-11 flex-1 rounded-2xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"
           >
             Cancel (Esc)
           </button>

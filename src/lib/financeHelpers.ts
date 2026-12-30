@@ -84,13 +84,15 @@ export function mergeLegacySalesmenIntoRoster(
   roster: StaffMember[],
   salesmenNames: string[],
 ): StaffMember[] {
-  const seen = new Set(roster.map((m) => m.name.trim().toLowerCase()))
+  const norm = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ')
+  const seen = new Set(roster.map((m) => norm(m.name)))
   const merged = [...roster]
   const now = Date.now()
   for (const raw of salesmenNames) {
-    const clean = raw.trim()
+    const clean = raw.trim().replace(/\s+/g, ' ')
     if (!clean) continue
-    const key = clean.toLowerCase()
+    const key = norm(clean)
+    if (key === 'counter' || key === 'walk in customer') continue
     if (!seen.has(key)) {
       seen.add(key)
       merged.push({

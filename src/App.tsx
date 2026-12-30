@@ -338,6 +338,9 @@ export function App() {
   const [customTotal, setCustomTotal] = useState<number | null>(null)
   const [advancePaid, setAdvancePaid] = useState<number | null>(null)
   const [isUdhaar, setIsUdhaar] = useState(false)
+  const [isSplitPayment, setIsSplitPayment] = useState(false)
+  const [splitCash, setSplitCash] = useState<number>(0)
+  const [splitOnline, setSplitOnline] = useState<number>(0)
   const [customerPhone, setCustomerPhone] = useState('')
   const [billScrapItems, setBillScrapItems] = useState<ScrapLineItem[]>([])
   const [cashRefundSource, setCashRefundSource] = useState<MoneySource>('upar_galla')
@@ -1157,8 +1160,13 @@ export function App() {
               .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
             if (cloudList.length > 0) {
               setStaffRoster((prev) => {
+                const normName = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ')
                 const ids = new Set(cloudList.map((x) => x.id))
-                return [...cloudList, ...prev.filter((x) => !ids.has(x.id))].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+                const cloudNames = new Set(cloudList.map((x) => normName(x.name)))
+                return [
+                  ...cloudList,
+                  ...prev.filter((x) => !ids.has(x.id) && !cloudNames.has(normName(x.name))),
+                ].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
               })
             }
           },
@@ -1731,7 +1739,32 @@ export function App() {
   )
   void isDateLocked
 
-  // Keep valid salesman selected; lock strictly to assignedSalesman for staff
+  // Active salesmen for NEW bills/picker: strictly excludes Left staff, always includes 'Counter'
+  const activeBillingSalesmen = useMemo(() => {
+    const norm = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ')
+    const leftNames = new Set(
+      staffRoster.filter((s) => s.active === false).map((s) => norm(s.name)),
+    )
+    const seen = new Set<string>()
+    const list: string[] = []
+    const pushUnique = (raw: string) => {
+      const clean = raw.trim().replace(/\s+/g, ' ')
+      if (!clean) return
+      const key = norm(clean)
+      if (key === 'walk in customer' || key === 'counter') return
+      if (leftNames.has(key) || seen.has(key)) return
+      seen.add(key)
+      list.push(clean)
+    }
+    for (const s of settings.salesmen) pushUnique(s)
+    for (const m of staffRoster) {
+      if (m.active !== false && m.role === 'Salesman') pushUnique(m.name)
+    }
+    list.push('Counter')
+    return list
+  }, [settings.salesmen, staffRoster])
+
+  // Keep valid active salesman selected; lock strictly to assignedSalesman for staff
   useEffect(() => {
     if (cloudRole === 'staff' && assignedSalesman) {
       if (salesman !== assignedSalesman) {
@@ -1739,10 +1772,14 @@ export function App() {
       }
       return
     }
-    if (settings.salesmen.length > 0 && !settings.salesmen.includes(salesman)) {
-      setSalesman(settings.defaultSalesman || settings.salesmen[0])
+    if (activeBillingSalesmen.length > 0 && !activeBillingSalesmen.includes(salesman)) {
+      const preferred =
+        settings.defaultSalesman && activeBillingSalesmen.includes(settings.defaultSalesman)
+          ? settings.defaultSalesman
+          : activeBillingSalesmen[0]
+      setSalesman(preferred)
     }
-  }, [cloudRole, assignedSalesman, settings.salesmen, settings.defaultSalesman, salesman])
+  }, [cloudRole, assignedSalesman, activeBillingSalesmen, settings.defaultSalesman, salesman])
 
   // Live 1-bit monochrome logo dithering pipeline (high-res for bigger receipt logo)
   useEffect(() => {
@@ -2388,6 +2425,9 @@ export function App() {
     setCustomerName('')
     setCustomTotal(null)
     setAdvancePaid(null)
+    setIsSplitPayment(false)
+    setSplitCash(0)
+    setSplitOnline(0)
     showToast('Bill cleared.', 'info')
   }, [showToast])
 
@@ -2395,18 +2435,32 @@ export function App() {
   const handleHoldBill = useCallback(() => {
     if (cart.length === 0 && billScrapItems.length === 0) return
     const nextNum = heldBills.length + 1
+    const now = Date.now()
+    const splitBreakdown: PaymentEntry[] | undefined =
+      isSplitPayment && (splitCash > 0 || splitOnline > 0)
+        ? [
+            ...(splitCash > 0
+              ? [{ id: `held_c_${now}`, source: 'cash' as const, amount: Math.round(splitCash), at: now }]
+              : []),
+            ...(splitOnline > 0
+              ? [{ id: `held_o_${now}`, source: transferChannel, amount: Math.round(splitOnline), at: now }]
+              : []),
+          ]
+        : undefined
     const newHeld: HeldBill = {
       id: generateId('held'),
       ownerId: userRef.current?.uid,
       label: customerName.trim() || `Held Bill #${nextNum}`,
       customerName: customerName.trim(),
       items: cart.map((i) => ({ ...i })),
-      paymentMethod,
-      transferChannel: paymentMethod === 'Transfer' ? transferChannel : undefined,
+      paymentMethod: isSplitPayment ? (splitOnline > splitCash ? 'Transfer' : 'Cash') : paymentMethod,
+      transferChannel:
+        isSplitPayment || paymentMethod === 'Transfer' ? transferChannel : undefined,
       salesman,
       customTotal,
       advancePaid,
-      heldAt: Date.now(),
+      paymentBreakdown: splitBreakdown,
+      heldAt: now,
     }
     setHeldBills((prev) => [newHeld, ...prev])
     if (userRef.current && isCloudMember) {
@@ -2416,26 +2470,43 @@ export function App() {
     setCustomerName('')
     setCustomTotal(null)
     setAdvancePaid(null)
+    setIsSplitPayment(false)
+    setSplitCash(0)
+    setSplitOnline(0)
     showToast(`Bill parked in Held Bills (${newHeld.label})`, 'success')
-  }, [cart, billScrapItems.length, heldBills.length, customerName, paymentMethod, transferChannel, salesman, customTotal, advancePaid, isCloudMember, showToast])
+  }, [cart, billScrapItems.length, heldBills.length, customerName, paymentMethod, transferChannel, isSplitPayment, splitCash, splitOnline, salesman, customTotal, advancePaid, isCloudMember, showToast])
 
   const handleResumeHeldBill = useCallback(
     (bill: HeldBill) => {
       setHeldBills((prev) => {
         const withoutTarget = prev.filter((b) => b.id !== bill.id)
         if (cart.length > 0) {
+          const now = Date.now()
+          const splitBreakdown: PaymentEntry[] | undefined =
+            isSplitPayment && (splitCash > 0 || splitOnline > 0)
+              ? [
+                  ...(splitCash > 0
+                    ? [{ id: `held_c_${now}`, source: 'cash' as const, amount: Math.round(splitCash), at: now }]
+                    : []),
+                  ...(splitOnline > 0
+                    ? [{ id: `held_o_${now}`, source: transferChannel, amount: Math.round(splitOnline), at: now }]
+                    : []),
+                ]
+              : undefined
           const autoParked: HeldBill = {
             id: generateId('held'),
             ownerId: userRef.current?.uid,
             label: customerName.trim() || `Held Bill #${withoutTarget.length + 1}`,
             customerName: customerName.trim(),
             items: cart.map((i) => ({ ...i })),
-            paymentMethod,
-            transferChannel: paymentMethod === 'Transfer' ? transferChannel : undefined,
+            paymentMethod: isSplitPayment ? (splitOnline > splitCash ? 'Transfer' : 'Cash') : paymentMethod,
+            transferChannel:
+              isSplitPayment || paymentMethod === 'Transfer' ? transferChannel : undefined,
             salesman,
             customTotal,
             advancePaid,
-            heldAt: Date.now(),
+            paymentBreakdown: splitBreakdown,
+            heldAt: now,
           }
           if (userRef.current && isCloudMember) {
             void upsertCloudHeldBill(autoParked, userRef.current.uid).catch(() => {})
@@ -2451,6 +2522,31 @@ export function App() {
       setCustomerName(bill.customerName || '')
       setPaymentMethod(bill.paymentMethod || 'Cash')
       setTransferChannel(bill.transferChannel || 'bank')
+      if (bill.paymentBreakdown && bill.paymentBreakdown.length > 0) {
+        const cashSum = bill.paymentBreakdown
+          .filter((p) => p.source === 'cash')
+          .reduce((s, p) => s + p.amount, 0)
+        const onlineEntry = bill.paymentBreakdown.find((p) => p.source !== 'cash')
+        const onlineSum = bill.paymentBreakdown
+          .filter((p) => p.source !== 'cash')
+          .reduce((s, p) => s + p.amount, 0)
+        if (cashSum > 0 && onlineSum > 0) {
+          setIsSplitPayment(true)
+          setSplitCash(cashSum)
+          setSplitOnline(onlineSum)
+          if (onlineEntry && onlineEntry.source !== 'cash') {
+            setTransferChannel(onlineEntry.source)
+          }
+        } else {
+          setIsSplitPayment(false)
+          setSplitCash(0)
+          setSplitOnline(0)
+        }
+      } else {
+        setIsSplitPayment(false)
+        setSplitCash(0)
+        setSplitOnline(0)
+      }
       setSalesman(bill.salesman || settings.defaultSalesman)
       setCustomTotal(bill.customTotal ?? null)
       setAdvancePaid(bill.advancePaid ?? null)
@@ -2461,7 +2557,7 @@ export function App() {
         'success',
       )
     },
-    [cart, customerName, paymentMethod, transferChannel, salesman, customTotal, advancePaid, settings.defaultSalesman, isCloudMember, showToast],
+    [cart, customerName, paymentMethod, transferChannel, isSplitPayment, splitCash, splitOnline, salesman, customTotal, advancePaid, settings.defaultSalesman, isCloudMember, showToast],
   )
 
   const handleCopyBillToRegister = useCallback(
@@ -2570,12 +2666,32 @@ export function App() {
         advancePaid !== null && advancePaid > 0
           ? Math.min(netAfterScrap, Math.max(0, Math.round(advancePaid)))
           : 0
-      const rem = isUdhaar
-        ? Math.max(0, netAfterScrap - adv)
-        : adv > 0
+      const rawSplitCash = Math.max(0, Math.round(splitCash))
+      const rawSplitOnline = Math.max(0, Math.round(splitOnline))
+      const useSplit = isSplitPayment && !isUdhaar && (rawSplitCash > 0 || rawSplitOnline > 0)
+      const splitEnteredTotal = rawSplitCash + rawSplitOnline
+
+      // For split payments: clamp digital & cash so overpaid change is NEVER booked as shop revenue
+      const effectiveSplitOnline = useSplit ? Math.min(netAfterScrap, rawSplitOnline) : 0
+      const effectiveSplitCash = useSplit
+        ? Math.min(Math.max(0, netAfterScrap - effectiveSplitOnline), rawSplitCash)
+        : 0
+
+      const rem = useSplit
+        ? Math.max(0, netAfterScrap - (effectiveSplitCash + effectiveSplitOnline))
+        : isUdhaar
           ? Math.max(0, netAfterScrap - adv)
-          : 0
-      const paidAmount = isUdhaar ? adv : adv > 0 ? adv : netAfterScrap
+          : adv > 0
+            ? Math.max(0, netAfterScrap - adv)
+            : 0
+      const paidAmount = useSplit
+        ? effectiveSplitCash + effectiveSplitOnline
+        : isUdhaar
+          ? adv
+          : adv > 0
+            ? adv
+            : netAfterScrap
+      const effectiveAdv = useSplit && rem > 0 ? paidAmount : adv
 
       // True profit calculation across catalog & outside items
       let grossProfit = 0
@@ -2590,9 +2706,43 @@ export function App() {
 
       const now = Date.now()
       const receiptId = generateId('rcp')
-      const activeTransferChannel = paymentMethod === 'Transfer' ? transferChannel : undefined
-      const autoBreakdown: PaymentEntry[] | undefined =
-        activeTransferChannel && paidAmount > 0
+      const finalPaymentMethod: PaymentMethod = useSplit
+        ? effectiveSplitOnline > effectiveSplitCash
+          ? 'Transfer'
+          : 'Cash'
+        : paymentMethod
+      const activeTransferChannel =
+        useSplit && effectiveSplitOnline > 0
+          ? transferChannel
+          : !useSplit && finalPaymentMethod === 'Transfer'
+            ? transferChannel
+            : undefined
+      const autoBreakdown: PaymentEntry[] | undefined = useSplit
+        ? [
+            ...(effectiveSplitCash > 0
+              ? [
+                  {
+                    id: `${receiptId}_cash`,
+                    source: 'cash' as const,
+                    amount: effectiveSplitCash,
+                    at: now,
+                    note: rem > 0 ? 'Split (Cash)' : undefined,
+                  },
+                ]
+              : []),
+            ...(effectiveSplitOnline > 0
+              ? [
+                  {
+                    id: `${receiptId}_tr`,
+                    source: transferChannel,
+                    amount: effectiveSplitOnline,
+                    at: now,
+                    note: rem > 0 ? 'Split (Online)' : undefined,
+                  },
+                ]
+              : []),
+          ]
+        : activeTransferChannel && paidAmount > 0
           ? [
               {
                 id: `${receiptId}_tr`,
@@ -2613,6 +2763,9 @@ export function App() {
       const phoneNote = overrides?.customerPhone?.trim() || customerPhone.trim()
       const noteParts: string[] = []
       if (isUdhaar && rem > 0) noteParts.push('Udhaar')
+      if (useSplit && splitEnteredTotal > 0 && rawSplitCash > 0 && rawSplitOnline > 0) {
+        noteParts.push('Split')
+      }
       if (phoneNote) noteParts.push(`Ph: ${phoneNote}`)
 
       return {
@@ -2622,9 +2775,9 @@ export function App() {
         createdByUid: userRef.current?.uid,
         customerName: finalCustomerName || undefined,
         salesman: finalSalesman,
-        paymentMethod,
+        paymentMethod: finalPaymentMethod,
         transferChannel: activeTransferChannel,
-        paymentBreakdown: autoBreakdown,
+        paymentBreakdown: autoBreakdown && autoBreakdown.length > 0 ? autoBreakdown : undefined,
         items: cart.map((i) => ({
           ...i,
           warranty: i.showWarranty && i.warranty?.trim() ? i.warranty.trim() : undefined,
@@ -2638,7 +2791,7 @@ export function App() {
         cashRefundToCustomer: cashRefundToCustomer > 0 ? cashRefundToCustomer : undefined,
         cashRefundSource: cashRefundToCustomer > 0 ? cashRefundSource : undefined,
         paidAmount,
-        advancePaid: adv > 0 ? adv : undefined,
+        advancePaid: effectiveAdv > 0 ? effectiveAdv : undefined,
         remainingBalance: rem > 0 ? rem : undefined,
         note: noteParts.length > 0 ? noteParts.join(' • ') : undefined,
         profit,
@@ -2655,6 +2808,9 @@ export function App() {
       cashRefundSource,
       advancePaid,
       isUdhaar,
+      isSplitPayment,
+      splitCash,
+      splitOnline,
       nextInvoiceNumber,
       customerName,
       customerPhone,
@@ -2875,6 +3031,9 @@ export function App() {
         setCustomTotal(null)
         setAdvancePaid(null)
         setIsUdhaar(false)
+        setIsSplitPayment(false)
+        setSplitCash(0)
+        setSplitOnline(0)
         setBillScrapItems([])
         setCashRefundSource('upar_galla')
       }
@@ -3839,12 +3998,29 @@ export function App() {
           showToast(`Staff sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
         })
       }
-      if (isOwner && safeMember.role === 'Salesman' && safeMember.active) {
-        setSettings((prev) =>
-          prev.salesmen.some((s) => s.toLowerCase() === safeMember.name.toLowerCase())
-            ? prev
-            : { ...prev, salesmen: [...prev.salesmen, safeMember.name] },
-        )
+      if (isOwner && safeMember.role === 'Salesman') {
+        const normKey = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ')
+        const memberKey = normKey(safeMember.name)
+        setSettings((prev) => {
+          let nextSalesmen = prev.salesmen
+          let nextDefault = prev.defaultSalesman
+          if (safeMember.active) {
+            if (prev.salesmen.some((s) => normKey(s) === memberKey)) return prev
+            nextSalesmen = [...prev.salesmen, safeMember.name]
+          } else {
+            if (!prev.salesmen.some((s) => normKey(s) === memberKey)) return prev
+            nextSalesmen = prev.salesmen.filter((s) => normKey(s) !== memberKey)
+            if (normKey(prev.defaultSalesman || '') === memberKey) {
+              nextDefault = nextSalesmen[0] || 'Counter'
+            }
+          }
+          const next = { ...prev, salesmen: nextSalesmen, defaultSalesman: nextDefault }
+          void saveSettings(next)
+          if (userRef.current) {
+            void saveCloudShopConfig(next).catch(() => {})
+          }
+          return next
+        })
       }
       logActivity(
         'Staff Update',
@@ -5553,6 +5729,10 @@ export function App() {
             paymentMethod={paymentMethod}
             transferChannel={transferChannel}
             isUdhaar={isUdhaar}
+            isSplitPayment={isSplitPayment}
+            splitCash={splitCash}
+            splitOnline={splitOnline}
+            activeSalesmen={activeBillingSalesmen}
             salesman={salesman}
             customTotal={customTotal}
             advancePaid={advancePaid}
@@ -5580,6 +5760,9 @@ export function App() {
             onClearCart={() => {
               handleClearCart()
               setIsUdhaar(false)
+              setIsSplitPayment(false)
+              setSplitCash(0)
+              setSplitOnline(0)
               setCustomerPhone('')
               setBillScrapItems([])
               setCashRefundSource('upar_galla')
@@ -5589,6 +5772,9 @@ export function App() {
             onChangePaymentMethod={setPaymentMethod}
             onChangeTransferChannel={setTransferChannel}
             onChangeIsUdhaar={setIsUdhaar}
+            onChangeIsSplitPayment={setIsSplitPayment}
+            onChangeSplitCash={setSplitCash}
+            onChangeSplitOnline={setSplitOnline}
             onChangeSalesman={setSalesman}
             onChangeCustomTotal={setCustomTotal}
             onChangeAdvancePaid={setAdvancePaid}

@@ -86,6 +86,10 @@ interface RegisterTabProps {
   paymentMethod: PaymentMethod
   transferChannel?: AccountChannel
   isUdhaar?: boolean
+  isSplitPayment?: boolean
+  splitCash?: number
+  splitOnline?: number
+  activeSalesmen?: string[]
   salesman: string
   customTotal: number | null
   advancePaid?: number | null
@@ -132,6 +136,9 @@ interface RegisterTabProps {
   onChangePaymentMethod: (method: PaymentMethod) => void
   onChangeTransferChannel?: (channel: AccountChannel) => void
   onChangeIsUdhaar?: (val: boolean) => void
+  onChangeIsSplitPayment?: (val: boolean) => void
+  onChangeSplitCash?: (amount: number) => void
+  onChangeSplitOnline?: (amount: number) => void
   onChangeSalesman: (name: string) => void
   onChangeCustomTotal: (total: number | null) => void
   onChangeAdvancePaid?: (amount: number | null) => void
@@ -149,7 +156,8 @@ interface RegisterTabProps {
   onShareReceipt: (receiptNode: HTMLElement | null) => void
 }
 
-const PAYMENT_OPTIONS: PaymentMethod[] = ['Cash', 'Card', 'Transfer']
+type PaymentUiOption = 'Cash' | 'Split' | 'Transfer'
+const PAYMENT_UI_OPTIONS: PaymentUiOption[] = ['Cash', 'Split', 'Transfer']
 
 export function RegisterTab({
   catalog,
@@ -159,6 +167,10 @@ export function RegisterTab({
   paymentMethod,
   transferChannel = 'bank',
   isUdhaar = false,
+  isSplitPayment = false,
+  splitCash = 0,
+  splitOnline = 0,
+  activeSalesmen,
   salesman,
   customTotal,
   advancePaid = null,
@@ -189,6 +201,9 @@ export function RegisterTab({
   onChangePaymentMethod,
   onChangeTransferChannel,
   onChangeIsUdhaar,
+  onChangeIsSplitPayment,
+  onChangeSplitCash,
+  onChangeSplitOnline,
   onChangeSalesman,
   onChangeCustomTotal,
   onChangeAdvancePaid,
@@ -203,6 +218,10 @@ export function RegisterTab({
   onShareReceipt,
 }: RegisterTabProps) {
   const [search, setSearch] = useState('')
+  const billingSalesmen = useMemo(() => {
+    const base = activeSalesmen && activeSalesmen.length > 0 ? activeSalesmen : settings.salesmen
+    return base.length > 0 ? base : ['Counter']
+  }, [activeSalesmen, settings.salesmen])
   const [selectedCategory, setSelectedCategory] = useState('All')
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [bulkOpen, setBulkOpen] = useState(false)
@@ -387,21 +406,79 @@ export function RegisterTab({
     advancePaid !== null && advancePaid > 0
       ? Math.min(netAfterScrap, Math.max(0, Math.round(advancePaid)))
       : 0
-  const remainingBalance = isUdhaar
-    ? Math.max(0, netAfterScrap - clampedAdvance)
-    : clampedAdvance > 0
-      ? Math.max(0, netAfterScrap - clampedAdvance)
-      : 0
 
-  const liveReceipt: Receipt = useMemo(
-    () => ({
+  const rawSplitCash = Math.max(0, Math.round(splitCash))
+  const rawSplitOnline = Math.max(0, Math.round(splitOnline))
+  const useSplit = isSplitPayment && !isUdhaar && (rawSplitCash > 0 || rawSplitOnline > 0)
+  const effectiveSplitOnline = useSplit ? Math.min(netAfterScrap, rawSplitOnline) : 0
+  const effectiveSplitCash = useSplit
+    ? Math.min(Math.max(0, netAfterScrap - effectiveSplitOnline), rawSplitCash)
+    : 0
+  const splitEnteredTotal = rawSplitCash + rawSplitOnline
+
+  const remainingBalance = useSplit
+    ? Math.max(0, netAfterScrap - (effectiveSplitCash + effectiveSplitOnline))
+    : isUdhaar
+      ? Math.max(0, netAfterScrap - clampedAdvance)
+      : clampedAdvance > 0
+        ? Math.max(0, netAfterScrap - clampedAdvance)
+        : 0
+
+  const cashReceivedVal = paidInput.trim() ? Math.round(sanitizeNumberInput(paidInput)) : 0
+  const changeToReturn = isUdhaar
+    ? 0
+    : useSplit
+      ? Math.max(
+          0,
+          rawSplitCash > Math.max(0, netAfterScrap - effectiveSplitOnline)
+            ? rawSplitCash - Math.max(0, netAfterScrap - effectiveSplitOnline)
+            : cashReceivedVal > effectiveSplitCash && effectiveSplitCash > 0
+              ? cashReceivedVal - effectiveSplitCash
+              : 0,
+        )
+      : cashReceivedVal > netAfterScrap && netAfterScrap > 0
+        ? cashReceivedVal - netAfterScrap
+        : 0
+
+  const liveReceipt: Receipt = useMemo(() => {
+    const now = Date.now()
+    const liveBreakdown = useSplit
+      ? [
+          ...(effectiveSplitCash > 0
+            ? [{ id: 'prev_cash', source: 'cash' as const, amount: effectiveSplitCash, at: now }]
+            : []),
+          ...(effectiveSplitOnline > 0
+            ? [{ id: 'prev_on', source: transferChannel, amount: effectiveSplitOnline, at: now }]
+            : []),
+        ]
+      : !isUdhaar && paymentMethod === 'Transfer' && netAfterScrap > 0
+        ? [
+            {
+              id: 'prev_tr',
+              source: transferChannel,
+              amount: clampedAdvance > 0 ? clampedAdvance : netAfterScrap,
+              at: now,
+            },
+          ]
+        : undefined
+    return {
       id: 'live-preview',
       invoiceNumber,
-      createdAt: Date.now(),
+      createdAt: now,
       customerName: customerName.trim() || undefined,
-      salesman: salesman || settings.salesmen[0] || 'Staff',
-      paymentMethod,
-      transferChannel: paymentMethod === 'Transfer' ? transferChannel : undefined,
+      salesman: salesman || billingSalesmen[0] || 'Staff',
+      paymentMethod: useSplit
+        ? effectiveSplitOnline > effectiveSplitCash
+          ? 'Transfer'
+          : 'Cash'
+        : paymentMethod,
+      transferChannel:
+        useSplit && effectiveSplitOnline > 0
+          ? transferChannel
+          : !useSplit && paymentMethod === 'Transfer'
+            ? transferChannel
+            : undefined,
+      paymentBreakdown: liveBreakdown && liveBreakdown.length > 0 ? liveBreakdown : undefined,
       items: cart,
       subtotal: receiptSubtotal,
       discount,
@@ -410,35 +487,48 @@ export function RegisterTab({
       scrapCredit: scrapCredit > 0 ? scrapCredit : undefined,
       cashRefundToCustomer: cashRefundToCustomer > 0 ? cashRefundToCustomer : undefined,
       cashRefundSource: cashRefundToCustomer > 0 ? cashRefundSource : undefined,
-      paidAmount: isUdhaar ? clampedAdvance : clampedAdvance > 0 ? clampedAdvance : netAfterScrap,
-      advancePaid: clampedAdvance > 0 ? clampedAdvance : undefined,
+      paidAmount: useSplit
+        ? effectiveSplitCash + effectiveSplitOnline
+        : isUdhaar
+          ? clampedAdvance
+          : clampedAdvance > 0
+            ? clampedAdvance
+            : netAfterScrap,
+      advancePaid:
+        useSplit && remainingBalance > 0
+          ? effectiveSplitCash + effectiveSplitOnline
+          : clampedAdvance > 0
+            ? clampedAdvance
+            : undefined,
       remainingBalance: remainingBalance > 0 ? remainingBalance : undefined,
       note: isUdhaar && remainingBalance > 0 ? 'Udhaar' : undefined,
       status: 'Saved',
       paperWidthMm: settings.paper.widthMm,
       marginMm: settings.paper.marginMm,
-    }),
-    [
-      invoiceNumber,
-      customerName,
-      salesman,
-      paymentMethod,
-      transferChannel,
-      cart,
-      receiptSubtotal,
-      discount,
-      effectiveTotal,
-      billScrapItems,
-      scrapCredit,
-      cashRefundToCustomer,
-      cashRefundSource,
-      isUdhaar,
-      clampedAdvance,
-      netAfterScrap,
-      remainingBalance,
-      settings,
-    ],
-  )
+    }
+  }, [
+    invoiceNumber,
+    customerName,
+    salesman,
+    paymentMethod,
+    transferChannel,
+    useSplit,
+    effectiveSplitCash,
+    effectiveSplitOnline,
+    cart,
+    receiptSubtotal,
+    discount,
+    effectiveTotal,
+    billScrapItems,
+    scrapCredit,
+    cashRefundToCustomer,
+    cashRefundSource,
+    isUdhaar,
+    clampedAdvance,
+    netAfterScrap,
+    remainingBalance,
+    settings,
+  ])
 
   const activeReceiptNode = () =>
     drawerOpen ? mobileReceiptRef.current : desktopReceiptRef.current
@@ -779,21 +869,30 @@ export function RegisterTab({
               </div>
             </div>
 
-            {/* Payment Pills: Cash | Card | Transfer | Udhaar */}
+            {/* Payment Pills: Cash | Split | Transfer | Udhaar */}
             <div className="grid grid-cols-4 gap-1.5">
-              {PAYMENT_OPTIONS.map((id) => {
-                const active = !isUdhaar && paymentMethod === id
+              {PAYMENT_UI_OPTIONS.map((id) => {
+                const active =
+                  !isUdhaar && (id === 'Split' ? isSplitPayment : !isSplitPayment && paymentMethod === id)
                 return (
                   <button
                     key={id}
                     type="button"
                     onClick={() => {
                       onChangeIsUdhaar?.(false)
-                      onChangePaymentMethod(id)
+                      if (id === 'Split') {
+                        onChangeIsSplitPayment?.(true)
+                        onChangePaymentMethod('Cash')
+                      } else {
+                        onChangeIsSplitPayment?.(false)
+                        onChangePaymentMethod(id)
+                      }
                     }}
                     className={`h-10 rounded-xl text-xs font-bold transition active:scale-[0.97] ${
                       active
-                        ? 'bg-[#FBEAD6] text-[#1C211E] shadow-2xs ring-1 ring-[#ECCDA5]'
+                        ? id === 'Split'
+                          ? 'bg-violet-600 text-white shadow-2xs ring-1 ring-violet-700'
+                          : 'bg-[#FBEAD6] text-[#1C211E] shadow-2xs ring-1 ring-[#ECCDA5]'
                         : 'border border-[#DDD9CF] bg-white/80 text-[#5A625D] hover:bg-white'
                     }`}
                   >
@@ -804,6 +903,7 @@ export function RegisterTab({
               <button
                 type="button"
                 onClick={() => {
+                  onChangeIsSplitPayment?.(false)
                   onChangeIsUdhaar?.(true)
                   onChangePaymentMethod('Cash')
                 }}
@@ -817,7 +917,107 @@ export function RegisterTab({
               </button>
             </div>
 
-            {!isUdhaar && paymentMethod === 'Transfer' && (
+            {!isUdhaar && isSplitPayment && (
+              <div className="space-y-2 rounded-xl border border-violet-200 bg-violet-50/75 p-2.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-0.5 block text-[10px] font-bold uppercase text-violet-800">
+                      Cash (Rs.)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={splitCash > 0 ? formatAmountPlain(splitCash) : ''}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/[^\d]/g, '')
+                        const c = digits ? Math.max(0, Math.round(Number(digits))) : 0
+                        onChangeSplitCash?.(c)
+                        if (netAfterScrap > 0 && c <= netAfterScrap) {
+                          onChangeSplitOnline?.(Math.max(0, netAfterScrap - c))
+                        } else if (c > netAfterScrap) {
+                          onChangeSplitOnline?.(0)
+                        }
+                      }}
+                      placeholder="0"
+                      className="tabular-nums h-9 w-full rounded-lg border border-violet-300 bg-white px-2.5 text-sm font-extrabold text-slate-900 focus:border-violet-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10px] font-bold uppercase text-violet-800">
+                      {transferChannel === 'jazzcash'
+                        ? 'JazzCash'
+                        : transferChannel === 'easypaisa'
+                          ? 'EasyPaisa'
+                          : 'Meezan Bank'}{' '}
+                      (Rs.)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={splitOnline > 0 ? formatAmountPlain(splitOnline) : ''}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/[^\d]/g, '')
+                        const o = digits ? Math.max(0, Math.round(Number(digits))) : 0
+                        onChangeSplitOnline?.(o)
+                      }}
+                      placeholder="0"
+                      className="tabular-nums h-9 w-full rounded-lg border border-violet-300 bg-white px-2.5 text-sm font-extrabold text-slate-900 focus:border-violet-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {ACCOUNT_CHANNELS.map((ch) => {
+                    const selected = transferChannel === ch.id
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => onChangeTransferChannel?.(ch.id)}
+                        className={`h-8 rounded-lg text-[10.5px] font-extrabold transition ${
+                          selected
+                            ? ch.id === 'jazzcash'
+                              ? 'bg-rose-600 text-white'
+                              : ch.id === 'easypaisa'
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-sky-600 text-white'
+                            : 'bg-white text-slate-700 ring-1 ring-slate-200'
+                        }`}
+                      >
+                        {ch.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                {netAfterScrap > 0 && splitEnteredTotal > 0 && (
+                  <div
+                    className={`flex items-center justify-between rounded-lg px-2 py-1 text-[11px] font-extrabold ${
+                      remainingBalance > 0
+                        ? 'bg-rose-100 text-rose-800'
+                        : changeToReturn > 0
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    <span>
+                      {remainingBalance > 0
+                        ? 'Baqi / Credit'
+                        : changeToReturn > 0
+                          ? 'Baki Wapis (Change)'
+                          : 'Split Match ✓'}
+                    </span>
+                    <span className="tabular-nums">
+                      {remainingBalance > 0
+                        ? formatRs(remainingBalance)
+                        : changeToReturn > 0
+                          ? formatRs(changeToReturn)
+                          : formatRs(netAfterScrap)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!isUdhaar && !isSplitPayment && paymentMethod === 'Transfer' && (
               <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-sky-200 bg-sky-50/80 p-1.5">
                 {ACCOUNT_CHANNELS.map((ch) => {
                   const selected = transferChannel === ch.id
@@ -931,7 +1131,7 @@ export function RegisterTab({
               <div className="space-y-2">
                 <div className="text-xs font-semibold text-[#4C5550]">Salesman (optional)</div>
                 <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5">
-                  {settings.salesmen.map((name) => {
+                  {billingSalesmen.map((name) => {
                     const active = salesman === name
                     return (
                       <button
@@ -1104,11 +1304,11 @@ export function RegisterTab({
                 </div>
               )}
 
-              {paidInput.trim() && Number(paidInput) > netAfterScrap && !isUdhaar && (
-                <div className="mt-2 flex items-center justify-between text-xs font-bold text-[#146356]">
-                  <span>Change to Return</span>
-                  <span className="tabular-nums">
-                    {formatRs(Number(paidInput) - netAfterScrap)}
+              {changeToReturn > 0 && (
+                <div className="mt-2 flex items-center justify-between rounded-xl bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-800 ring-1 ring-emerald-200">
+                  <span>Baki Wapis (Change)</span>
+                  <span className="tabular-nums text-sm font-black">
+                    {formatRs(changeToReturn)}
                   </span>
                 </div>
               )}
@@ -1738,7 +1938,7 @@ export function RegisterTab({
                 aria-label="Salesman"
                 className="h-8 rounded-lg border border-[#D4D1C7] bg-[#F6F4EE]/80 px-2.5 text-xs font-bold text-[#1C211E] focus:border-[#146356] focus:bg-white focus:outline-none"
               >
-                {settings.salesmen.map((s) => (
+                {billingSalesmen.map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -1747,23 +1947,32 @@ export function RegisterTab({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
             <span className="mr-1 text-[10.5px] font-bold uppercase tracking-wider text-[#6A736E]">
               Payment:
             </span>
-            {PAYMENT_OPTIONS.map((id) => {
-              const active = !isUdhaar && paymentMethod === id
+            {PAYMENT_UI_OPTIONS.map((id) => {
+              const active =
+                !isUdhaar && (id === 'Split' ? isSplitPayment : !isSplitPayment && paymentMethod === id)
               return (
                 <button
                   key={id}
                   type="button"
                   onClick={() => {
                     onChangeIsUdhaar?.(false)
-                    onChangePaymentMethod(id)
+                    if (id === 'Split') {
+                      onChangeIsSplitPayment?.(true)
+                      onChangePaymentMethod('Cash')
+                    } else {
+                      onChangeIsSplitPayment?.(false)
+                      onChangePaymentMethod(id)
+                    }
                   }}
                   className={`h-8 rounded-lg px-3 text-xs font-bold transition ${
                     active
-                      ? 'bg-[#146356] text-white shadow-2xs'
+                      ? id === 'Split'
+                        ? 'bg-violet-600 text-white shadow-2xs'
+                        : 'bg-[#146356] text-white shadow-2xs'
                       : 'border border-[#D4D1C7] bg-[#F6F4EE]/60 text-[#4C5550] hover:bg-white'
                   }`}
                 >
@@ -1774,6 +1983,7 @@ export function RegisterTab({
             <button
               type="button"
               onClick={() => {
+                onChangeIsSplitPayment?.(false)
                 onChangeIsUdhaar?.(true)
                 onChangePaymentMethod('Cash')
               }}
@@ -1785,7 +1995,7 @@ export function RegisterTab({
             >
               Udhaar
             </button>
-            {!isUdhaar && paymentMethod === 'Transfer' && (
+            {!isUdhaar && !isSplitPayment && paymentMethod === 'Transfer' && (
               <div className="ml-1 flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50/90 p-0.5">
                 {ACCOUNT_CHANNELS.map((ch) => {
                   const selected = transferChannel === ch.id
@@ -1812,6 +2022,93 @@ export function RegisterTab({
             )}
           </div>
         </div>
+        {!isUdhaar && isSplitPayment && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50/80 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10.5px] font-extrabold uppercase text-violet-900">Cash:</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={splitCash > 0 ? formatAmountPlain(splitCash) : ''}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/[^\d]/g, '')
+                    const c = digits ? Math.max(0, Math.round(Number(digits))) : 0
+                    onChangeSplitCash?.(c)
+                    if (netAfterScrap > 0 && c <= netAfterScrap) {
+                      onChangeSplitOnline?.(Math.max(0, netAfterScrap - c))
+                    } else if (c > netAfterScrap) {
+                      onChangeSplitOnline?.(0)
+                    }
+                  }}
+                  placeholder="0"
+                  className="tabular-nums h-8 w-24 rounded-lg border border-violet-300 bg-white px-2 text-xs font-extrabold text-slate-900 focus:border-violet-600 focus:outline-none"
+                />
+              </div>
+              <span className="text-xs font-black text-violet-400">+</span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10.5px] font-extrabold uppercase text-violet-900">
+                  {transferChannel === 'jazzcash'
+                    ? 'JazzCash'
+                    : transferChannel === 'easypaisa'
+                      ? 'EasyPaisa'
+                      : 'Meezan'}
+                  :
+                </span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={splitOnline > 0 ? formatAmountPlain(splitOnline) : ''}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/[^\d]/g, '')
+                    const o = digits ? Math.max(0, Math.round(Number(digits))) : 0
+                    onChangeSplitOnline?.(o)
+                  }}
+                  placeholder="0"
+                  className="tabular-nums h-8 w-24 rounded-lg border border-violet-300 bg-white px-2 text-xs font-extrabold text-slate-900 focus:border-violet-600 focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center gap-1 rounded-lg border border-violet-200 bg-white p-0.5">
+                {ACCOUNT_CHANNELS.map((ch) => {
+                  const selected = transferChannel === ch.id
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => onChangeTransferChannel?.(ch.id)}
+                      className={`h-6 rounded-md px-2 text-[10px] font-extrabold transition ${
+                        selected
+                          ? ch.id === 'jazzcash'
+                            ? 'bg-rose-600 text-white'
+                            : ch.id === 'easypaisa'
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-sky-600 text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {ch.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+            {netAfterScrap > 0 && splitEnteredTotal > 0 && (
+              <span
+                className={`tabular-nums rounded-lg px-2.5 py-1 text-[11px] font-extrabold ${
+                  remainingBalance > 0
+                    ? 'bg-rose-100 text-rose-800'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {remainingBalance > 0
+                  ? `Baqi / Credit: ${formatRs(remainingBalance)}`
+                  : changeToReturn > 0
+                    ? `Baki Wapis: ${formatRs(changeToReturn)}`
+                    : `✓ Match (${formatRs(netAfterScrap)})`}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Hero Full-Width Bill Items Table */}
@@ -2220,13 +2517,28 @@ export function RegisterTab({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <button
+              type="button"
+              disabled={cart.length === 0 && billScrapItems.length === 0}
+              onClick={() => {
+                onHoldBill()
+                setPaidInput('')
+                setEditingNameId(null)
+                setExpandedWarrantyId(null)
+                setPanelTab('bill')
+              }}
+              className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[#ECCDA5] bg-[#FAF3E8] px-2.5 text-[11px] font-extrabold text-[#8E5615] transition hover:bg-[#FBEAD6] disabled:opacity-50"
+            >
+              <PauseCircle className="h-3.5 w-3.5" />
+              Hold
+            </button>
             {billScrapItems.length > 0 ? (
-              <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#B8D2C8] bg-[#E2EFEA]/70 px-2.5 py-1.5">
-                <div className="min-w-0 truncate text-[11px] font-bold text-[#146356]">
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-[#B8D2C8] bg-[#E2EFEA]/70 px-2.5 py-1">
+                <div className="min-w-0 truncate text-[10.5px] font-bold text-[#146356]">
                   Scrap: {billScrapItems.map((s) => `${s.categoryName} ${s.weightKg}kg`).join(', ')} (-{formatRs(scrapCredit)})
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-1.5">
                   {cashRefundToCustomer > 0 && onChangeCashRefundSource && (
                     <select
                       value={cashRefundSource}
@@ -2243,7 +2555,7 @@ export function RegisterTab({
                   <button
                     type="button"
                     onClick={() => setScrapModalMode('exchange')}
-                    className="text-[11px] font-bold text-[#146356] underline"
+                    className="text-[10.5px] font-bold text-[#146356] underline"
                   >
                     Edit
                   </button>
@@ -2256,18 +2568,11 @@ export function RegisterTab({
                   </button>
                 </div>
               </div>
-            ) : paidInput.trim() && sanitizeNumberInput(paidInput) > netAfterScrap && !isUdhaar ? (
-              <div className="flex w-full items-center justify-between rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-800">
-                <span>Wapis Change:</span>
-                <span className="tabular-nums">
-                  {formatRs(Math.round(sanitizeNumberInput(paidInput)) - netAfterScrap)}
-                </span>
-              </div>
             ) : (
-              <div className="text-[10.5px] font-medium text-[#6A736E]">
-                Fast keys: <span className="font-bold text-[#146356]">Tab</span> (Price ↑↓/Enter →
-                Next) • <span className="font-bold text-[#146356]">Esc</span> (Search) •{' '}
-                <span className="font-bold text-[#146356]">F9</span> (Cash → Print)
+              <div className="min-w-0 truncate text-[10px] font-medium text-[#6A736E]">
+                <span className="font-bold text-[#146356]">Tab</span> Price •{' '}
+                <span className="font-bold text-[#146356]">Esc</span> Search •{' '}
+                <span className="font-bold text-[#146356]">F9</span> Cash → Print
               </div>
             )}
           </div>
@@ -2475,21 +2780,28 @@ export function RegisterTab({
               <Share2 className="h-3.5 w-3.5" />
               Share
             </button>
-            <button
-              type="button"
-              disabled={cart.length === 0 && billScrapItems.length === 0}
-              onClick={() => {
-                onHoldBill()
-                setPaidInput('')
-                setEditingNameId(null)
-                setExpandedWarrantyId(null)
-                setPanelTab('bill')
-              }}
-              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#ECCDA5] bg-[#FAF3E8] text-xs font-extrabold text-[#8E5615] transition hover:bg-[#FBEAD6] disabled:opacity-50"
+            <div
+              className={`flex h-10 flex-col items-center justify-center rounded-xl border px-2 text-center transition ${
+                changeToReturn > 0
+                  ? 'border-emerald-400 bg-emerald-600 text-white shadow-xs'
+                  : 'border-[#D4D1C7] bg-[#F6F4EE]/80 text-[#5A625D]'
+              }`}
             >
-              <PauseCircle className="h-3.5 w-3.5" />
-              Hold
-            </button>
+              <span
+                className={`text-[9px] font-bold uppercase leading-none ${
+                  changeToReturn > 0 ? 'text-emerald-100' : 'text-[#6A736E]'
+                }`}
+              >
+                Baki (Wapis)
+              </span>
+              <span
+                className={`tabular-nums mt-0.5 text-xs font-black leading-none ${
+                  changeToReturn > 0 ? 'text-white' : 'text-[#1C211E]'
+                }`}
+              >
+                {formatRs(changeToReturn)}
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -3076,7 +3388,7 @@ export function RegisterTab({
       />
       <OutsideItemModal
         open={outsideOpen}
-        salesmen={settings.salesmen}
+        salesmen={billingSalesmen}
         defaultSalesman={salesman}
         onClose={() => setOutsideOpen(false)}
         onSubmit={(payload) => {
@@ -3111,7 +3423,7 @@ export function RegisterTab({
       )}
       <PrePrintConfirmModal
         open={prePrintOpen}
-        salesmen={settings.salesmen}
+        salesmen={billingSalesmen}
         selectedSalesman={salesman}
         customerName={customerName}
         customerPhone={customerPhone}

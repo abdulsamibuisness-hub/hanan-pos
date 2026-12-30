@@ -151,13 +151,17 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
                 ((receipt.remainingBalance ?? 0) > 0 &&
                   (receipt.paidAmount ?? receipt.advancePaid ?? 0) === 0)
                   ? 'CREDIT'
-                  : receipt.paymentMethod === 'Transfer' && receipt.transferChannel
-                    ? receipt.transferChannel === 'bank'
-                      ? 'Meezan Bank'
-                      : receipt.transferChannel === 'jazzcash'
-                        ? 'JazzCash'
-                        : 'EasyPaisa'
-                    : receipt.paymentMethod}
+                  : receipt.paymentBreakdown &&
+                      receipt.paymentBreakdown.some((p) => p.source === 'cash' && p.amount > 0) &&
+                      receipt.paymentBreakdown.some((p) => p.source !== 'cash' && p.amount > 0)
+                    ? 'SPLIT'
+                    : receipt.paymentMethod === 'Transfer' && receipt.transferChannel
+                      ? receipt.transferChannel === 'bank'
+                        ? 'Meezan Bank'
+                        : receipt.transferChannel === 'jazzcash'
+                          ? 'JazzCash'
+                          : 'EasyPaisa'
+                      : receipt.paymentMethod}
               </div>
             </div>
           </div>
