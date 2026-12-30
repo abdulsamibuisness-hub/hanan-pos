@@ -3705,25 +3705,48 @@ export function App() {
   // --- Phase 1-3 Handlers ---
   const handleSaveStaffMember = useCallback(
     (member: StaffMember) => {
+      const existsInRoster = staffRoster.some((s) => s.id === member.id)
+      const isOwner = roleRef.current === 'owner'
+      const canHaazriAddNew = !isOwner && !existsInRoster && Boolean(permissionsRef.current.canMarkAttendance)
+      if (!isOwner && !canHaazriAddNew) {
+        showToast('Sirf Owner purane staff ko edit ya archive kar sakta hai.', 'error')
+        return
+      }
+      const safeMember: StaffMember = isOwner
+        ? member
+        : {
+            id: member.id,
+            name: member.name.trim(),
+            role: member.role,
+            active: true,
+            phone: member.phone?.trim() || undefined,
+            leftAt: null,
+            createdAt: member.createdAt || Date.now(),
+          }
       setStaffRoster((prev) => {
-        const exists = prev.some((s) => s.id === member.id)
-        return exists ? prev.map((s) => (s.id === member.id ? member : s)) : [member, ...prev]
+        const exists = prev.some((s) => s.id === safeMember.id)
+        return exists ? prev.map((s) => (s.id === safeMember.id ? safeMember : s)) : [safeMember, ...prev]
       })
-      if (userRef.current && roleRef.current === 'owner') {
-        void saveCloudStaffMember(member).catch((err) => {
+      if (userRef.current && (isOwner || canHaazriAddNew)) {
+        void saveCloudStaffMember(safeMember).catch((err) => {
           showToast(`Staff sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
         })
       }
-      if (member.role === 'Salesman' && member.active) {
+      if (isOwner && safeMember.role === 'Salesman' && safeMember.active) {
         setSettings((prev) =>
-          prev.salesmen.some((s) => s.toLowerCase() === member.name.toLowerCase())
+          prev.salesmen.some((s) => s.toLowerCase() === safeMember.name.toLowerCase())
             ? prev
-            : { ...prev, salesmen: [...prev.salesmen, member.name] },
+            : { ...prev, salesmen: [...prev.salesmen, safeMember.name] },
         )
       }
-      logActivity('Staff Update', `${member.name} (${member.role}) — ${member.active ? 'Active' : 'Left / Archived'}`, userRef.current?.displayName || 'Owner', member.id)
+      logActivity(
+        'Staff Update',
+        `${safeMember.name} (${safeMember.role}) — ${safeMember.active ? 'Active' : 'Left / Archived'}`,
+        userRef.current?.displayName || (isOwner ? 'Owner' : 'Haazri Boy'),
+        safeMember.id,
+      )
     },
-    [logActivity, showToast],
+    [logActivity, showToast, staffRoster],
   )
 
   const handleMarkAttendance = useCallback(

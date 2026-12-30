@@ -594,7 +594,10 @@ export function StaffAttendanceTab({
       role: newRole,
       active: true,
       phone: newPhone.trim() || undefined,
-      monthlySalary: newSalary.trim() ? Math.max(0, Math.round(Number(newSalary) || 0)) : undefined,
+      monthlySalary:
+        isOwner && newSalary.trim()
+          ? Math.max(0, Math.round(Number(newSalary) || 0))
+          : undefined,
       createdAt: Date.now(),
     }
     onSaveStaffMember(member)
@@ -756,32 +759,30 @@ export function StaffAttendanceTab({
                 : `${dailySummary.marked}/${activeStaff.length} staff ki haazri lag chuki hai (${dailySummary.pct}%)`}
             </p>
           </div>
-          {isOwner && (
-            <div className="flex flex-wrap items-center gap-2">
-              {onSaveAttendanceConfig && (
-                <button
-                  type="button"
-                  onClick={openPinSetupModal}
-                  className={`flex h-10 items-center gap-1.5 rounded-2xl px-3.5 text-xs font-extrabold shadow-sm active:scale-95 ${
-                    pinEnabled && hasHaazriPin
-                      ? 'bg-emerald-950/35 text-white ring-1 ring-white/30 hover:bg-emerald-950/50'
-                      : 'bg-amber-300 text-slate-900 hover:bg-amber-200'
-                  }`}
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  {pinEnabled && hasHaazriPin ? 'Haazri PIN: ON' : 'Set Haazri PIN'}
-                </button>
-              )}
+          <div className="flex flex-wrap items-center gap-2">
+            {isOwner && onSaveAttendanceConfig && (
               <button
                 type="button"
-                onClick={() => setAddOpen(true)}
-                className="flex h-10 items-center gap-1.5 rounded-2xl bg-white px-4 text-xs font-extrabold text-[#146356] shadow-sm active:scale-95"
+                onClick={openPinSetupModal}
+                className={`flex h-10 items-center gap-1.5 rounded-2xl px-3.5 text-xs font-extrabold shadow-sm active:scale-95 ${
+                  pinEnabled && hasHaazriPin
+                    ? 'bg-emerald-950/35 text-white ring-1 ring-white/30 hover:bg-emerald-950/50'
+                    : 'bg-amber-300 text-slate-900 hover:bg-amber-200'
+                }`}
               >
-                <UserPlus className="h-4 w-4" />
-                Add Staff
+                <KeyRound className="h-3.5 w-3.5" />
+                {pinEnabled && hasHaazriPin ? 'Haazri PIN: ON' : 'Set Haazri PIN'}
               </button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="flex h-10 items-center gap-1.5 rounded-2xl bg-white px-4 text-xs font-extrabold text-[#146356] shadow-sm active:scale-95"
+            >
+              <UserPlus className="h-4 w-4" />
+              {isOwner ? 'Add Staff' : '+ Naya Larka'}
+            </button>
+          </div>
         </div>
         <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/20">
           <div
@@ -1637,8 +1638,8 @@ export function StaffAttendanceTab({
         </div>
       )}
 
-      {/* Add Staff Modal (Owner only) */}
-      {addOpen && isOwner && (
+      {/* Add Staff Modal (Owner & Mark Haazri Only) */}
+      {addOpen && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4"
           onClick={() => setAddOpen(false)}
@@ -1649,7 +1650,9 @@ export function StaffAttendanceTab({
             className="w-full max-w-md space-y-3 rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-extrabold text-slate-900">+ Add Staff Member</h3>
+              <h3 className="text-base font-extrabold text-slate-900">
+                {isOwner ? '+ Add Staff Member' : '+ Naya Larka Add Karein'}
+              </h3>
               <button type="button" onClick={() => setAddOpen(false)} className="text-slate-400">
                 <X className="h-5 w-5" />
               </button>
@@ -1678,7 +1681,7 @@ export function StaffAttendanceTab({
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className={`grid gap-2.5 ${isOwner ? 'grid-cols-2' : 'grid-cols-1'}`}>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-600">Phone</label>
                 <input
@@ -1688,16 +1691,18 @@ export function StaffAttendanceTab({
                   className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm"
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-600">Monthly Salary (Rs.)</label>
-                <input
-                  type="number"
-                  value={newSalary}
-                  onChange={(e) => setNewSalary(e.target.value)}
-                  placeholder="Optional"
-                  className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm"
-                />
-              </div>
+              {isOwner && (
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-600">Monthly Salary (Rs.)</label>
+                  <input
+                    type="number"
+                    value={newSalary}
+                    onChange={(e) => setNewSalary(e.target.value)}
+                    placeholder="Optional"
+                    className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm"
+                  />
+                </div>
+              )}
             </div>
             <button
               type="submit"

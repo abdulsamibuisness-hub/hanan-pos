@@ -1378,7 +1378,16 @@ service cloud.firestore {
 
     match /staff_roster/{staffId} {
       allow get, list: if isAdmin() || staffHasPermission('canMarkAttendance');
-      allow create: if isAdmin() && isValidStaffMember(request.resource.data, staffId);
+      allow create: if isValidStaffMember(request.resource.data, staffId) && (
+        isAdmin()
+        || (
+          staffHasPermission('canMarkAttendance')
+          && request.resource.data.active == true
+          && (!('leftAt' in request.resource.data) || request.resource.data.leftAt == null)
+          && (!('monthlySalary' in request.resource.data) || request.resource.data.monthlySalary == 0)
+          && (!('linkedEmail' in request.resource.data) || request.resource.data.linkedEmail == '')
+        )
+      );
       allow update: if isAdmin()
         && isValidStaffMember(request.resource.data, staffId)
         && areImmutableFieldsUnchanged(['id', 'createdAt']);
