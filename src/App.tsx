@@ -2191,6 +2191,38 @@ export function App() {
         }
         return next
       })
+      if (roleRef.current === 'owner' && Array.isArray(patch.salesmen)) {
+        const addedNames = patch.salesmen
+          .map((n) => n.trim())
+          .filter((n) => n && n.toLowerCase() !== 'walk in customer')
+        if (addedNames.length > 0) {
+          setStaffRoster((prevRoster) => {
+            const existing = new Set(prevRoster.map((s) => s.name.trim().toLowerCase()))
+            const toAdd: StaffMember[] = []
+            for (const name of addedNames) {
+              const key = name.toLowerCase()
+              if (!existing.has(key)) {
+                existing.add(key)
+                toAdd.push({
+                  id: generateId('stf'),
+                  name,
+                  role: 'Salesman',
+                  active: true,
+                  leftAt: null,
+                  createdAt: Date.now(),
+                })
+              }
+            }
+            if (toAdd.length === 0) return prevRoster
+            if (userRef.current) {
+              for (const m of toAdd) {
+                void saveCloudStaffMember(m).catch(() => {})
+              }
+            }
+            return [...toAdd, ...prevRoster]
+          })
+        }
+      }
     },
     [showToast],
   )
@@ -2519,7 +2551,10 @@ export function App() {
   )
 
   const buildCurrentReceipt = useCallback(
-    (status: ReceiptStatus): Receipt => {
+    (
+      status: ReceiptStatus,
+      overrides?: { salesman?: string; customerName?: string; customerPhone?: string },
+    ): Receipt => {
       const subtotal = Math.round(cart.reduce((s, i) => s + i.price * i.qty, 0))
       const total = customTotal !== null ? Math.max(0, Math.round(customTotal)) : subtotal
       const discount = total < subtotal ? Math.max(0, subtotal - total) : 0
@@ -2569,13 +2604,24 @@ export function App() {
             ]
           : undefined
 
+      const finalCustomerName =
+        overrides?.customerName !== undefined
+          ? overrides.customerName.trim()
+          : customerName.trim()
+      const finalSalesman =
+        overrides?.salesman?.trim() || salesman || settings.salesmen[0] || 'Staff'
+      const phoneNote = overrides?.customerPhone?.trim() || customerPhone.trim()
+      const noteParts: string[] = []
+      if (isUdhaar && rem > 0) noteParts.push('Udhaar')
+      if (phoneNote) noteParts.push(`Ph: ${phoneNote}`)
+
       return {
         id: receiptId,
         invoiceNumber: nextInvoiceNumber,
         createdAt: now,
         createdByUid: userRef.current?.uid,
-        customerName: customerName.trim() || undefined,
-        salesman: salesman || settings.salesmen[0] || 'Staff',
+        customerName: finalCustomerName || undefined,
+        salesman: finalSalesman,
         paymentMethod,
         transferChannel: activeTransferChannel,
         paymentBreakdown: autoBreakdown,
@@ -2594,7 +2640,7 @@ export function App() {
         paidAmount,
         advancePaid: adv > 0 ? adv : undefined,
         remainingBalance: rem > 0 ? rem : undefined,
-        note: isUdhaar && rem > 0 ? 'Udhaar' : undefined,
+        note: noteParts.length > 0 ? noteParts.join(' • ') : undefined,
         profit,
         stockDeducted: true,
         status,
@@ -2611,6 +2657,7 @@ export function App() {
       isUdhaar,
       nextInvoiceNumber,
       customerName,
+      customerPhone,
       salesman,
       paymentMethod,
       transferChannel,
@@ -2895,12 +2942,15 @@ export function App() {
   }, [cart.length, billScrapItems.length, buildCurrentReceipt, commitReceipt, showToast])
 
   const handlePrintLan = useCallback(
-    (receiptNode: HTMLElement | null) => {
+    (
+      receiptNode: HTMLElement | null,
+      overrides?: { salesman?: string; customerName?: string; customerPhone?: string },
+    ) => {
       if (cart.length === 0 && billScrapItems.length === 0) return
       void receiptNode
       // Staff without Direct Print sends bill to Owner for approval before printing
       if (roleRef.current === 'staff' && !permissionsRef.current.canDirectPrint) {
-        const reqReceipt = buildCurrentReceipt('Pending Approval')
+        const reqReceipt = buildCurrentReceipt('Pending Approval', overrides)
         commitReceipt(reqReceipt, true)
         showToast(
           `Sent ${reqReceipt.invoiceNumber} (${reqReceipt.salesman}) to Owner for approval!`,
@@ -2908,7 +2958,7 @@ export function App() {
         )
         return
       }
-      const draftReceipt = buildCurrentReceipt('Sent to Print')
+      const draftReceipt = buildCurrentReceipt('Sent to Print', overrides)
       commitReceipt(draftReceipt, true)
       if (Capacitor.isNativePlatform()) {
         enqueuePrintJob(draftReceipt)

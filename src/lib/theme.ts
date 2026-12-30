@@ -1,4 +1,4 @@
-export type AppThemeId = 'classic' | 'dark' | 'navy' | 'amber'
+export type AppThemeId = 'classic' | 'emerald' | 'dark' | 'navy' | 'amber'
 
 export interface AppThemeOption {
   id: AppThemeId
@@ -17,6 +17,14 @@ export const APP_THEMES: AppThemeOption[] = [
     bgSwatch: '#F6F4EE',
     cardSwatch: '#FFFFFF',
     accentSwatch: '#146356',
+  },
+  {
+    id: 'emerald',
+    label: 'Digi Emerald',
+    subtitle: 'Bright Clean Green (No Black)',
+    bgSwatch: '#EEF5F3',
+    cardSwatch: '#FFFFFF',
+    accentSwatch: '#006E55',
   },
   {
     id: 'dark',
@@ -49,7 +57,15 @@ const THEME_KEY = 'hanan_pos_theme_v1'
 export function loadSavedTheme(): AppThemeId {
   try {
     const val = localStorage.getItem(THEME_KEY)
-    if (val === 'classic' || val === 'dark' || val === 'navy' || val === 'amber') return val
+    if (
+      val === 'classic' ||
+      val === 'emerald' ||
+      val === 'dark' ||
+      val === 'navy' ||
+      val === 'amber'
+    ) {
+      return val
+    }
   } catch {
     // Ignore storage errors
   }

@@ -306,10 +306,13 @@ export function StaffAttendanceTab({
 
   // Add Staff Form
   const [newName, setNewName] = useState('')
-  const [newRole, setNewRole] = useState<StaffRole>('Salesman')
+  const [newRole, setNewRole] = useState<StaffRole>('Helper / Chhota Larka')
   const [newPhone, setNewPhone] = useState('')
   const [newAddress, setNewAddress] = useState('')
   const [newSalary, setNewSalary] = useState('')
+
+  // Haazri-only boys are STRICTLY locked to Today (PKT) — never past or future dates!
+  const activeDate = isOwner ? selectedDate : todayKey
 
   // Half-Day Departure Modal state
   const [depTime, setDepTime] = useState('15:30')
@@ -327,7 +330,7 @@ export function StaffAttendanceTab({
   const filteredActiveStaff = useMemo(() => {
     if (dailyFilter === 'all') return activeStaff
     return activeStaff.filter((s) => {
-      const rec = recordMap.get(`${s.id}_${selectedDate}`)
+      const rec = recordMap.get(`${s.id}_${activeDate}`)
       if (dailyFilter === 'unmarked') return !rec
       return rec?.status === dailyFilter
     })
@@ -357,7 +360,7 @@ export function StaffAttendanceTab({
     run: () => void,
     forceLock?: boolean,
   ) => {
-    const existing = recordMap.get(`${staff.id}_${selectedDate}`)
+    const existing = recordMap.get(`${staff.id}_${activeDate}`)
     const shouldLock = forceLock ?? (Boolean(existing) && pinEnabled)
     if (!shouldLock) {
       run()
@@ -465,20 +468,20 @@ export function StaffAttendanceTab({
   const commitMark = (staff: StaffMember, status: AttendanceStatus, arrivalOverride?: string) => {
     const nowTime = arrivalOverride ?? getCurrentPktTimeHHMM()
     if (status === 'half_day') {
-      const existing = recordMap.get(`${staff.id}_${selectedDate}`)
+      const existing = recordMap.get(`${staff.id}_${activeDate}`)
       setDepTime(existing?.departureTime || '15:30')
       setDepNote(existing?.note || '')
       setHalfDayModal({ staff, record: existing })
       return
     }
-    const existing = recordMap.get(`${staff.id}_${selectedDate}`)
+    const existing = recordMap.get(`${staff.id}_${activeDate}`)
     const resolvedStatus: AttendanceStatus =
       status === 'present' && isTimeAfter(nowTime, lateAfterTime) ? 'late' : status
     const rec: AttendanceRecord = {
-      id: `${staff.id}_${selectedDate}`,
+      id: `${staff.id}_${activeDate}`,
       staffId: staff.id,
       staffName: staff.name,
-      dateKey: selectedDate,
+      dateKey: activeDate,
       status: resolvedStatus,
       arrivalTime:
         resolvedStatus === 'present' || resolvedStatus === 'late'
@@ -497,7 +500,7 @@ export function StaffAttendanceTab({
   }
 
   const handleQuickMark = (staff: StaffMember, status: AttendanceStatus, arrivalOverride?: string) => {
-    const existing = recordMap.get(`${staff.id}_${selectedDate}`)
+    const existing = recordMap.get(`${staff.id}_${activeDate}`)
     // Tapping the same non-half-day active status again is a harmless no-op
     if (arrivalOverride === undefined && existing && existing.status === status && status !== 'half_day') {
       return
@@ -582,7 +585,7 @@ export function StaffAttendanceTab({
   }
 
   const handleClearMark = (staff: StaffMember) => {
-    const recId = `${staff.id}_${selectedDate}`
+    const recId = `${staff.id}_${activeDate}`
     if (!recordMap.has(recId)) return
     requirePinIfMarked(staff, 'Haazri Undo / Hatayein', () => {
       onDeleteAttendance?.(recId)
@@ -595,10 +598,10 @@ export function StaffAttendanceTab({
     if (!halfDayModal) return
     const { staff, record } = halfDayModal
     const rec: AttendanceRecord = {
-      id: `${staff.id}_${selectedDate}`,
+      id: `${staff.id}_${activeDate}`,
       staffId: staff.id,
       staffName: staff.name,
-      dateKey: selectedDate,
+      dateKey: activeDate,
       status: 'half_day',
       arrivalTime: record?.arrivalTime || getCurrentPktTimeHHMM(),
       departureTime: depTime || '15:30',
@@ -632,7 +635,7 @@ export function StaffAttendanceTab({
     setNewPhone('')
     setNewAddress('')
     setNewSalary('')
-    setNewRole('Salesman')
+    setNewRole('Helper / Chhota Larka')
     setAddOpen(false)
     onToast(`Added ${member.name} (${member.role})`, 'success')
   }
@@ -728,7 +731,7 @@ export function StaffAttendanceTab({
   const dailySummary = useMemo(() => {
     let p = 0, l = 0, h = 0, a = 0, lv = 0, unmarked = 0
     for (const s of activeStaff) {
-      const st = recordMap.get(`${s.id}_${selectedDate}`)?.status
+      const st = recordMap.get(`${s.id}_${activeDate}`)?.status
       if (st === 'present') p++
       else if (st === 'late') l++
       else if (st === 'half_day') h++
@@ -866,39 +869,46 @@ export function StaffAttendanceTab({
         <div className="space-y-3">
           {/* Date Stepper & Late Cutoff Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setSelectedDate((d) => shiftDateKey(d, -1))}
-                aria-label="Previous day"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-extrabold"
-              />
-              <button
-                type="button"
-                onClick={() => setSelectedDate((d) => shiftDateKey(d, 1))}
-                aria-label="Next day"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-              {selectedDate !== todayKey && (
+            {isOwner ? (
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setSelectedDate(todayKey)}
-                  className="h-9 rounded-xl bg-emerald-50 px-2.5 text-[11px] font-extrabold text-[#146356]"
+                  onClick={() => setSelectedDate((d) => shiftDateKey(d, -1))}
+                  aria-label="Previous day"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700"
                 >
-                  Today
+                  <ChevronLeft className="h-4 w-4" />
                 </button>
-              )}
-            </div>
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => setSelectedDate(e.target.value)}
+                  className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-extrabold"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate((d) => shiftDateKey(d, 1))}
+                  aria-label="Next day"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                {selectedDate !== todayKey && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(todayKey)}
+                    className="h-9 rounded-xl bg-emerald-50 px-2.5 text-[11px] font-extrabold text-[#146356]"
+                  >
+                    Today
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-[#146356]">
+                <Lock className="h-3.5 w-3.5" />
+                Aaj (Today): {formatDateDMY(todayKey)}
+              </div>
+            )}
             {isOwner ? (
               <div className="flex flex-wrap items-center gap-2">
                 <Clock className="h-3.5 w-3.5 text-amber-600" />
@@ -1065,7 +1075,7 @@ export function StaffAttendanceTab({
           ) : (
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
               {filteredActiveStaff.map((s) => {
-                const rec = recordMap.get(`${s.id}_${selectedDate}`)
+                const rec = recordMap.get(`${s.id}_${activeDate}`)
                 const badge = rec ? STATUS_BADGE[rec.status] : null
                 const locked = Boolean(rec) && pinEnabled
                 return (
@@ -2128,7 +2138,7 @@ export function StaffAttendanceTab({
                 id: generateId('skh'),
                 staffId: targetStaff.id,
                 staffName: targetStaff.name,
-                dateKey: selectedDate,
+                dateKey: activeDate,
                 direction: 'debit',
                 type: dedType,
                 amount: numAmt,

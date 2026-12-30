@@ -356,4 +356,37 @@ html[data-theme="dark"] #printable-thermal-receipt .bg-black * {
   color: #FFFFFF !important;
 }
 
+/* Digi Emerald — bright modern emerald theme (ZERO black surfaces!) */
+html[data-theme="emerald"],
+html[data-theme="emerald"] body {
+  background-color: #EEF5F3 !important;
+  color: #13302A !important;
+}
+html[data-theme="emerald"] .bg-\[\#F6F4EE\],
+html[data-theme="emerald"] .bg-\[\#F8F6F1\] {
+  background-color: #EEF5F3 !important;
+}
+html[data-theme="emerald"] .bg-\[\#146356\] {
+  background-color: #006E55 !important;
+}
+html[data-theme="emerald"] .text-\[\#146356\] {
+  color: #006E55 !important;
+}
+html[data-theme="emerald"] .border-\[\#146356\] {
+  border-color: #006E55 !important;
+}
+html[data-theme="emerald"] .bg-\[\#E2EFEA\],
+html[data-theme="emerald"] .bg-\[\#E2EFEA\]\/85,
+html[data-theme="emerald"] .bg-\[\#E2EFEA\]\/70 {
+  background-color: #D6ECE6 !important;
+}
+html[data-theme="emerald"] header {
+  background-color: #F4FAF8 !important;
+  border-color: #CBE2DA !important;
+}
+html[data-theme="emerald"] .bg-\[\#1C211E\],
+html[data-theme="emerald"] .bg-slate-900 {
+  background-color: #006E55 !important;
+}
+
 

@@ -107,13 +107,36 @@ export function StaffKhataTab({
 }: StaffKhataTabProps) {
   const todayKey = getPktDateKey(Date.now())
   const currentMonthKey = todayKey.slice(0, 7)
-  const visibleRoster = useMemo(() => {
-    if (isOwner) return roster
-    const match = (lockedStaffName || '').trim().toLowerCase()
-    return roster.filter((s) => s.name.trim().toLowerCase() === match)
-  }, [roster, isOwner, lockedStaffName])
 
   const [khataView, setKhataView] = useState<'khata' | 'directory'>('khata')
+  const [showLeft, setShowLeft] = useState(false)
+  const leftCount = useMemo(() => roster.filter((s) => s.active === false).length, [roster])
+  const visibleRoster = useMemo(() => {
+    if (!isOwner) {
+      const match = (lockedStaffName || '').trim().toLowerCase()
+      return roster.filter((s) => s.name.trim().toLowerCase() === match)
+    }
+    return showLeft ? roster : roster.filter((s) => s.active !== false)
+  }, [roster, isOwner, lockedStaffName, showLeft])
+  const activeOnlyStats = useMemo(() => {
+    const active = roster.filter((s) => s.active !== false)
+    let totalSalary = 0
+    let totalDena = 0
+    let totalAdvance = 0
+    for (const s of active) {
+      if (s.monthlySalary && s.monthlySalary > 0) totalSalary += s.monthlySalary
+      const bal = getStaffKhataBalance(entries, s.id).balance
+      if (bal >= 0) totalDena += bal
+      else totalAdvance += Math.abs(bal)
+    }
+    return {
+      count: active.length,
+      totalSalary,
+      totalDena,
+      totalAdvance,
+      netBaqi: totalDena - totalAdvance,
+    }
+  }, [roster, entries])
   const [selectedStaffId, setSelectedStaffId] = useState<string>(
     initialStaffId || visibleRoster[0]?.id || '',
   )
@@ -125,7 +148,7 @@ export function StaffKhataTab({
   const [staffModalOpen, setStaffModalOpen] = useState(false)
   const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null)
   const [formName, setFormName] = useState('')
-  const [formRole, setFormRole] = useState<StaffRole>('Salesman')
+  const [formRole, setFormRole] = useState<StaffRole>('Helper / Chhota Larka')
   const [formPhone, setFormPhone] = useState('')
   const [formAddress, setFormAddress] = useState('')
   const [formSalary, setFormSalary] = useState('')
@@ -133,7 +156,7 @@ export function StaffKhataTab({
   const openAddStaffModal = () => {
     setEditingStaff(null)
     setFormName('')
-    setFormRole('Salesman')
+    setFormRole('Helper / Chhota Larka')
     setFormPhone('')
     setFormAddress('')
     setFormSalary('')
@@ -401,8 +424,45 @@ export function StaffKhataTab({
             }`}
           >
             <Users className="h-4 w-4" />
-            All Staff List ({visibleRoster.filter((s) => s.active !== false).length})
+            All Staff List ({activeOnlyStats.count})
           </button>
+        </div>
+      )}
+
+      {/* Instant Overview Summary (Total Dena Hai vs Total Advance + Optional Show Left Toggle) */}
+      {isOwner && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="grid flex-1 grid-cols-2 gap-2 sm:max-w-md">
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
+                Total Dena Hai
+              </div>
+              <div className="text-base font-black tabular-nums text-[#006E55]">
+                {formatRs(activeOnlyStats.totalDena)}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-rose-200 bg-rose-50/80 px-3.5 py-2">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-rose-800">
+                Total Advance
+              </div>
+              <div className="text-base font-black tabular-nums text-rose-700">
+                {formatRs(activeOnlyStats.totalAdvance)}
+              </div>
+            </div>
+          </div>
+          {leftCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowLeft((v) => !v)}
+              className={`h-9 shrink-0 rounded-full border px-3 text-[11px] font-extrabold transition ${
+                showLeft
+                  ? 'border-rose-300 bg-rose-50 text-rose-700'
+                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+              }`}
+            >
+              {showLeft ? `Hide Left (${leftCount})` : `Show Left (${leftCount})`}
+            </button>
+          )}
         </div>
       )}
 
@@ -512,10 +572,41 @@ export function StaffKhataTab({
                       )
                     })}
                   </tbody>
+                  <tfoot className="border-t-2 border-emerald-200 bg-emerald-50/70 text-xs font-black text-slate-900">
+                    <tr>
+                      <td className="px-4 py-3" colSpan={3}>
+                        Total Larke: <span className="text-[#006E55]">{activeOnlyStats.count} Active</span>
+                        {showLeft && leftCount > 0 ? ` (+ ${leftCount} Left)` : ''}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-[#006E55]">
+                        {formatRs(activeOnlyStats.totalSalary)}
+                        <div className="text-[10px] font-bold text-slate-500">Total Salary / mo</div>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums">
+                        <span className={activeOnlyStats.netBaqi >= 0 ? 'text-emerald-800' : 'text-rose-700'}>
+                          {formatRs(Math.abs(activeOnlyStats.netBaqi))} {activeOnlyStats.netBaqi >= 0 ? 'Dena' : 'Adv'}
+                        </span>
+                        <div className="text-[10px] font-bold text-slate-500">Net Khata</div>
+                      </td>
+                      <td className="px-4 py-3" />
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
 
-              {/* Mobile Compact Cards */}
+              {/* Mobile Totals Bar + Compact Cards */}
+              <div className="grid grid-cols-2 gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-3 text-xs sm:hidden">
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-emerald-800">Total Larke</div>
+                  <div className="text-base font-black text-slate-900">{activeOnlyStats.count} Active</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] font-bold uppercase text-emerald-800">Total Salary / mo</div>
+                  <div className="text-base font-black tabular-nums text-[#006E55]">
+                    {formatRs(activeOnlyStats.totalSalary)}
+                  </div>
+                </div>
+              </div>
               <div className="space-y-2 sm:hidden">
                 {visibleRoster.map((s) => {
                   const bal = getStaffKhataBalance(entries, s.id).balance

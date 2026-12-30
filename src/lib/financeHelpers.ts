@@ -43,7 +43,7 @@ export const ACCOUNT_CHANNEL_LABEL: Record<AccountChannel, string> = {
   easypaisa: 'EasyPaisa',
 }
 
-export const STAFF_ROLES: StaffRole[] = ['Salesman', 'Helper / Chhota Larka', 'Godown', 'Other']
+export const STAFF_ROLES: StaffRole[] = ['Helper / Chhota Larka', 'Salesman', 'Godown', 'Other']
 
 // Backward-compatible live stock helper: ONLY Main Shop (M) + Godown (G) count as live stock!
 export function getSmartStockStatus(

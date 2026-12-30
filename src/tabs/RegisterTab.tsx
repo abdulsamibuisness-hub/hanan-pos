@@ -31,6 +31,7 @@ import { ThermalReceipt } from '../components/ThermalReceipt'
 import { BulkAddModal } from '../components/modals/BulkAddModal'
 import { HeldBillsModal } from '../components/modals/HeldBillsModal'
 import { OutsideItemModal, type OutsideItemPayload } from '../components/modals/OutsideItemModal'
+import { PrePrintConfirmModal } from '../components/modals/PrePrintConfirmModal'
 import { QuickItemModal } from '../components/modals/QuickItemModal'
 import { ScrapBillModal } from '../components/modals/ScrapBillModal'
 import { ACCOUNT_CHANNELS, MONEY_SOURCES } from '../lib/financeHelpers'
@@ -141,7 +142,10 @@ interface RegisterTabProps {
   onResumeHeldBill: (bill: HeldBill) => void
   onDeleteHeldBill: (id: string) => void
   onSaveBill: () => void
-  onPrintLan: (receiptNode: HTMLElement | null) => void
+  onPrintLan: (
+    receiptNode: HTMLElement | null,
+    overrides?: { salesman?: string; customerName?: string; customerPhone?: string },
+  ) => void
   onShareReceipt: (receiptNode: HTMLElement | null) => void
 }
 
@@ -223,6 +227,8 @@ export function RegisterTab({
   const [invoiceSearchOpen, setInvoiceSearchOpen] = useState(false)
   const [highlightIdx, setHighlightIdx] = useState(0)
   const [mobileSearchFocused, setMobileSearchFocused] = useState(false)
+  const [prePrintOpen, setPrePrintOpen] = useState(false)
+  const pendingPrintNodeRef = useRef<HTMLElement | null>(null)
 
   const desktopReceiptRef = useRef<HTMLDivElement>(null)
   const mobileReceiptRef = useRef<HTMLDivElement>(null)
@@ -895,14 +901,19 @@ export function RegisterTab({
                   </datalist>
                 )}
               </div>
-              {isUdhaar && onChangeCustomerPhone && (
+              {onChangeCustomerPhone && (
                 <input
                   type="tel"
+                  inputMode="tel"
                   value={customerPhone}
                   onChange={(e) => onChangeCustomerPhone(e.target.value)}
                   placeholder="Customer Phone / WhatsApp (optional)"
                   aria-label="Customer Phone"
-                  className="h-10 w-full rounded-xl border border-amber-300 bg-amber-50/50 px-3.5 text-xs font-semibold text-[#1C211E] placeholder:text-amber-800/60 focus:border-amber-500 focus:bg-white focus:outline-none"
+                  className={`h-10 w-full rounded-xl border px-3.5 text-xs font-semibold text-[#1C211E] focus:bg-white focus:outline-none ${
+                    isUdhaar
+                      ? 'border-amber-300 bg-amber-50/50 placeholder:text-amber-800/60 focus:border-amber-500'
+                      : 'border-[#DDD9CF] bg-[#F8F6F1] placeholder:text-[#6E7771] focus:border-[#146356]'
+                  }`}
                 />
               )}
             </div>
@@ -1122,6 +1133,11 @@ export function RegisterTab({
             type="button"
             disabled={cart.length === 0 && billScrapItems.length === 0}
             onClick={() => {
+              if (!isStaff && !requiresApproval) {
+                pendingPrintNodeRef.current = activeReceiptNode()
+                setPrePrintOpen(true)
+                return
+              }
               onPrintLan(activeReceiptNode())
               setPaidInput('')
               setEditingNameId(null)
@@ -1685,14 +1701,19 @@ export function RegisterTab({
                   </datalist>
                 )}
               </div>
-              {isUdhaar && onChangeCustomerPhone && (
+              {onChangeCustomerPhone && (
                 <input
                   type="tel"
+                  inputMode="tel"
                   value={customerPhone}
                   onChange={(e) => onChangeCustomerPhone(e.target.value)}
                   placeholder="Phone #"
                   aria-label="Customer Phone"
-                  className="h-10 w-32 rounded-xl border border-amber-300 bg-amber-50/60 px-2.5 text-xs font-semibold text-[#1C211E] placeholder:text-amber-800/60 focus:border-amber-500 focus:bg-white focus:outline-none"
+                  className={`h-10 w-32 rounded-xl border px-2.5 text-xs font-semibold text-[#1C211E] focus:bg-white focus:outline-none ${
+                    isUdhaar
+                      ? 'border-amber-300 bg-amber-50/60 placeholder:text-amber-800/60 focus:border-amber-500'
+                      : 'border-[#DDD9CF] bg-[#F8F6F1] placeholder:text-[#6E7771] focus:border-[#146356]'
+                  }`}
                 />
               )}
             </div>
@@ -2403,6 +2424,11 @@ export function RegisterTab({
               type="button"
               disabled={cart.length === 0 && billScrapItems.length === 0}
               onClick={() => {
+                if (!isStaff && !requiresApproval) {
+                  pendingPrintNodeRef.current = activeReceiptNode()
+                  setPrePrintOpen(true)
+                  return
+                }
                 onPrintLan(activeReceiptNode())
                 setPaidInput('')
                 setEditingNameId(null)
@@ -3081,6 +3107,30 @@ export function RegisterTab({
           onToast={(m, t) => onToast?.(m, t)}
         />
       )}
+      <PrePrintConfirmModal
+        open={prePrintOpen}
+        salesmen={settings.salesmen}
+        selectedSalesman={salesman}
+        customerName={customerName}
+        customerPhone={customerPhone}
+        requiresApproval={requiresApproval}
+        onCancel={() => setPrePrintOpen(false)}
+        onConfirm={(data) => {
+          setPrePrintOpen(false)
+          onChangeSalesman(data.salesman)
+          if (data.customerName !== customerName) onChangeCustomerName(data.customerName)
+          if (onChangeCustomerPhone && data.customerPhone !== customerPhone) {
+            onChangeCustomerPhone(data.customerPhone)
+          }
+          onPrintLan(pendingPrintNodeRef.current, data)
+          setPaidInput('')
+          setEditingNameId(null)
+          setExpandedWarrantyId(null)
+          setPanelTab('bill')
+          setDrawerOpen(false)
+          setTimeout(() => invoiceSearchRef.current?.focus(), 60)
+        }}
+      />
     </div>
   )
 }
