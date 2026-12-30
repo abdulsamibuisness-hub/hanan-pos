@@ -113,3 +113,36 @@ export function matchesSearchQuery(fields: unknown[], rawQuery: string): boolean
   const tokens = q.split(' ').filter(Boolean)
   return tokens.every((tok) => haystack.includes(tok))
 }
+
+/**
+ * Splits a long single-line shop address into two balanced lines at the nearest word boundary
+ * so preview, Chrome print, and ESC/POS thermal receipts wrap identically with zero orphan words.
+ * Explicit user newlines are preserved as-is.
+ */
+export function formatBalancedAddress(raw: string, maxSingleLine = 32): string {
+  const cleaned = String(raw || '').trim()
+  if (!cleaned) return ''
+  if (cleaned.includes('\n')) {
+    return cleaned
+      .split('\n')
+      .map((line) => line.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n')
+  }
+  const single = cleaned.replace(/\s+/g, ' ')
+  if (single.length <= maxSingleLine) return single
+  const words = single.split(' ')
+  if (words.length < 2) return single
+  let bestIdx = 1
+  let bestDiff = Infinity
+  for (let i = 1; i < words.length; i++) {
+    const leftLen = words.slice(0, i).join(' ').length
+    const rightLen = words.slice(i).join(' ').length
+    const diff = Math.abs(leftLen - rightLen)
+    if (diff < bestDiff) {
+      bestDiff = diff
+      bestIdx = i
+    }
+  }
+  return `${words.slice(0, bestIdx).join(' ')}\n${words.slice(bestIdx).join(' ')}`
+}

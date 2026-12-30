@@ -394,14 +394,14 @@ export function SettingsTab({
           <div className="grid gap-3.5 sm:grid-cols-2">
             <div>
               <label htmlFor="shop-address" className="mb-1 block text-xs font-semibold text-slate-600">
-                Address
+                Address <span className="font-normal text-slate-400">(Enter = new line)</span>
               </label>
-              <input
+              <textarea
                 id="shop-address"
-                type="text"
+                rows={2}
                 value={settings.address}
                 onChange={(e) => onUpdateSettings({ address: e.target.value })}
-                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/15"
+                className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-snug text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/15"
               />
             </div>
             <div>

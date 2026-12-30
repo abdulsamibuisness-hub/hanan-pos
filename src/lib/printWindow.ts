@@ -1,3 +1,4 @@
+import { formatBalancedAddress } from './format'
 import type { Receipt, ShopSettings } from '../types'
 
 function escHtml(str: string): string {
@@ -237,7 +238,7 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
         ? `<div class="phone-row"><span class="phone-line"></span><span class="phone-pill">Ph: ${escHtml(settings.phone)}</span><span class="phone-line"></span></div>`
         : ''
     }
-    ${settings.address ? `<div class="addr-box">${escHtml(settings.address)}</div>` : ''}
+    ${settings.address ? `<div class="addr-box">${escHtml(formatBalancedAddress(settings.address))}</div>` : ''}
   </div>
 
   <div class="ticket">

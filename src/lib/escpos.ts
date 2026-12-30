@@ -8,7 +8,7 @@ import type {
   ShopSettings,
 } from '../types'
 import { buildRasterEscPosFromNode, uint8ToBase64 } from './escposRaster'
-import { formatDateTime, formatRs } from './format'
+import { formatBalancedAddress, formatDateTime, formatRs } from './format'
 
 const ESC = 0x1b
 const GS = 0x1d
@@ -98,8 +98,10 @@ export function buildEscPosReceipt(
     chunks.push(new Uint8Array([ESC, 0x45, 0x00]))
   }
   if (settings.address) {
-    for (const line of wordWrap(settings.address, cols - 2)) {
-      chunks.push(encodeText(`${line}\n`))
+    for (const rawLine of formatBalancedAddress(settings.address).split('\n')) {
+      for (const line of wordWrap(rawLine, cols - 2)) {
+        chunks.push(encodeText(`${line}\n`))
+      }
     }
   }
 

@@ -1,4 +1,5 @@
 import { forwardRef } from 'react'
+import { formatBalancedAddress } from '../lib/format'
 import type { Receipt, ShopSettings } from '../types'
 
 interface ThermalReceiptProps {
@@ -107,7 +108,7 @@ export const ThermalReceipt = forwardRef<HTMLDivElement, ThermalReceiptProps>(
               className="mt-2 w-full whitespace-pre-line rounded-lg border-[1.25px] border-black border-dashed px-2 py-1.5 text-center text-[10.5px] font-bold leading-snug text-black"
               style={{ textWrap: 'balance' }}
             >
-              {settings.address}
+              {formatBalancedAddress(settings.address)}
             </div>
           )}
         </div>
