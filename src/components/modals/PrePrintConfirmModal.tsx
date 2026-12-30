@@ -1,5 +1,5 @@
 import { Check, Phone, Printer, User, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 interface PrePrintConfirmModalProps {
   open: boolean
@@ -30,29 +30,75 @@ export function PrePrintConfirmModal({
   const [activeIndex, setActiveIndex] = useState(0)
   const [nameDraft, setNameDraft] = useState(customerName)
   const [phoneDraft, setPhoneDraft] = useState(customerPhone)
+  const modalRef = useRef<HTMLDivElement | null>(null)
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const confirmArmedRef = useRef(false)
+  const enterNeedsReleaseRef = useRef(false)
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      confirmArmedRef.current = false
+      enterNeedsReleaseRef.current = false
+      return
+    }
     const idx = safeList.findIndex(
       (s) => s.trim().toLowerCase() === (selectedSalesman || '').trim().toLowerCase(),
     )
     setActiveIndex(idx >= 0 ? idx : 0)
     setNameDraft(customerName)
     setPhoneDraft(customerPhone)
+
+    // Blur whatever input/button opened the modal (e.g. Cash Received) so keys don't leak behind it
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+    // Block the same Enter press that opened this modal from instantly triggering print
+    confirmArmedRef.current = false
+    enterNeedsReleaseRef.current = true
+    const timer = window.setTimeout(() => {
+      confirmArmedRef.current = true
+      enterNeedsReleaseRef.current = false
+    }, 320)
+    window.requestAnimationFrame(() => modalRef.current?.focus())
+
+    return () => window.clearTimeout(timer)
   }, [open, selectedSalesman, customerName, customerPhone, salesmen.length])
+
+  // Always keep the keyboard-highlighted salesman fully visible inside the list
+  useEffect(() => {
+    if (!open) return
+    const el = itemRefs.current[activeIndex]
+    if (el) {
+      el.scrollIntoView({ block: 'nearest' })
+    }
+  }, [open, activeIndex, safeList.length])
 
   useEffect(() => {
     if (!open) return
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        enterNeedsReleaseRef.current = false
+        confirmArmedRef.current = true
+      }
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
+        e.stopPropagation()
+        confirmArmedRef.current = true
+        enterNeedsReleaseRef.current = false
         setActiveIndex((prev) => (prev + 1) % safeList.length)
       } else if (e.key === 'ArrowUp') {
         e.preventDefault()
+        e.stopPropagation()
+        confirmArmedRef.current = true
+        enterNeedsReleaseRef.current = false
         setActiveIndex((prev) => (prev - 1 + safeList.length) % safeList.length)
       } else if (e.key === 'Enter') {
-        // Allow Enter from anywhere inside modal to immediately confirm & print
         e.preventDefault()
+        e.stopPropagation()
+        // Ignore held/repeated Enter or the exact Enter keypress that opened this modal
+        if (e.repeat || !confirmArmedRef.current || enterNeedsReleaseRef.current) return
         const chosen = safeList[activeIndex] || safeList[0] || 'Staff'
         onConfirm({
           salesman: chosen,
@@ -61,14 +107,21 @@ export function PrePrintConfirmModal({
         })
       } else if (e.key === 'Escape') {
         e.preventDefault()
+        e.stopPropagation()
         onCancel()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+    }
   }, [open, activeIndex, safeList, nameDraft, phoneDraft, onConfirm, onCancel])
 
   if (!open) return null
+
+  const activeName = safeList[activeIndex] || safeList[0] || 'Staff'
 
   return (
     <div
@@ -76,22 +129,29 @@ export function PrePrintConfirmModal({
       onClick={onCancel}
     >
       <div
+        ref={modalRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md space-y-3.5 rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl"
+        className="w-full max-w-md space-y-3 rounded-t-3xl bg-white p-5 shadow-2xl outline-none sm:rounded-3xl"
       >
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h3 className="text-base font-extrabold text-slate-900">
-              {requiresApproval ? 'Salesman Select — Send to Approve' : 'Salesman Select & Print'}
-            </h3>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-extrabold text-slate-900">
+                {requiresApproval ? 'Salesman Select — Send to Approve' : 'Salesman Select & Print'}
+              </h3>
+              <span className="tabular-nums shrink-0 rounded-full bg-[#E2EFEA] px-2 py-0.5 text-[10.5px] font-extrabold text-[#146356]">
+                {activeIndex + 1}/{safeList.length}
+              </span>
+            </div>
             <p className="text-[11px] font-medium text-slate-500">
-              Keyboard: <strong>↑ / ↓</strong> se salesman chunein, <strong>Enter</strong> se foran print!
+              Keyboard: <strong>↑ / ↓</strong> se salesman chunein, <strong>Enter</strong> se print!
             </p>
           </div>
           <button
             type="button"
             onClick={onCancel}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100"
           >
             <X className="h-5 w-5" />
           </button>
@@ -123,12 +183,15 @@ export function PrePrintConfirmModal({
         </div>
 
         {/* Salesman Keyboard List */}
-        <div className="max-h-60 space-y-1 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50/70 p-2">
+        <div className="max-h-[48vh] space-y-1 overflow-y-auto rounded-2xl border border-slate-200 bg-slate-50/70 p-2 sm:max-h-80">
           {safeList.map((name, idx) => {
             const active = idx === activeIndex
             return (
               <button
                 key={name}
+                ref={(el) => {
+                  itemRefs.current[idx] = el
+                }}
                 type="button"
                 onClick={() => {
                   setActiveIndex(idx)
@@ -139,7 +202,7 @@ export function PrePrintConfirmModal({
                   })
                 }}
                 onMouseEnter={() => setActiveIndex(idx)}
-                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-sm font-extrabold transition ${
+                className={`flex w-full scroll-my-2 items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-sm font-extrabold transition ${
                   active
                     ? 'bg-[#146356] text-white shadow-sm'
                     : 'bg-white text-slate-800 hover:bg-emerald-50'
@@ -150,6 +213,12 @@ export function PrePrintConfirmModal({
               </button>
             )
           })}
+        </div>
+
+        {/* Always-visible currently selected salesman indicator */}
+        <div className="flex items-center justify-between rounded-xl bg-[#E2EFEA]/85 px-3 py-1.5 text-xs font-bold text-[#146356]">
+          <span className="text-[11px] font-semibold opacity-80">Selected:</span>
+          <span className="truncate font-extrabold">{activeName}</span>
         </div>
 
         <div className="flex gap-2">
@@ -164,7 +233,7 @@ export function PrePrintConfirmModal({
             type="button"
             onClick={() =>
               onConfirm({
-                salesman: safeList[activeIndex] || safeList[0] || 'Staff',
+                salesman: activeName,
                 customerName: nameDraft.trim(),
                 customerPhone: phoneDraft.trim(),
               })

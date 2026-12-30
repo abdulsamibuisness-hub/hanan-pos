@@ -2194,8 +2194,10 @@ export function RegisterTab({
                   setPaidInput(digits)
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && cart.length > 0) {
+                  if (e.key === 'Enter' && (cart.length > 0 || billScrapItems.length > 0)) {
                     e.preventDefault()
+                    e.stopPropagation()
+                    if (e.repeat) return
                     printBtnRef.current?.click()
                     return
                   }
