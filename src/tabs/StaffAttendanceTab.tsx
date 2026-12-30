@@ -1256,40 +1256,59 @@ export function StaffAttendanceTab({
                     </button>
                   </div>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReportFrom(todayKey)
-                    setReportTo(todayKey)
-                  }}
-                  className={`h-9 rounded-xl px-2.5 text-[11px] font-extrabold transition ${
-                    reportFrom === todayKey && reportTo === todayKey
-                      ? 'bg-[#146356] text-white'
-                      : 'border border-emerald-200 bg-emerald-50 text-[#146356]'
-                  }`}
-                >
-                  Today (1 Day)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReportFrom(getPktDateKey(startOfPktDay(Date.now()) - 6 * 86_400_000))
-                    setReportTo(todayKey)
-                  }}
-                  className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-700"
-                >
-                  7 Days
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReportFrom(getPktDateKey(startOfPktDay(Date.now()) - 29 * 86_400_000))
-                    setReportTo(todayKey)
-                  }}
-                  className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-700"
-                >
-                  30 Days
-                </button>
+                {(() => {
+                  const isTodayActive = reportFrom === todayKey && reportTo === todayKey
+                  const sevenFrom = getPktDateKey(startOfPktDay(Date.now()) - 6 * 86_400_000)
+                  const thirtyFrom = getPktDateKey(startOfPktDay(Date.now()) - 29 * 86_400_000)
+                  const isSevenActive = reportFrom === sevenFrom && reportTo === todayKey
+                  const isThirtyActive = reportFrom === thirtyFrom && reportTo === todayKey
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReportFrom(todayKey)
+                          setReportTo(todayKey)
+                        }}
+                        className={`h-9 rounded-xl px-2.5 text-[11px] font-extrabold transition ${
+                          isTodayActive
+                            ? 'bg-[#146356] text-white shadow-sm'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        Today (1 Day)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReportFrom(sevenFrom)
+                          setReportTo(todayKey)
+                        }}
+                        className={`h-9 rounded-xl px-2.5 text-[11px] font-extrabold transition ${
+                          isSevenActive
+                            ? 'bg-[#146356] text-white shadow-sm'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        7 Days
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReportFrom(thirtyFrom)
+                          setReportTo(todayKey)
+                        }}
+                        className={`h-9 rounded-xl px-2.5 text-[11px] font-extrabold transition ${
+                          isThirtyActive
+                            ? 'bg-[#146356] text-white shadow-sm'
+                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        30 Days
+                      </button>
+                    </>
+                  )
+                })()}
               </div>
             </div>
 
@@ -1298,7 +1317,7 @@ export function StaffAttendanceTab({
               <div className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
                 Larka Select Karein (All Days Report + Commission + Khata)
               </div>
-              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
                 <button
                   type="button"
                   onClick={() => setSelectedReportStaffId('all')}

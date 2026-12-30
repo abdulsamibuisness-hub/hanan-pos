@@ -283,7 +283,7 @@ export function StaffKhataTab({
 
       {/* Staff Picker Chips */}
       {isOwner && (
-        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
           {visibleRoster.map((s) => {
             const bal = getStaffKhataBalance(entries, s.id).balance
             const selected = activeStaff?.id === s.id
@@ -465,7 +465,7 @@ export function StaffKhataTab({
           </div>
 
           {/* Ledger Filter Chips */}
-          <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5">
+          <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible">
             {(
               [
                 { id: 'all', label: 'All' },
