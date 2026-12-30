@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   Lock,
   LogIn,
   LogOut,
@@ -74,6 +75,10 @@ export function AuthGate({
           className="mb-4 h-20 w-20 rounded-2xl border border-[#E5E2D9] bg-white object-contain p-1.5 shadow-sm"
         />
         <div className="text-sm font-bold text-[#1C211E]">Checking account access…</div>
+        <div className="mt-2 flex items-center gap-2 text-xs font-medium text-[#5A625D]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#146356]" />
+          <span>Just a moment…</span>
+        </div>
       </div>
     )
   }

@@ -118,7 +118,7 @@ function saveCachedShopRole(entry: CachedShopRole): void {
   }
 }
 
-function readCachedShopRole(uid: string, email: string): CachedShopRole | null {
+export function readCachedShopRole(uid: string, email: string): CachedShopRole | null {
   try {
     const raw = localStorage.getItem(CACHED_ROLE_KEY)
     if (!raw) return null
@@ -152,6 +152,22 @@ export function clearCachedShopRole(): void {
   }
 }
 
+function getDocWithTimeout<T>(promise: Promise<T>, timeoutMs = 3500): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error('network-timeout')), timeoutMs)
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer)
+        resolve(val)
+      },
+      (err) => {
+        window.clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}
+
 export async function resolveUserShopRole(
   user: User,
 ): Promise<{ role: CloudRole; salesmanName?: string; permissions: StaffPermissions }> {
@@ -172,7 +188,7 @@ export async function resolveUserShopRole(
   }
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false
   try {
-    const inviteSnap = await getDoc(doc(db, 'staff_invites', email))
+    const inviteSnap = await getDocWithTimeout(getDoc(doc(db, 'staff_invites', email)), 3500)
     if (inviteSnap.exists()) {
       const data = inviteSnap.data() as StaffInvite
       // Synthetic phone/username logins MUST match the exact UID bound by the Owner!
@@ -224,7 +240,7 @@ export async function resolveUserShopRole(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     const networkErr =
-      isOffline || /offline|unavailable|network|failed to get document/i.test(msg)
+      isOffline || /offline|unavailable|network|timeout|failed to get document/i.test(msg)
     if (networkErr) {
       const cached = readCachedShopRole(user.uid, email)
       if (cached) {

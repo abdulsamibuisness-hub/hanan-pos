@@ -46,6 +46,7 @@ import {
   deleteCloudHeldBill,
   deleteStaffInvite,
   normalizeStaffPermissions,
+  readCachedShopRole,
   resolveUserShopRole,
   restoreCloudReceipt,
   restoreCloudScrapIntake,
@@ -538,7 +539,9 @@ export function App() {
     const unsubAuth = onAuthStateChanged(auth, async (currentUser) => {
       cleanupSubs()
       setUser(currentUser)
+      userRef.current = currentUser
       if (!currentUser) {
+        roleRef.current = 'signed-out'
         setCloudRole('signed-out')
         setStaffPermissions(FULL_OWNER_PERMISSIONS)
         permissionsRef.current = FULL_OWNER_PERMISSIONS
@@ -553,12 +556,62 @@ export function App() {
         return
       }
 
-      const resolved = await resolveUserShopRole(currentUser)
-      setCloudRole(resolved.role)
-      setStaffPermissions(resolved.permissions)
-      permissionsRef.current = resolved.permissions
-      setAssignedSalesman(resolved.salesmanName)
-      setAuthReady(true)
+      const normalizedEmail = (currentUser.email || '').trim().toLowerCase()
+      const cachedRole = normalizedEmail
+        ? readCachedShopRole(currentUser.uid, normalizedEmail)
+        : null
+
+      // Instant 0ms boot for returning verified users (Owner or Active Staff) even on slow Wi-Fi!
+      let resolved: { role: CloudRole; salesmanName?: string; permissions: StaffPermissions }
+      if (cachedRole) {
+        resolved = {
+          role: cachedRole.role,
+          salesmanName: cachedRole.salesmanName,
+          permissions: cachedRole.permissions,
+        }
+        roleRef.current = resolved.role
+        setCloudRole(resolved.role)
+        setStaffPermissions(resolved.permissions)
+        permissionsRef.current = resolved.permissions
+        setAssignedSalesman(resolved.salesmanName)
+        setAuthReady(true)
+
+        // Silent background verification — immediately locks/updates if Owner revoked or changed permissions
+        void resolveUserShopRole(currentUser).then((fresh) => {
+          if (userRef.current?.uid !== currentUser.uid) return
+          const prevAtt = Boolean(permissionsRef.current.canMarkAttendance)
+          const nextAtt = Boolean(fresh.permissions.canMarkAttendance)
+          if (fresh.role !== resolved.role) {
+            if (fresh.role !== 'owner' && fresh.role !== 'staff') {
+              setCatalog([])
+              setReceipts([])
+              setHeldBills([])
+              setPinUnlocked(false)
+            }
+            setCloudRole(fresh.role)
+            setStaffPermissions(fresh.permissions)
+            permissionsRef.current = fresh.permissions
+            setAssignedSalesman(fresh.salesmanName)
+            setAuthRefreshTick((t) => t + 1)
+          } else {
+            setStaffPermissions(fresh.permissions)
+            permissionsRef.current = fresh.permissions
+            if (fresh.salesmanName !== resolved.salesmanName) {
+              setAssignedSalesman(fresh.salesmanName)
+            }
+            if (prevAtt !== nextAtt) {
+              setAuthRefreshTick((t) => t + 1)
+            }
+          }
+        })
+      } else {
+        resolved = await resolveUserShopRole(currentUser)
+        setCloudRole(resolved.role)
+        setStaffPermissions(resolved.permissions)
+        permissionsRef.current = resolved.permissions
+        setAssignedSalesman(resolved.salesmanName)
+        setAuthReady(true)
+      }
 
       if (resolved.role !== 'owner' && resolved.role !== 'staff') {
         // Clear any in-memory shop data immediately
