@@ -308,6 +308,7 @@ export function StaffAttendanceTab({
   const [newName, setNewName] = useState('')
   const [newRole, setNewRole] = useState<StaffRole>('Salesman')
   const [newPhone, setNewPhone] = useState('')
+  const [newAddress, setNewAddress] = useState('')
   const [newSalary, setNewSalary] = useState('')
 
   // Half-Day Departure Modal state
@@ -619,6 +620,7 @@ export function StaffAttendanceTab({
       role: newRole,
       active: true,
       phone: newPhone.trim() || undefined,
+      address: newAddress.trim() || undefined,
       monthlySalary:
         isOwner && newSalary.trim()
           ? Math.max(0, Math.round(Number(newSalary) || 0))
@@ -628,6 +630,7 @@ export function StaffAttendanceTab({
     onSaveStaffMember(member)
     setNewName('')
     setNewPhone('')
+    setNewAddress('')
     setNewSalary('')
     setNewRole('Salesman')
     setAddOpen(false)
@@ -1776,6 +1779,16 @@ export function StaffAttendanceTab({
                   />
                 </div>
               )}
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">Address (Optional)</label>
+              <input
+                value={newAddress}
+                onChange={(e) => setNewAddress(e.target.value)}
+                placeholder="Ghar ka pata / mohalla / shehar..."
+                maxLength={300}
+                className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm"
+              />
             </div>
             <button
               type="submit"

@@ -844,18 +844,21 @@ export async function saveCloudStaffMember(m: {
   role: string
   active: boolean
   phone?: string
+  address?: string
   monthlySalary?: number
   leftAt?: number | null
   createdAt: number
   linkedEmail?: string
 }): Promise<void> {
   const email = (m.linkedEmail || '').trim().toLowerCase()
+  const cleanAddr = (m.address || '').trim()
   const payload = cleanUndefined({
     id: m.id.slice(0, 128),
     name: m.name.trim().slice(0, 100),
     role: m.role,
     active: m.active === true,
     phone: m.phone ? m.phone.slice(0, 40) : undefined,
+    address: cleanAddr ? cleanAddr.slice(0, 300) : undefined,
     monthlySalary:
       typeof m.monthlySalary === 'number' && Number.isFinite(m.monthlySalary)
         ? Math.max(0, Math.round(m.monthlySalary))

@@ -716,7 +716,7 @@ service cloud.firestore {
     function isValidStaffMember(data, staffId) {
       return data.keys().hasAll(['id', 'name', 'role', 'active', 'createdAt'])
         && data.keys().hasOnly([
-          'id', 'name', 'role', 'active', 'phone',
+          'id', 'name', 'role', 'active', 'phone', 'address',
           'monthlySalary', 'leftAt', 'createdAt', 'linkedEmail'
         ])
         && data.id is string && data.id.size() > 0 && data.id.size() <= 128
@@ -725,6 +725,7 @@ service cloud.firestore {
         && data.role in ['Salesman', 'Helper / Chhota Larka', 'Godown', 'Other']
         && data.active is bool
         && isValidOptionalString(data, 'phone', 40)
+        && isValidOptionalString(data, 'address', 300)
         && (!('monthlySalary' in data) || (data.monthlySalary is number && data.monthlySalary >= 0 && data.monthlySalary <= 100000000))
         && isValidOptionalNullableTimestampMs(data, 'leftAt')
         && isValidTimestampMs(data.createdAt)

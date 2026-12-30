@@ -461,6 +461,7 @@ export interface StaffMember {
   role: StaffRole
   active: boolean
   phone?: string
+  address?: string
   monthlySalary?: number
   leftAt?: number | null
   createdAt: number

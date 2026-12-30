@@ -3776,6 +3776,7 @@ export function App() {
             role: member.role,
             active: true,
             phone: member.phone?.trim() || undefined,
+            address: member.address?.trim() || undefined,
             leftAt: null,
             createdAt: member.createdAt || Date.now(),
           }
@@ -5738,6 +5739,7 @@ export function App() {
             initialStaffId={selectedKhataStaffId}
             actorName={user.displayName || 'Owner'}
             onAddEntry={handleAddStaffKhataEntry}
+            onSaveStaffMember={isOwnerCloud ? handleSaveStaffMember : undefined}
             onUpdateStaffSalary={
               isOwnerCloud
                 ? (staff, salary) =>

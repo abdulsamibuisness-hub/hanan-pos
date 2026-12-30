@@ -5,10 +5,14 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  MapPin,
   Pencil,
+  Phone,
   Plus,
   Sparkles,
   Trash2,
+  UserPlus,
+  Users,
   Wallet,
   X,
 } from 'lucide-react'
@@ -16,6 +20,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   MONEY_SOURCES,
   MONEY_SOURCE_LABEL,
+  STAFF_ROLES,
   getStaffKhataBalance,
 } from '../lib/financeHelpers'
 import { formatRs, generateId, getPktDateKey, sanitizeNumberInput } from '../lib/format'
@@ -25,6 +30,7 @@ import type {
   StaffKhataEntry,
   StaffKhataTxType,
   StaffMember,
+  StaffRole,
 } from '../types'
 
 interface StaffKhataTabProps {
@@ -36,6 +42,7 @@ interface StaffKhataTabProps {
   initialStaffId?: string | null
   actorName: string
   onAddEntry: (entry: StaffKhataEntry) => void
+  onSaveStaffMember?: (staff: StaffMember) => void
   onUpdateStaffSalary?: (staff: StaffMember, monthlySalary: number) => void
   onDeleteStaffMember?: (staff: StaffMember) => void
 }
@@ -94,6 +101,7 @@ export function StaffKhataTab({
   initialStaffId,
   actorName,
   onAddEntry,
+  onSaveStaffMember,
   onUpdateStaffSalary,
   onDeleteStaffMember,
 }: StaffKhataTabProps) {
@@ -105,6 +113,7 @@ export function StaffKhataTab({
     return roster.filter((s) => s.name.trim().toLowerCase() === match)
   }, [roster, isOwner, lockedStaffName])
 
+  const [khataView, setKhataView] = useState<'khata' | 'directory'>('khata')
   const [selectedStaffId, setSelectedStaffId] = useState<string>(
     initialStaffId || visibleRoster[0]?.id || '',
   )
@@ -113,6 +122,64 @@ export function StaffKhataTab({
   const [salaryModalOpen, setSalaryModalOpen] = useState(false)
   const [salaryDraft, setSalaryDraft] = useState('')
   const [removeTarget, setRemoveTarget] = useState<StaffMember | null>(null)
+  const [staffModalOpen, setStaffModalOpen] = useState(false)
+  const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null)
+  const [formName, setFormName] = useState('')
+  const [formRole, setFormRole] = useState<StaffRole>('Salesman')
+  const [formPhone, setFormPhone] = useState('')
+  const [formAddress, setFormAddress] = useState('')
+  const [formSalary, setFormSalary] = useState('')
+
+  const openAddStaffModal = () => {
+    setEditingStaff(null)
+    setFormName('')
+    setFormRole('Salesman')
+    setFormPhone('')
+    setFormAddress('')
+    setFormSalary('')
+    setStaffModalOpen(true)
+  }
+
+  const openEditStaffModal = (staff: StaffMember) => {
+    setEditingStaff(staff)
+    setFormName(staff.name)
+    setFormRole(staff.role)
+    setFormPhone(staff.phone || '')
+    setFormAddress(staff.address || '')
+    setFormSalary(staff.monthlySalary && staff.monthlySalary > 0 ? String(staff.monthlySalary) : '')
+    setStaffModalOpen(true)
+  }
+
+  const handleSaveStaffForm = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!onSaveStaffMember || !formName.trim()) return
+    const salaryNum = formSalary.trim() ? Math.max(0, Math.round(sanitizeNumberInput(formSalary))) : 0
+    const nextStaff: StaffMember = editingStaff
+      ? {
+          ...editingStaff,
+          name: formName.trim(),
+          role: formRole,
+          phone: formPhone.trim() || undefined,
+          address: formAddress.trim() || undefined,
+          monthlySalary: salaryNum > 0 ? salaryNum : undefined,
+        }
+      : {
+          id: generateId('stf'),
+          name: formName.trim(),
+          role: formRole,
+          active: true,
+          phone: formPhone.trim() || undefined,
+          address: formAddress.trim() || undefined,
+          monthlySalary: salaryNum > 0 ? salaryNum : undefined,
+          createdAt: Date.now(),
+        }
+    onSaveStaffMember(nextStaff)
+    if (!editingStaff) {
+      setSelectedStaffId(nextStaff.id)
+    }
+    setStaffModalOpen(false)
+    setEditingStaff(null)
+  }
 
   useEffect(() => {
     if (initialStaffId) setSelectedStaffId(initialStaffId)
@@ -253,7 +320,7 @@ export function StaffKhataTab({
   }
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-4 px-4 pt-3 pb-24 lg:px-6 lg:py-5">
+    <div className="mx-auto w-full max-w-5xl space-y-4 px-4 pt-3 pb-24 lg:px-6 lg:py-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
@@ -263,9 +330,19 @@ export function StaffKhataTab({
             Auto Tankhwah (30 din hisaab) + Commission + Bonus vs Advance / Payments
           </p>
         </div>
-        {isOwner && activeStaff && (
+        {isOwner && (
           <div className="flex flex-wrap gap-2">
-            {!activeStaff.active && onDeleteStaffMember && (
+            {onSaveStaffMember && (
+              <button
+                type="button"
+                onClick={openAddStaffModal}
+                className="flex h-10 items-center gap-1.5 rounded-xl border border-[#146356]/30 bg-white px-3 text-xs font-extrabold text-[#146356] hover:bg-emerald-50"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                + Naya Larka
+              </button>
+            )}
+            {khataView === 'khata' && activeStaff && !activeStaff.active && onDeleteStaffMember && (
               <button
                 type="button"
                 onClick={() => setRemoveTarget(activeStaff)}
@@ -275,60 +352,325 @@ export function StaffKhataTab({
                 Remove Left Staff
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => openModal('credit')}
-              className="flex h-10 items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-extrabold text-emerald-800"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Credit (Jama)
-            </button>
-            <button
-              type="button"
-              onClick={() => openModal('debit')}
-              className="flex h-10 items-center gap-1 rounded-xl bg-[#146356] px-3 text-xs font-extrabold text-white"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Pay / Advance
-            </button>
+            {khataView === 'khata' && activeStaff && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openModal('credit')}
+                  className="flex h-10 items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-extrabold text-emerald-800"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Credit (Jama)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openModal('debit')}
+                  className="flex h-10 items-center gap-1 rounded-xl bg-[#146356] px-3 text-xs font-extrabold text-white"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Pay / Advance
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
 
-      {/* Staff Picker Cards — Uniform Grid Size on Desktop */}
+      {/* Mode Switcher: Khata Ledger vs Full Staff List (Owner only) */}
       {isOwner && (
-        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 sm:grid sm:grid-cols-3 sm:gap-2.5 sm:overflow-visible md:grid-cols-4 lg:grid-cols-5">
-          {visibleRoster.map((s) => {
-            const bal = getStaffKhataBalance(entries, s.id).balance
-            const selected = activeStaff?.id === s.id
-            return (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setSelectedStaffId(s.id)}
-                className={`flex min-h-[72px] w-[160px] shrink-0 flex-col justify-center rounded-2xl border px-3.5 py-2.5 text-left transition sm:w-full ${
-                  selected
-                    ? 'border-[#146356] bg-[#146356] text-white shadow-sm'
-                    : 'border-slate-200 bg-white text-slate-800 hover:border-[#146356]/40'
-                }`}
-              >
-                <div className="truncate text-xs font-extrabold" title={s.name}>
-                  {s.name}
-                  {!s.active && ' (Left)'}
-                </div>
-                <div className={`truncate tabular-nums text-[10.5px] font-bold ${selected ? 'text-emerald-100' : bal >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                  {formatRs(Math.abs(bal))} {bal >= 0 ? 'Dena Hai' : 'Advance'}
-                </div>
-                <div className={`truncate text-[9.5px] font-semibold ${selected ? 'text-emerald-200' : 'text-slate-400'}`}>
-                  {s.monthlySalary && s.monthlySalary > 0
-                    ? `${formatRs(Math.round(s.monthlySalary / 30))}/din`
-                    : 'Salary not set'}
-                </div>
-              </button>
-            )
-          })}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setKhataView('khata')}
+            className={`flex h-10 items-center justify-center gap-1.5 rounded-2xl text-xs font-extrabold transition ${
+              khataView === 'khata'
+                ? 'bg-[#146356] text-white shadow-sm'
+                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Wallet className="h-4 w-4" />
+            Khata &amp; Hisaab
+          </button>
+          <button
+            type="button"
+            onClick={() => setKhataView('directory')}
+            className={`flex h-10 items-center justify-center gap-1.5 rounded-2xl text-xs font-extrabold transition ${
+              khataView === 'directory'
+                ? 'bg-[#146356] text-white shadow-sm'
+                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Users className="h-4 w-4" />
+            All Staff List ({visibleRoster.filter((s) => s.active !== false).length})
+          </button>
         </div>
       )}
+
+      {/* Full Staff Directory View (1-Line Table on Desktop, Compact Cards on Mobile) */}
+      {isOwner && khataView === 'directory' && (
+        <div className="space-y-3">
+          {visibleRoster.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
+              <Users className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+              Abhi koi larka add nahi hai. Upar <strong>+ Naya Larka</strong> dabayein.
+            </div>
+          ) : (
+            <>
+              {/* Desktop 1-Line-Per-Boy Table */}
+              <div className="hidden overflow-x-auto rounded-3xl border border-slate-200 bg-white shadow-2xs sm:block">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Name &amp; Role</th>
+                      <th className="px-3 py-3">Phone</th>
+                      <th className="px-3 py-3">Address</th>
+                      <th className="px-3 py-3 text-right">Monthly Salary</th>
+                      <th className="px-3 py-3 text-right">Khata Baqi</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {visibleRoster.map((s) => {
+                      const bal = getStaffKhataBalance(entries, s.id).balance
+                      const hasSalary = Boolean(s.monthlySalary && s.monthlySalary > 0)
+                      return (
+                        <tr
+                          key={s.id}
+                          className={`transition hover:bg-emerald-50/40 ${!s.active ? 'bg-slate-50/80 opacity-75' : ''}`}
+                        >
+                          <td className="whitespace-nowrap px-4 py-2.5">
+                            <div className="flex items-center gap-2">
+                              <span className="font-extrabold text-slate-900">{s.name}</span>
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                {s.role}
+                              </span>
+                              {!s.active && (
+                                <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                                  Left
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 font-semibold tabular-nums text-slate-700">
+                            {s.phone || '—'}
+                          </td>
+                          <td className="max-w-[220px] truncate px-3 py-2.5 text-slate-600" title={s.address || ''}>
+                            {s.address || '—'}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                            {hasSalary ? (
+                              <div>
+                                <div className="font-extrabold text-[#146356]">{formatRs(s.monthlySalary!)}</div>
+                                <div className="text-[10px] font-semibold text-slate-400">
+                                  {formatRs(Math.round(s.monthlySalary! / 30))}/din
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] font-semibold text-slate-400">Optional (Not set)</span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-extrabold tabular-nums">
+                            <span className={bal >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
+                              {formatRs(Math.abs(bal))} {bal >= 0 ? 'Dena' : 'Adv'}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              {onSaveStaffMember && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditStaffModal(s)}
+                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-extrabold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  Edit
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedStaffId(s.id)
+                                  setKhataView('khata')
+                                }}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#146356] px-2.5 text-[11px] font-extrabold text-white"
+                              >
+                                Khata
+                              </button>
+                              {!s.active && onDeleteStaffMember && (
+                                <button
+                                  type="button"
+                                  onClick={() => setRemoveTarget(s)}
+                                  title="Remove Left Staff"
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Compact Cards */}
+              <div className="space-y-2 sm:hidden">
+                {visibleRoster.map((s) => {
+                  const bal = getStaffKhataBalance(entries, s.id).balance
+                  const hasSalary = Boolean(s.monthlySalary && s.monthlySalary > 0)
+                  return (
+                    <div
+                      key={s.id}
+                      className={`space-y-2 rounded-2xl border border-slate-200 bg-white p-3.5 ${!s.active ? 'opacity-80' : ''}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-extrabold text-slate-900">{s.name}</span>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                              {s.role}
+                            </span>
+                            {!s.active && (
+                              <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                                Left
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-600">
+                            <span className="inline-flex items-center gap-1">
+                              <Phone className="h-3 w-3 text-slate-400" />
+                              {s.phone || 'No phone'}
+                            </span>
+                            {s.address && (
+                              <span className="inline-flex items-center gap-1">
+                                <MapPin className="h-3 w-3 text-slate-400" />
+                                {s.address}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right tabular-nums">
+                          <div className={`text-xs font-black ${bal >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                            {formatRs(Math.abs(bal))}
+                          </div>
+                          <div className="text-[9.5px] font-bold text-slate-400">
+                            {bal >= 0 ? 'Dena Hai' : 'Advance'}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                        <div className="text-[11px] font-bold text-slate-600">
+                          {hasSalary ? (
+                            <span className="text-[#146356]">
+                              {formatRs(s.monthlySalary!)} / mo ({formatRs(Math.round(s.monthlySalary! / 30))}/din)
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">Salary: Optional (Not set)</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {onSaveStaffMember && (
+                            <button
+                              type="button"
+                              onClick={() => openEditStaffModal(s)}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-[11px] font-extrabold text-slate-700"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Edit
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedStaffId(s.id)
+                              setKhataView('khata')
+                            }}
+                            className="inline-flex h-8 items-center rounded-lg bg-[#146356] px-2.5 text-[11px] font-extrabold text-white"
+                          >
+                            Khata
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Khata & Hisaab View */}
+      {(!isOwner || khataView === 'khata') && (
+        <>
+          {/* Staff Picker Cards — Uniform Grid Size on Desktop */}
+          {isOwner && (
+            <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 sm:grid sm:grid-cols-3 sm:gap-2.5 sm:overflow-visible md:grid-cols-4 lg:grid-cols-5">
+              {visibleRoster.map((s) => {
+                const bal = getStaffKhataBalance(entries, s.id).balance
+                const selected = activeStaff?.id === s.id
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setSelectedStaffId(s.id)}
+                    className={`flex min-h-[72px] w-[160px] shrink-0 flex-col justify-center rounded-2xl border px-3.5 py-2.5 text-left transition sm:w-full ${
+                      selected
+                        ? 'border-[#146356] bg-[#146356] text-white shadow-sm'
+                        : 'border-slate-200 bg-white text-slate-800 hover:border-[#146356]/40'
+                    }`}
+                  >
+                    <div className="truncate text-xs font-extrabold" title={s.name}>
+                      {s.name}
+                      {!s.active && ' (Left)'}
+                    </div>
+                    <div className={`truncate tabular-nums text-[10.5px] font-bold ${selected ? 'text-emerald-100' : bal >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {formatRs(Math.abs(bal))} {bal >= 0 ? 'Dena Hai' : 'Advance'}
+                    </div>
+                    <div className={`truncate text-[9.5px] font-semibold ${selected ? 'text-emerald-200' : 'text-slate-400'}`}>
+                      {s.monthlySalary && s.monthlySalary > 0
+                        ? `${formatRs(Math.round(s.monthlySalary / 30))}/din`
+                        : 'Salary not set'}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {/* Selected Boy Quick Contact Bar (Owner) */}
+          {isOwner && activeStaff && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-extrabold text-slate-900">{activeStaff.name}</span>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                  {activeStaff.role}
+                </span>
+                <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                  <Phone className="h-3 w-3 text-slate-400" />
+                  {activeStaff.phone || 'Phone not added'}
+                </span>
+                {activeStaff.address && (
+                  <span className="inline-flex items-center gap-1 text-slate-600">
+                    <MapPin className="h-3 w-3 text-slate-400" />
+                    {activeStaff.address}
+                  </span>
+                )}
+              </div>
+              {onSaveStaffMember && (
+                <button
+                  type="button"
+                  onClick={() => openEditStaffModal(activeStaff)}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-extrabold text-slate-700 hover:bg-emerald-50 hover:text-[#146356]"
+                >
+                  <Pencil className="h-3 w-3" />
+                  Edit Details
+                </button>
+              )}
+            </div>
+          )}
 
       {!activeStaff ? (
         <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
@@ -574,6 +916,8 @@ export function StaffKhataTab({
           </div>
         </>
       )}
+        </>
+      )}
 
       {/* Add Debit / Credit Modal */}
       {modalOpen && activeStaff && (
@@ -777,6 +1121,114 @@ export function StaffKhataTab({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Add / Edit Full Staff Details Modal (Owner only) */}
+      {staffModalOpen && onSaveStaffMember && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 sm:items-center sm:p-4"
+          onClick={() => setStaffModalOpen(false)}
+        >
+          <form
+            onSubmit={handleSaveStaffForm}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-3 rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  {editingStaff ? `Edit Staff — ${editingStaff.name}` : '+ Naya Larka Add Karein'}
+                </h3>
+                <p className="text-[11px] font-medium text-slate-500">
+                  Puri detail &amp; optional monthly salary (auto 30-din hisaab)
+                </p>
+              </div>
+              <button type="button" onClick={() => setStaffModalOpen(false)} className="text-slate-400">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">Name *</label>
+              <input
+                required
+                value={formName}
+                onChange={(e) => setFormName(e.target.value)}
+                placeholder="e.g., Bilal Ahmed"
+                className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm font-semibold"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">Role</label>
+              <select
+                value={formRole}
+                onChange={(e) => setFormRole(e.target.value as StaffRole)}
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold"
+              >
+                {STAFF_ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">Phone Number</label>
+                <input
+                  value={formPhone}
+                  onChange={(e) => setFormPhone(e.target.value)}
+                  placeholder="03xx..."
+                  className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">Monthly Salary (Rs.)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={formSalary}
+                  onChange={(e) => setFormSalary(e.target.value)}
+                  placeholder="Optional"
+                  className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm font-bold"
+                />
+              </div>
+            </div>
+            {(() => {
+              const n = Math.max(0, Math.round(sanitizeNumberInput(formSalary)))
+              if (n <= 0) return null
+              return (
+                <div className="rounded-xl bg-emerald-50 px-3 py-2 text-[11.5px] font-bold text-emerald-900">
+                  1 Din (Present/Late): <strong>+{formatRs(Math.round(n / 30))}</strong> • Half-Day: <strong>+{formatRs(Math.round((n / 30) * 0.5))}</strong>
+                </div>
+              )
+            })()}
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-600">Address (Optional)</label>
+              <input
+                value={formAddress}
+                onChange={(e) => setFormAddress(e.target.value)}
+                placeholder="Ghar ka pata / mohalla / shehar..."
+                maxLength={300}
+                className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setStaffModalOpen(false)}
+                className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-11 flex-1 rounded-xl bg-[#146356] text-xs font-extrabold text-white"
+              >
+                {editingStaff ? 'Save Changes' : 'Save Staff Member'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
