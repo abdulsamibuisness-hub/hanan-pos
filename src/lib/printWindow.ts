@@ -157,11 +157,13 @@ export function printReceiptFromComputer(receipt: Receipt, settings: ShopSetting
   .addr-box {
     border: 1.25px dashed #000;
     border-radius: 6px;
-    padding: 5px 7px;
+    padding: 5px 6px;
     font-weight: 700;
-    font-size: ${widthMm === 58 ? '10px' : '11px'};
+    font-size: ${widthMm === 58 ? '9.5px' : '10.5px'};
     line-height: 1.35;
     text-align: center;
+    white-space: pre-line;
+    text-wrap: balance;
     margin-top: 6px;
   }
   .ticket {
