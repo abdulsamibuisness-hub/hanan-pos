@@ -281,9 +281,9 @@ export function StaffKhataTab({
         )}
       </div>
 
-      {/* Staff Picker Chips */}
+      {/* Staff Picker Cards — Uniform Grid Size on Desktop */}
       {isOwner && (
-        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
+        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 sm:grid sm:grid-cols-3 sm:gap-2.5 sm:overflow-visible md:grid-cols-4 lg:grid-cols-5">
           {visibleRoster.map((s) => {
             const bal = getStaffKhataBalance(entries, s.id).balance
             const selected = activeStaff?.id === s.id
@@ -292,24 +292,24 @@ export function StaffKhataTab({
                 key={s.id}
                 type="button"
                 onClick={() => setSelectedStaffId(s.id)}
-                className={`shrink-0 rounded-2xl border px-3.5 py-2 text-left transition ${
+                className={`flex min-h-[72px] w-[160px] shrink-0 flex-col justify-center rounded-2xl border px-3.5 py-2.5 text-left transition sm:w-full ${
                   selected
                     ? 'border-[#146356] bg-[#146356] text-white shadow-sm'
-                    : 'border-slate-200 bg-white text-slate-800'
+                    : 'border-slate-200 bg-white text-slate-800 hover:border-[#146356]/40'
                 }`}
               >
-                <div className="text-xs font-extrabold">
+                <div className="truncate text-xs font-extrabold" title={s.name}>
                   {s.name}
                   {!s.active && ' (Left)'}
                 </div>
-                <div className={`tabular-nums text-[10.5px] font-bold ${selected ? 'text-emerald-100' : bal >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                <div className={`truncate tabular-nums text-[10.5px] font-bold ${selected ? 'text-emerald-100' : bal >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
                   {formatRs(Math.abs(bal))} {bal >= 0 ? 'Dena Hai' : 'Advance'}
                 </div>
-                {s.monthlySalary && s.monthlySalary > 0 ? (
-                  <div className={`text-[9.5px] font-semibold ${selected ? 'text-emerald-200' : 'text-slate-400'}`}>
-                    {formatRs(Math.round(s.monthlySalary / 30))}/din
-                  </div>
-                ) : null}
+                <div className={`truncate text-[9.5px] font-semibold ${selected ? 'text-emerald-200' : 'text-slate-400'}`}>
+                  {s.monthlySalary && s.monthlySalary > 0
+                    ? `${formatRs(Math.round(s.monthlySalary / 30))}/din`
+                    : 'Salary not set'}
+                </div>
               </button>
             )
           })}
