@@ -320,6 +320,11 @@ export function StaffAttendanceTab({
 
   const activeStaff = useMemo(() => roster.filter((s) => s.active !== false), [roster])
   const leftStaff = useMemo(() => roster.filter((s) => s.active === false), [roster])
+  const [showLeftInReport, setShowLeftInReport] = useState(false)
+  const reportRoster = useMemo(
+    () => (showLeftInReport ? roster : activeStaff),
+    [showLeftInReport, roster, activeStaff],
+  )
 
   const recordMap = useMemo(() => {
     const m = new Map<string, AttendanceRecord>()
@@ -656,7 +661,7 @@ export function StaffAttendanceTab({
 
   // Range Report calculations
   const reportRows = useMemo(() => {
-    return roster.map((s) => {
+    return reportRoster.map((s) => {
       const logs = records
         .filter((r) => r.staffId === s.id && r.dateKey >= reportFrom && r.dateKey <= reportTo)
         .sort((a, b) => b.dateKey.localeCompare(a.dateKey))
@@ -675,7 +680,7 @@ export function StaffAttendanceTab({
       const netWorkingDays = present + late + halfDay * 0.5
       return { staff: s, present, late, halfDay, absent, leave, netWorkingDays, logs }
     })
-  }, [roster, records, reportFrom, reportTo])
+  }, [reportRoster, records, reportFrom, reportTo])
 
   // Daily Commission & Target Bonus per date for selected boy (Owner-only!)
   const selectedBoyReport = useMemo(() => {
@@ -1357,8 +1362,35 @@ export function StaffAttendanceTab({
 
             {/* Boy Selector Chips with Checkmark Review Tracking */}
             <div>
-              <div className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                Larka Select Karein (All Days Report + Commission + Khata)
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                  Larka Select Karein (All Days Report + Commission + Khata)
+                </span>
+                {leftStaff.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowLeftInReport((v) => {
+                        const next = !v
+                        if (
+                          !next &&
+                          selectedReportStaffId !== 'all' &&
+                          leftStaff.some((ls) => ls.id === selectedReportStaffId)
+                        ) {
+                          setSelectedReportStaffId('all')
+                        }
+                        return next
+                      })
+                    }}
+                    className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-extrabold transition ${
+                      showLeftInReport
+                        ? 'bg-slate-700 text-white'
+                        : 'border border-slate-300 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {showLeftInReport ? `Hide Left (${leftStaff.length})` : `Show Left (${leftStaff.length})`}
+                  </button>
+                )}
               </div>
               <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
                 <button
@@ -1370,11 +1402,12 @@ export function StaffAttendanceTab({
                       : 'border border-slate-200 bg-slate-50 text-slate-700'
                   }`}
                 >
-                  All Staff ({roster.length})
+                  All Staff ({reportRoster.length})
                 </button>
-                {roster.map((s) => {
+                {reportRoster.map((s) => {
                   const selected = selectedReportStaffId === s.id
                   const isChecked = checkedStaffIds.has(s.id)
+                  const isLeft = s.active === false
                   return (
                     <button
                       key={s.id}
@@ -1382,14 +1415,23 @@ export function StaffAttendanceTab({
                       onClick={() => setSelectedReportStaffId(s.id)}
                       className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-extrabold transition ${
                         selected
-                          ? 'bg-[#146356] text-white shadow-sm'
-                          : isChecked
-                            ? 'border border-emerald-300 bg-emerald-50 text-emerald-900'
-                            : 'border border-slate-200 bg-white text-slate-700'
+                          ? isLeft
+                            ? 'bg-slate-700 text-white shadow-sm'
+                            : 'bg-[#146356] text-white shadow-sm'
+                          : isLeft
+                            ? 'border border-slate-300 bg-slate-100 text-slate-500'
+                            : isChecked
+                              ? 'border border-emerald-300 bg-emerald-50 text-emerald-900'
+                              : 'border border-slate-200 bg-white text-slate-700'
                       }`}
                     >
                       {isChecked && <CheckCircle2 className="h-3.5 w-3.5" />}
                       {s.name}
+                      {isLeft && (
+                        <span className="rounded bg-black/15 px-1 py-0.2 text-[9px] font-bold uppercase">
+                          Left
+                        </span>
+                      )}
                     </button>
                   )
                 })}
@@ -1409,6 +1451,11 @@ export function StaffAttendanceTab({
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
                       {selectedBoyReport.row.staff.role}
                     </span>
+                    {selectedBoyReport.row.staff.active === false && (
+                      <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                        Left
+                      </span>
+                    )}
                   </div>
                   <p className="text-[11px] text-slate-500">
                     {reportFrom} → {reportTo}
