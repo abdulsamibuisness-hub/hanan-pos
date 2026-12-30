@@ -21,10 +21,10 @@ export const APP_THEMES: AppThemeOption[] = [
   {
     id: 'emerald',
     label: 'Digi Emerald',
-    subtitle: 'Bright Clean Green (No Black)',
-    bgSwatch: '#EEF5F3',
+    subtitle: 'Bold Emerald Header & Mint (No Black)',
+    bgSwatch: '#E6F2EE',
     cardSwatch: '#FFFFFF',
-    accentSwatch: '#006E55',
+    accentSwatch: '#008266',
   },
   {
     id: 'dark',

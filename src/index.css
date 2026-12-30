@@ -356,37 +356,139 @@ html[data-theme="dark"] #printable-thermal-receipt .bg-black * {
   color: #FFFFFF !important;
 }
 
-/* Digi Emerald — bright modern emerald theme (ZERO black surfaces!) */
+/* Digi Emerald — vivid bright emerald header + cool mint canvas (ZERO black!) */
 html[data-theme="emerald"],
 html[data-theme="emerald"] body {
-  background-color: #EEF5F3 !important;
-  color: #13302A !important;
+  background-color: #E6F2EE !important;
+  color: #0F2E27 !important;
 }
 html[data-theme="emerald"] .bg-\[\#F6F4EE\],
-html[data-theme="emerald"] .bg-\[\#F8F6F1\] {
-  background-color: #EEF5F3 !important;
+html[data-theme="emerald"] .bg-\[\#F8F6F1\],
+html[data-theme="emerald"] .bg-\[\#F4F5F7\] {
+  background-color: #E6F2EE !important;
 }
-html[data-theme="emerald"] .bg-\[\#146356\] {
-  background-color: #006E55 !important;
+/* Bold full-width emerald top header (both Main POS and Haazri Only) */
+html[data-theme="emerald"] header {
+  background: linear-gradient(135deg, #006E55 0%, #059669 100%) !important;
+  border-color: #005C47 !important;
+  box-shadow: 0 4px 18px rgba(0, 110, 85, 0.22) !important;
 }
-html[data-theme="emerald"] .text-\[\#146356\] {
+html[data-theme="emerald"] header h1 {
+  color: #FFFFFF !important;
+}
+html[data-theme="emerald"] header h1 + div,
+html[data-theme="emerald"] header h1 + div > span,
+html[data-theme="emerald"] header h1 + div button,
+html[data-theme="emerald"] header h1 + div button svg {
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+html[data-theme="emerald"] header h1 + div .bg-\[\#E2EFEA\] {
+  background-color: rgba(255, 255, 255, 0.22) !important;
+  --tw-ring-color: rgba(255, 255, 255, 0.4) !important;
+  color: #FFFFFF !important;
+}
+/* Keep shop logo crisp on pure white tile */
+html[data-theme="emerald"] header img.bg-white {
+  background-color: #FFFFFF !important;
+  border-color: rgba(255, 255, 255, 0.65) !important;
+}
+/* Sidebar menu icon button as crisp glass button */
+html[data-theme="emerald"] header button[aria-label="Open menu sidebar"] {
+  background-color: rgba(255, 255, 255, 0.18) !important;
+  border-color: rgba(255, 255, 255, 0.36) !important;
+  color: #FFFFFF !important;
+}
+html[data-theme="emerald"] header button[aria-label="Open menu sidebar"]:hover {
+  background-color: rgba(255, 255, 255, 0.28) !important;
+}
+/* Desktop top nav sits directly on the emerald gradient (no white box) */
+html[data-theme="emerald"] header nav {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+html[data-theme="emerald"] header nav button:not(.bg-\[\#FBEAD6\]) {
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+html[data-theme="emerald"] header nav button:not(.bg-\[\#FBEAD6\]):hover {
+  background-color: rgba(255, 255, 255, 0.16) !important;
+  color: #FFFFFF !important;
+}
+html[data-theme="emerald"] header nav button.bg-\[\#FBEAD6\] {
+  background-color: #FFFFFF !important;
+  color: #006E55 !important;
+  --tw-ring-color: #FFFFFF !important;
+  box-shadow: 0 2px 8px rgba(0, 56, 42, 0.16) !important;
+}
+html[data-theme="emerald"] header nav button span.bg-\[\#146356\] {
+  background-color: #008266 !important;
+  color: #FFFFFF !important;
+}
+/* Primary header buttons (Sale F1 / Install App) pop cleanly as crisp white chips */
+html[data-theme="emerald"] header button.bg-\[\#146356\],
+html[data-theme="emerald"] header button.bg-\[\#0F4E44\] {
+  background-color: #FFFFFF !important;
+  border-color: #FFFFFF !important;
   color: #006E55 !important;
 }
+html[data-theme="emerald"] header button.bg-\[\#146356\]:hover,
+html[data-theme="emerald"] header button.bg-\[\#0F4E44\]:hover {
+  background-color: #ECFDF5 !important;
+}
+html[data-theme="emerald"] header button.bg-\[\#146356\] kbd,
+html[data-theme="emerald"] header button.bg-\[\#0F4E44\] kbd {
+  background-color: #D1FAE5 !important;
+  color: #005C47 !important;
+}
+/* Subtle emerald-tinted offline banner inside Haazri header */
+html[data-theme="emerald"] header > div.bg-amber-50 {
+  background-color: #FEF3C7 !important;
+  color: #78350F !important;
+}
+/* Active pills & solid buttons throughout the app (zero black!) */
+html[data-theme="emerald"] .bg-\[\#146356\],
+html[data-theme="emerald"] .bg-\[\#1C211E\],
+html[data-theme="emerald"] .bg-slate-900 {
+  background-color: #008266 !important;
+  color: #FFFFFF !important;
+}
+html[data-theme="emerald"] .hover\:bg-\[\#0F4E44\]:hover {
+  background-color: #006B54 !important;
+}
+html[data-theme="emerald"] .text-\[\#146356\] {
+  color: #007A5E !important;
+}
 html[data-theme="emerald"] .border-\[\#146356\] {
-  border-color: #006E55 !important;
+  border-color: #008266 !important;
 }
 html[data-theme="emerald"] .bg-\[\#E2EFEA\],
 html[data-theme="emerald"] .bg-\[\#E2EFEA\]\/85,
 html[data-theme="emerald"] .bg-\[\#E2EFEA\]\/70 {
-  background-color: #D6ECE6 !important;
+  background-color: #CEEAE1 !important;
 }
-html[data-theme="emerald"] header {
-  background-color: #F4FAF8 !important;
-  border-color: #CBE2DA !important;
+/* Crisp white cards with soft mint borders */
+html[data-theme="emerald"] main section {
+  border-color: #BFE2D6 !important;
 }
-html[data-theme="emerald"] .bg-\[\#1C211E\],
-html[data-theme="emerald"] .bg-slate-900 {
-  background-color: #006E55 !important;
+/* Mobile bottom tab navigation */
+html[data-theme="emerald"] nav[aria-label="Bottom tab navigation"] {
+  background-color: #FFFFFF !important;
+  border-color: #BFE2D6 !important;
+  box-shadow: 0 -4px 16px rgba(0, 110, 85, 0.08) !important;
+}
+html[data-theme="emerald"] nav[aria-label="Bottom tab navigation"] button.text-\[\#A0641B\] {
+  color: #007A5E !important;
+}
+/* Keep thermal receipts crisp pure black-on-white */
+html[data-theme="emerald"] .thermal-paper,
+html[data-theme="emerald"] #printable-thermal-receipt {
+  background-color: #FFFFFF !important;
+  color: #000000 !important;
+}
+html[data-theme="emerald"] .thermal-paper .bg-black,
+html[data-theme="emerald"] #printable-thermal-receipt .bg-black {
+  background-color: #000000 !important;
+  color: #FFFFFF !important;
 }
 
 
