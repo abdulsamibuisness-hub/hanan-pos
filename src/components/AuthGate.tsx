@@ -12,7 +12,7 @@ import {
   Phone,
   ShieldAlert,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import hananLogo from '../assets/hanan-logo.png'
 import { LIVE_WEB_APP_URL } from '../lib/firebase'
 import { formatUserLoginLabel } from '../lib/staffCredentials'
@@ -43,6 +43,8 @@ export function AuthGate({
   const [showPass, setShowPass] = useState(false)
   const [credError, setCredError] = useState('')
   const [credBusy, setCredBusy] = useState(false)
+  const [loadPct, setLoadPct] = useState(3)
+  const [loadSeconds, setLoadSeconds] = useState(0)
 
   const isNativeApk = Capacitor.isNativePlatform()
   const standaloneUrl = isNativeApk
@@ -50,6 +52,26 @@ export function AuthGate({
     : typeof window !== 'undefined' && window.location.hostname !== 'localhost'
       ? window.location.href
       : LIVE_WEB_APP_URL
+
+  useEffect(() => {
+    if (authReady) {
+      setLoadPct(100)
+      return
+    }
+    const started = Date.now()
+    const timer = window.setInterval(() => {
+      const elapsedSec = (Date.now() - started) / 1000
+      setLoadSeconds(elapsedSec)
+      const target =
+        elapsedSec < 1
+          ? Math.round(3 + elapsedSec * 40)
+          : elapsedSec < 3.5
+            ? Math.round(43 + ((elapsedSec - 1) / 2.5) * 35)
+            : Math.min(95, Math.round(78 + (elapsedSec - 3.5) * 3))
+      setLoadPct((prev) => Math.max(prev, Math.min(95, target)))
+    }, 120)
+    return () => window.clearInterval(timer)
+  }, [authReady])
 
   const handleCredSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -67,6 +89,14 @@ export function AuthGate({
   }
 
   if (!authReady) {
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false
+    const stageText = isOffline
+      ? 'Offline mode — local session check ho raha hai…'
+      : loadPct < 45
+        ? 'Checking account access…'
+        : loadPct < 80
+          ? 'Account verify ho raha hai…'
+          : 'POS khul raha hai…'
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F6F4EE] p-6 text-center">
         <img
@@ -74,11 +104,38 @@ export function AuthGate({
           alt="Hanan Crockery Centre"
           className="mb-4 h-20 w-20 rounded-2xl border border-[#E5E2D9] bg-white object-contain p-1.5 shadow-sm"
         />
-        <div className="text-sm font-bold text-[#1C211E]">Checking account access…</div>
-        <div className="mt-2 flex items-center gap-2 text-xs font-medium text-[#5A625D]">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#146356]" />
-          <span>Just a moment…</span>
+        <div className="text-sm font-bold text-[#1C211E]">{stageText}</div>
+        <div className="mt-4 w-full max-w-[240px]">
+          <div className="mb-1.5 flex items-center justify-between text-[11px] font-extrabold text-[#146356]">
+            <span className="inline-flex items-center gap-1.5">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Loading
+            </span>
+            <span className="tabular-nums">{loadPct}%</span>
+          </div>
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E2EFEA]">
+            <div
+              style={{ width: `${loadPct}%` }}
+              className="h-full rounded-full bg-[#146356] transition-[width] duration-150 ease-out"
+            />
+          </div>
         </div>
+        {loadSeconds >= 5 && (
+          <div className="mt-5 flex flex-col items-center gap-2">
+            <p className="max-w-[260px] text-[11.5px] font-medium text-[#5A625D]">
+              {isOffline
+                ? 'Internet band hai — pehli dafa login ke liye net zaroori hai.'
+                : 'Internet thora slow lag raha hai. Agar ruka rahe to Retry dabayein.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="rounded-xl border border-[#146356]/30 bg-white px-4 py-2 text-xs font-extrabold text-[#146356] shadow-2xs active:scale-95"
+            >
+              Dobara Koshish (Retry)
+            </button>
+          </div>
+        )}
       </div>
     )
   }

@@ -8,12 +8,15 @@ import {
   createUserWithEmailAndPassword,
   getAuth,
   inMemoryPersistence,
+  indexedDBLocalPersistence,
+  initializeAuth,
   setPersistence,
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   updateProfile,
+  type Auth,
   type User,
 } from 'firebase/auth'
 import { parseLoginIdentifier } from './staffCredentials'
@@ -50,10 +53,18 @@ try {
 }
 
 export const db = firestoreInstance
-export const auth = getAuth(app)
 
-// Persist auth sessions cleanly in localStorage/IndexedDB across reloads
-void setPersistence(auth, browserLocalPersistence).catch(() => {})
+let authInstance: Auth
+try {
+  authInstance = initializeAuth(app, {
+    persistence: [browserLocalPersistence, indexedDBLocalPersistence],
+    popupRedirectResolver: browserPopupRedirectResolver,
+  })
+} catch {
+  authInstance = getAuth(app)
+}
+
+export const auth = authInstance
 
 /**
  * Re-enables Firestore network after connectivity returns and waits (bounded)
