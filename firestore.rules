@@ -4,13 +4,13 @@ rules_version = '2';
 // - /users/{userId} (UID): uid (string, immutable), displayName (string <= 100), salesmanName (string <= 80, optional), role ('owner'|'staff'), updatedAt (number) — PII-free
 // - /users_private/{userId} (UID): uid (string, immutable), email (string <= 320, lowercase == verified auth token email), updatedAt (number)
 // - /staff_invites/{email} (lowercase email): email (string == docId == lowercase), salesmanName (string <= 80), active (bool), addedAt (number), permissions (optional map: canDirectPrint, canAddItems, canEditItems, canDeleteItems, canShareReceipts, canEditSettings, canPrintChaiSlip, canManageProducts, canAccessComplaints, canAccessTransfers, canAccessDadaAbu, canViewOwnKhata, canAddScrapExchange, canMarkAttendance — each optional bool; canPrintChaiSlip defaults false, canMarkAttendance defaults false), boundUid (optional string <= 128), loginType (optional 'google'|'phone'|'username'), loginLabel (optional string <= 80)
-// - /config/shop: shopName, shortName, address, phone, urduPolicy, salesmen (list 1..100), showLogoOnReceipt, logoSizePx (int 60..400), ditherThreshold (optional int 0..255), ditherMode (optional 'floyd-steinberg'|'atkinson'|'threshold'), paperWidthMm, marginMm, printerIp, printerPort (int 1..65535), autoCut, openDrawer, requireApprovalBeforePrint (bool), approvalPrintTarget ('owner-computer'|'staff-phone'), updatedAt
+// - /config/shop: shopName, shortName, address, phone, urduPolicy, salesmen (list 1..100), categories (optional list <= 200), showLogoOnReceipt, logoSizePx (int 60..400), ditherThreshold (optional int 0..255), ditherMode (optional 'floyd-steinberg'|'atkinson'|'threshold'), paperWidthMm, marginMm, printerIp, printerPort (int 1..65535), autoCut, openDrawer, requireApprovalBeforePrint (bool), approvalPrintTarget ('owner-computer'|'staff-phone'), updatedAt
 // - /config/logo: logoDataUrl (string 1..500000 matching data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+), updatedAt (number)
 // - /config/owners_allowlist: emails (list 0..3 lowercase valid emails), updatedAt (timestamp ms) — owner-only (never staff-readable)
 // - /config/owners_pins: owners (list 0..3 OwnerAccount maps: id, displayName, email lowercase, optional pinSalt <= 128, optional pinHash <= 128, updatedAt), updatedAt (timestamp ms) — owner-only (never staff-readable)
 // - /config/attendance: lateAfterTime (string HH:MM 24h), pinEnabled (bool), pinSalt (optional string <= 128), pinHash (optional string <= 128), updatedAt (timestamp ms) — readable by owner or staff with canMarkAttendance; writable only by owner
 // - /access_requests/{uid} (UID): uid (string == docId, 1..128), email (string <= 320, lowercase == verified auth token email), displayName (string 1..100), requestedAt (number), status ('pending'|'approved'|'rejected')
-// - /items/{itemId}: id (string <= 128), name (<= 200), category (<= 80), sku (<= 64), price (number >= 0), createdByUid (immutable), updatedAt (number); optional: barcode (<= 80), purchaseCost (0..100000000), warranty (<= 160), stockByLocation (map keys in main/godown/branch2, each -1000000..1000000), lowStockThreshold (0..100000), hasPhoto (bool), photoUpdatedAt (timestamp ms), deletedAt (null|timestamp ms), deletedBy (<= 80), createdAt (timestamp ms)
+// - /items/{itemId}: id (string <= 128), name (<= 200), category (<= 80), sku (<= 64), price (number >= 0), createdByUid (immutable), updatedAt (number); optional: subCategory (<= 80), barcode (<= 80), purchaseCost (0..100000000), warranty (<= 160), stockByLocation (map keys in main/godown/branch2, each -1000000..1000000), lowStockThreshold (0..100000), hasPhoto (bool), photoUpdatedAt (timestamp ms), deletedAt (null|timestamp ms), deletedBy (<= 80), createdAt (timestamp ms)
 // - /item_photos/{itemId}: itemId (string == docId, 1..128), dataUrl (string 1..100000 matching data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+), updatedAt (timestamp ms)
 // - /receipts/{receiptId}: id, invoiceNumber, createdAt, createdByUid (immutable), customerName (optional <= 120), salesman (<= 80), paymentMethod ('Cash'|'Card'|'Transfer'), items (list 1..200), subtotal, discount, total (== subtotal - discount), status ('Pending Approval'|'Approved'|'Rejected'|'Printed (LAN)'|'Sent to Print'|'Shared'|'Saved'), paperWidthMm, marginMm, note (optional <= 500); optional: profit (-1000000000..1000000000), stockDeducted (bool), advancePaid (0..total), remainingBalance (0..total), balanceSettledAt (null|timestamp ms), balanceSettledMethod ('Cash'|'Card'|'Transfer'), paidAmount (0..1000000000), paymentBreakdown (list <= 50), scrapItems (list <= 100), scrapCredit (0..1000000000), cashRefundToCustomer (0..1000000000), cashRefundSource (MoneySource), talliedBy (<= 100), talliedAt (null|timestamp ms), approvedBy (<= 100), approvedByOwnerId (<= 128), approvedAt (null|timestamp ms), clearedAt (null|timestamp ms), customerId (<= 128), salesmanId (<= 128), deletedAt (null|timestamp ms, owner-only update), deletedBy (<= 80, owner-only update)
 // - /heldBills/{billId}: id, ownerId (immutable), label (<= 120), customerName (optional null|string <= 120), items (list 0..200, allows optional item fields such as barcode/purchaseCost/isOutsideItem), paymentMethod, salesman, customTotal (optional null|number 0..1000000000), advancePaid (optional null|number 0..1000000000), paymentBreakdown (optional list <= 50), heldAt (immutable)
@@ -307,7 +307,7 @@ service cloud.firestore {
       return data.keys().hasAll(['shopName', 'shortName', 'salesmen', 'updatedAt'])
         && data.keys().hasOnly([
           'shopName', 'shortName', 'address', 'phone', 'urduPolicy',
-          'salesmen', 'showLogoOnReceipt', 'logoSizePx',
+          'salesmen', 'categories', 'showLogoOnReceipt', 'logoSizePx',
           'ditherThreshold', 'ditherMode',
           'paperWidthMm', 'marginMm', 'printerIp', 'printerPort',
           'autoCut', 'openDrawer', 'requireApprovalBeforePrint',
@@ -319,6 +319,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'phone', 40)
         && isValidOptionalString(data, 'urduPolicy', 1000)
         && data.salesmen is list && data.salesmen.size() >= 1 && data.salesmen.size() <= 100
+        && (!('categories' in data) || (data.categories is list && data.categories.size() <= 200))
         && (!('showLogoOnReceipt' in data) || data.showLogoOnReceipt is bool)
         && (!('logoSizePx' in data) || (data.logoSizePx is int && data.logoSizePx >= 60 && data.logoSizePx <= 400))
         && (!('ditherThreshold' in data) || (data.ditherThreshold is int && data.ditherThreshold >= 0 && data.ditherThreshold <= 255))
@@ -408,7 +409,7 @@ service cloud.firestore {
     function isValidCatalogItem(data) {
       return data.keys().hasAll(['id', 'name', 'category', 'sku', 'price', 'createdByUid', 'updatedAt'])
         && data.keys().hasOnly([
-          'id', 'barcode', 'name', 'category', 'sku', 'price', 'purchaseCost',
+          'id', 'barcode', 'name', 'category', 'subCategory', 'sku', 'price', 'purchaseCost',
           'warranty', 'stockByLocation', 'lowStockThreshold', 'hasPhoto',
           'photoUpdatedAt', 'deletedAt', 'deletedBy', 'createdByUid', 'createdAt', 'updatedAt'
         ])
@@ -416,6 +417,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'barcode', 80)
         && data.name is string && data.name.size() > 0 && data.name.size() <= 200
         && data.category is string && data.category.size() <= 80
+        && isValidOptionalString(data, 'subCategory', 80)
         && data.sku is string && data.sku.size() <= 64
         && data.price is number && data.price >= 0 && data.price <= 100000000
         && (!('purchaseCost' in data) || (data.purchaseCost is number && data.purchaseCost >= 0 && data.purchaseCost <= 100000000))

@@ -158,7 +158,7 @@ import {
 } from './lib/pcFolderBackup'
 import { playApprovalChime, printReceiptFromComputer } from './lib/printWindow'
 import { shareReceiptImage } from './lib/receiptExport'
-import { DEFAULT_SETTINGS } from './lib/seedData'
+import { DEFAULT_CATEGORIES, DEFAULT_SETTINGS } from './lib/seedData'
 import { DEFAULT_SCRAP_CATEGORIES } from './lib/scrapHelpers'
 import {
   loadAllData,
@@ -224,6 +224,7 @@ import type {
   PaymentMethod,
   PrinterStatus,
   PrintJob,
+  ProductCategory,
   Receipt,
   ReceiptStatus,
   ScrapCategory,
@@ -704,6 +705,7 @@ export function App() {
               Array.isArray(cfg.salesmen) && cfg.salesmen.length > 0
                 ? cfg.salesmen
                 : prev.salesmen,
+            categories: Array.isArray(cfg.categories) ? cfg.categories : prev.categories,
             showLogoOnReceipt: cfg.showLogoOnReceipt ?? prev.showLogoOnReceipt,
             logoSizePx: cfg.logoSizePx ?? prev.logoSizePx,
             ditherThreshold: cfg.ditherThreshold ?? prev.ditherThreshold,
@@ -3517,6 +3519,272 @@ export function App() {
     [receipts, scrapIntakes, logActivity, showToast],
   )
 
+  // Product Categories & Sub-Categories (Owner/canEditSettings persist to shared config/shop)
+  const categoryDefs = useMemo<ProductCategory[]>(() => {
+    const norm = (s: string) => s.trim().toLowerCase()
+    const base: ProductCategory[] = Array.isArray(settings.categories)
+      ? settings.categories.map((c) => ({
+          name: c.name.trim(),
+          subCategories: [...(c.subCategories || [])],
+        }))
+      : DEFAULT_CATEGORIES.map((name) => ({ name, subCategories: [] }))
+
+    const byKey = new Map<string, ProductCategory>()
+    for (const c of base) {
+      if (!c.name) continue
+      byKey.set(norm(c.name), c)
+    }
+    // Ensure categories/sub-categories currently used by active products are always visible
+    for (const item of catalog) {
+      if (item.deletedAt) continue
+      const cName = (item.category || 'General').trim()
+      if (!cName) continue
+      const cKey = norm(cName)
+      let entry = byKey.get(cKey)
+      if (!entry) {
+        entry = { name: cName, subCategories: [] }
+        byKey.set(cKey, entry)
+        base.push(entry)
+      }
+      const sName = item.subCategory?.trim()
+      if (sName && !entry.subCategories.some((x) => norm(x) === norm(sName))) {
+        entry.subCategories.push(sName)
+      }
+    }
+    return base
+  }, [settings.categories, catalog])
+
+  const persistCategories = useCallback(
+    (nextCats: ProductCategory[]) => {
+      if (roleRef.current === 'staff' && !permissionsRef.current.canEditSettings) {
+        showToast('Categories edit karne ke liye Owner permission chahiye.', 'error')
+        return false
+      }
+      setSettings((prev) => {
+        const next = { ...prev, categories: nextCats }
+        void saveSettings(next)
+        if (userRef.current) {
+          void saveCloudShopConfig(next).catch((err) => {
+            console.warn('Category config sync failed:', err)
+          })
+        }
+        return next
+      })
+      return true
+    },
+    [showToast],
+  )
+
+  const handleAddCategory = useCallback(
+    (name: string) => {
+      const clean = name.trim()
+      if (!clean) return
+      const key = clean.toLowerCase()
+      if (categoryDefs.some((c) => c.name.trim().toLowerCase() === key)) {
+        showToast(`"${clean}" pehle se maujood hai.`, 'info')
+        return
+      }
+      const nextCats = [...categoryDefs, { name: clean, subCategories: [] }]
+      if (persistCategories(nextCats)) {
+        showToast(`Category added: ${clean}`, 'success')
+      }
+    },
+    [categoryDefs, persistCategories, showToast],
+  )
+
+  const handleRenameCategory = useCallback(
+    (oldName: string, newName: string) => {
+      const cleanNew = newName.trim()
+      const oldKey = oldName.trim().toLowerCase()
+      const newKey = cleanNew.toLowerCase()
+      if (!cleanNew || oldKey === newKey) return
+      const targetExists = categoryDefs.some((c) => c.name.trim().toLowerCase() === newKey)
+      const oldEntry = categoryDefs.find((c) => c.name.trim().toLowerCase() === oldKey)
+      const nextCats: ProductCategory[] = []
+      for (const c of categoryDefs) {
+        const k = c.name.trim().toLowerCase()
+        if (k === oldKey) {
+          if (!targetExists) {
+            nextCats.push({ ...c, name: cleanNew })
+          }
+          continue
+        }
+        if (k === newKey && oldEntry) {
+          const mergedSubs = Array.from(new Set([...c.subCategories, ...oldEntry.subCategories]))
+          nextCats.push({ ...c, subCategories: mergedSubs })
+          continue
+        }
+        nextCats.push(c)
+      }
+      if (!persistCategories(nextCats)) return
+
+      const now = Date.now()
+      const changed: CatalogItem[] = []
+      setCatalog((prev) =>
+        prev.map((it) => {
+          if (it.deletedAt || (it.category || 'General').trim().toLowerCase() !== oldKey) return it
+          const updated = { ...it, category: cleanNew, updatedAt: now }
+          changed.push(updated)
+          return updated
+        }),
+      )
+      if (userRef.current) {
+        for (const it of changed) {
+          void upsertCloudItem(it, userRef.current.uid, true).catch(() => {})
+        }
+      }
+      showToast(`"${oldName}" → "${cleanNew}" (${changed.length} items updated)`, 'success')
+    },
+    [categoryDefs, persistCategories, showToast],
+  )
+
+  const handleDeleteCategory = useCallback(
+    (name: string) => {
+      const key = name.trim().toLowerCase()
+      const fallback = 'General'
+      let nextCats = categoryDefs.filter((c) => c.name.trim().toLowerCase() !== key)
+      const affectedCount = catalog.filter(
+        (it) => !it.deletedAt && (it.category || 'General').trim().toLowerCase() === key,
+      ).length
+      if (
+        affectedCount > 0 &&
+        key !== fallback.toLowerCase() &&
+        !nextCats.some((c) => c.name.trim().toLowerCase() === fallback.toLowerCase())
+      ) {
+        nextCats = [...nextCats, { name: fallback, subCategories: [] }]
+      }
+      if (!persistCategories(nextCats)) return
+
+      if (affectedCount > 0 && key !== fallback.toLowerCase()) {
+        const now = Date.now()
+        const changed: CatalogItem[] = []
+        setCatalog((prev) =>
+          prev.map((it) => {
+            if (it.deletedAt || (it.category || 'General').trim().toLowerCase() !== key) return it
+            const updated = { ...it, category: fallback, subCategory: undefined, updatedAt: now }
+            changed.push(updated)
+            return updated
+          }),
+        )
+        if (userRef.current) {
+          for (const it of changed) {
+            void upsertCloudItem(it, userRef.current.uid, true).catch(() => {})
+          }
+        }
+      }
+      showToast(
+        affectedCount > 0
+          ? `"${name}" deleted — ${affectedCount} items shifted to General.`
+          : `"${name}" deleted.`,
+        'info',
+      )
+    },
+    [catalog, categoryDefs, persistCategories, showToast],
+  )
+
+  const handleAddSubCategory = useCallback(
+    (catName: string, subName: string) => {
+      const cleanCat = catName.trim() || 'General'
+      const cleanSub = subName.trim()
+      if (!cleanSub) return
+      const catKey = cleanCat.toLowerCase()
+      const subKey = cleanSub.toLowerCase()
+      let found = false
+      const nextCats = categoryDefs.map((c) => {
+        if (c.name.trim().toLowerCase() !== catKey) return c
+        found = true
+        if (c.subCategories.some((s) => s.trim().toLowerCase() === subKey)) return c
+        return { ...c, subCategories: [...c.subCategories, cleanSub] }
+      })
+      if (!found) {
+        nextCats.push({ name: cleanCat, subCategories: [cleanSub] })
+      }
+      if (persistCategories(nextCats)) {
+        showToast(`Sub-category added: ${cleanSub}`, 'success')
+      }
+    },
+    [categoryDefs, persistCategories, showToast],
+  )
+
+  const handleRenameSubCategory = useCallback(
+    (catName: string, oldSub: string, newSub: string) => {
+      const catKey = catName.trim().toLowerCase()
+      const oldKey = oldSub.trim().toLowerCase()
+      const cleanNew = newSub.trim()
+      if (!cleanNew || oldKey === cleanNew.toLowerCase()) return
+      const nextCats = categoryDefs.map((c) => {
+        if (c.name.trim().toLowerCase() !== catKey) return c
+        const renamed = Array.from(
+          new Set(
+            c.subCategories.map((s) => (s.trim().toLowerCase() === oldKey ? cleanNew : s)),
+          ),
+        )
+        return { ...c, subCategories: renamed }
+      })
+      if (!persistCategories(nextCats)) return
+
+      const now = Date.now()
+      const changed: CatalogItem[] = []
+      setCatalog((prev) =>
+        prev.map((it) => {
+          if (
+            it.deletedAt ||
+            (it.category || 'General').trim().toLowerCase() !== catKey ||
+            (it.subCategory || '').trim().toLowerCase() !== oldKey
+          ) {
+            return it
+          }
+          const updated = { ...it, subCategory: cleanNew, updatedAt: now }
+          changed.push(updated)
+          return updated
+        }),
+      )
+      if (userRef.current) {
+        for (const it of changed) {
+          void upsertCloudItem(it, userRef.current.uid, true).catch(() => {})
+        }
+      }
+      showToast(`"${oldSub}" → "${cleanNew}"`, 'success')
+    },
+    [categoryDefs, persistCategories, showToast],
+  )
+
+  const handleDeleteSubCategory = useCallback(
+    (catName: string, subName: string) => {
+      const catKey = catName.trim().toLowerCase()
+      const subKey = subName.trim().toLowerCase()
+      const nextCats = categoryDefs.map((c) => {
+        if (c.name.trim().toLowerCase() !== catKey) return c
+        return { ...c, subCategories: c.subCategories.filter((s) => s.trim().toLowerCase() !== subKey) }
+      })
+      if (!persistCategories(nextCats)) return
+
+      const now = Date.now()
+      const changed: CatalogItem[] = []
+      setCatalog((prev) =>
+        prev.map((it) => {
+          if (
+            it.deletedAt ||
+            (it.category || 'General').trim().toLowerCase() !== catKey ||
+            (it.subCategory || '').trim().toLowerCase() !== subKey
+          ) {
+            return it
+          }
+          const updated = { ...it, subCategory: undefined, updatedAt: now }
+          changed.push(updated)
+          return updated
+        }),
+      )
+      if (userRef.current) {
+        for (const it of changed) {
+          void upsertCloudItem(it, userRef.current.uid, true).catch(() => {})
+        }
+      }
+      showToast(`Sub-category "${subName}" deleted.`, 'info')
+    },
+    [categoryDefs, persistCategories, showToast],
+  )
+
   // Catalog Actions (Owner or staff granted specific catalog permissions)
   const handleSaveCatalogItem = useCallback(
     (item: CatalogItem) => {
@@ -5791,6 +6059,7 @@ export function App() {
         ) : activeTab === 'items' ? (
           <ItemsTab
             catalog={catalog}
+            categoryDefs={categoryDefs}
             isOwner={isOwnerCloud}
             canAdd={canAddCatalog}
             canEdit={canEditCatalog}
@@ -5802,6 +6071,12 @@ export function App() {
             onBulkSaveItems={handleBulkSaveCatalogItems}
             onDeleteItem={handleDeleteCatalogItem}
             onQuickAddToCart={handleAddCatalogItem}
+            onAddCategory={isOwnerCloud || canEditSettings ? handleAddCategory : undefined}
+            onRenameCategory={isOwnerCloud || canEditSettings ? handleRenameCategory : undefined}
+            onDeleteCategory={isOwnerCloud || canEditSettings ? handleDeleteCategory : undefined}
+            onAddSubCategory={isOwnerCloud || canEditSettings ? handleAddSubCategory : undefined}
+            onRenameSubCategory={isOwnerCloud || canEditSettings ? handleRenameSubCategory : undefined}
+            onDeleteSubCategory={isOwnerCloud || canEditSettings ? handleDeleteSubCategory : undefined}
           />
         ) : activeTab === 'receipts' ? (
           <ReceiptsTab

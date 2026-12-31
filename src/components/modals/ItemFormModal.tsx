@@ -1,4 +1,4 @@
-import { Camera, Package, Trash2, X } from 'lucide-react'
+import { Camera, Package, Plus, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { generateId, sanitizeNumberInput } from '../../lib/format'
 import {
@@ -8,14 +8,17 @@ import {
   saveItemPhotoEverywhere,
 } from '../../lib/photoStore'
 import { DEFAULT_CATEGORIES } from '../../lib/seedData'
-import type { CatalogItem } from '../../types'
+import type { CatalogItem, ProductCategory } from '../../types'
 
 interface ItemFormModalProps {
   open: boolean
   item: CatalogItem | null
   existingCategories: string[]
+  categoryDefs?: ProductCategory[]
   allowCloudPhoto?: boolean
   isOwner?: boolean
+  onQuickAddCategory?: (name: string) => void
+  onQuickAddSubCategory?: (categoryName: string, subName: string) => void
   onClose: () => void
   onSave: (item: CatalogItem) => void
   onDelete?: (id: string) => void
@@ -25,8 +28,11 @@ export function ItemFormModal({
   open,
   item,
   existingCategories,
+  categoryDefs = [],
   allowCloudPhoto = true,
   isOwner = false,
+  onQuickAddCategory,
+  onQuickAddSubCategory,
   onClose,
   onSave,
   onDelete,
@@ -36,6 +42,11 @@ export function ItemFormModal({
   const [price, setPrice] = useState('')
   const [purchaseCost, setPurchaseCost] = useState('')
   const [category, setCategory] = useState(DEFAULT_CATEGORIES[0])
+  const [subCategory, setSubCategory] = useState('')
+  const [addingCat, setAddingCat] = useState(false)
+  const [newCatInput, setNewCatInput] = useState('')
+  const [addingSub, setAddingSub] = useState(false)
+  const [newSubInput, setNewSubInput] = useState('')
   const [warranty, setWarranty] = useState('')
   const [stockMain, setStockMain] = useState('0')
   const [stockGodown, setStockGodown] = useState('0')
@@ -53,12 +64,17 @@ export function ItemFormModal({
     setPendingPhotoDataUrl(null)
     setRemovedPhoto(false)
     setPhotoInfo('')
+    setAddingCat(false)
+    setNewCatInput('')
+    setAddingSub(false)
+    setNewSubInput('')
     if (item) {
       setBarcode(item.barcode || item.sku || '')
       setName(item.name)
       setPrice(item.price > 0 ? String(item.price) : '')
       setPurchaseCost(item.purchaseCost ? String(item.purchaseCost) : '')
-      setCategory(item.category)
+      setCategory(item.category || 'General')
+      setSubCategory(item.subCategory || '')
       setWarranty(item.warranty || '')
       setStockMain(String(item.stockByLocation?.main ?? 0))
       setStockGodown(String(item.stockByLocation?.godown ?? 0))
@@ -74,7 +90,8 @@ export function ItemFormModal({
       setName('')
       setPrice('')
       setPurchaseCost('')
-      setCategory(existingCategories[0] || DEFAULT_CATEGORIES[0])
+      setCategory(categoryDefs[0]?.name || existingCategories[0] || DEFAULT_CATEGORIES[0])
+      setSubCategory('')
       setWarranty('')
       setStockMain('0')
       setStockGodown('0')
@@ -82,11 +99,53 @@ export function ItemFormModal({
       setLowThreshold('3')
       setPhotoPreview(null)
     }
-  }, [open, item, existingCategories, allowCloudPhoto])
+  }, [open, item, existingCategories, categoryDefs.length, allowCloudPhoto])
 
   if (!open) return null
 
-  const categories = Array.from(new Set([...DEFAULT_CATEGORIES, ...existingCategories]))
+  const catNames = Array.from(
+    new Set([
+      ...(categoryDefs.length > 0 ? categoryDefs.map((c) => c.name) : DEFAULT_CATEGORIES),
+      ...existingCategories,
+      ...(category ? [category] : []),
+    ]),
+  )
+
+  const activeDef = categoryDefs.find(
+    (c) => c.name.trim().toLowerCase() === category.trim().toLowerCase(),
+  )
+  const subOptions = Array.from(
+    new Set([
+      ...(activeDef?.subCategories || []),
+      ...(subCategory.trim() ? [subCategory.trim()] : []),
+    ]),
+  )
+
+  const handleConfirmAddCat = () => {
+    const clean = newCatInput.trim()
+    if (!clean) {
+      setAddingCat(false)
+      return
+    }
+    onQuickAddCategory?.(clean)
+    setCategory(clean)
+    setSubCategory('')
+    setNewCatInput('')
+    setAddingCat(false)
+  }
+
+  const handleConfirmAddSub = () => {
+    const clean = newSubInput.trim()
+    if (!clean) {
+      setAddingSub(false)
+      return
+    }
+    const targetCat = category.trim() || 'General'
+    onQuickAddSubCategory?.(targetCat, clean)
+    setSubCategory(clean)
+    setNewSubInput('')
+    setAddingSub(false)
+  }
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -134,6 +193,7 @@ export function ItemFormModal({
         ? Math.max(0, Math.round(sanitizeNumberInput(purchaseCost)))
         : undefined,
       category: category.trim() || 'General',
+      subCategory: subCategory.trim() || undefined,
       warranty: warranty.trim() || undefined,
       stockByLocation: {
         main: Math.max(0, Math.round(sanitizeNumberInput(stockMain))),
@@ -216,6 +276,137 @@ export function ItemFormModal({
               placeholder="e.g., Bone China Dinner Set (72 Pcs)"
               className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-medium text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none"
             />
+          </div>
+
+          {/* Category + Sub-Category directly under Product Name, each with + button */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label htmlFor="item-category" className="mb-1 block text-xs font-semibold text-slate-600">
+                Category
+              </label>
+              {addingCat ? (
+                <div className="flex gap-1">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newCatInput}
+                    onChange={(e) => setNewCatInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        handleConfirmAddCat()
+                      } else if (e.key === 'Escape') {
+                        setAddingCat(false)
+                      }
+                    }}
+                    placeholder="New category..."
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-[#146356] bg-white px-2.5 text-xs font-semibold focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleConfirmAddCat}
+                    className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl bg-[#146356] text-xs font-bold text-white"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex gap-1">
+                  <select
+                    id="item-category"
+                    value={category}
+                    onChange={(e) => {
+                      setCategory(e.target.value)
+                      setSubCategory('')
+                    }}
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none"
+                  >
+                    {catNames.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  {onQuickAddCategory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewCatInput('')
+                        setAddingCat(true)
+                      }}
+                      title="Nayi Category add karein"
+                      aria-label="Add new category"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#B8D2C8] bg-[#E2EFEA] text-[#146356] transition hover:bg-[#146356] hover:text-white"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="item-subcategory" className="mb-1 block text-xs font-semibold text-slate-600">
+                Sub-Category <span className="font-normal text-slate-400">(opt)</span>
+              </label>
+              {addingSub ? (
+                <div className="flex gap-1">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newSubInput}
+                    onChange={(e) => setNewSubInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        handleConfirmAddSub()
+                      } else if (e.key === 'Escape') {
+                        setAddingSub(false)
+                      }
+                    }}
+                    placeholder="New sub-cat..."
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-[#146356] bg-white px-2.5 text-xs font-semibold focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleConfirmAddSub}
+                    className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl bg-[#146356] text-xs font-bold text-white"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex gap-1">
+                  <select
+                    id="item-subcategory"
+                    value={subCategory}
+                    onChange={(e) => setSubCategory(e.target.value)}
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none"
+                  >
+                    <option value="">None</option>
+                    {subOptions.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                  {onQuickAddSubCategory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewSubInput('')
+                        setAddingSub(true)
+                      }}
+                      title="Nayi Sub-Category add karein"
+                      aria-label="Add new sub-category"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#B8D2C8] bg-[#E2EFEA] text-[#146356] transition hover:bg-[#146356] hover:text-white"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className={`grid gap-3 ${isOwner ? 'grid-cols-2' : 'grid-cols-1'}`}>
@@ -342,37 +533,18 @@ export function ItemFormModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="item-category" className="mb-1 block text-xs font-semibold text-slate-600">
-                Category
-              </label>
-              <input
-                id="item-category"
-                list="category-options"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium"
-              />
-              <datalist id="category-options">
-                {categories.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
-            </div>
-            <div>
-              <label htmlFor="item-warranty" className="mb-1 block text-xs font-semibold text-slate-600">
-                Warranty (optional)
-              </label>
-              <input
-                id="item-warranty"
-                type="text"
-                value={warranty}
-                onChange={(e) => setWarranty(e.target.value)}
-                placeholder="e.g., 1 Year"
-                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs"
-              />
-            </div>
+          <div>
+            <label htmlFor="item-warranty" className="mb-1 block text-xs font-semibold text-slate-600">
+              Warranty (optional)
+            </label>
+            <input
+              id="item-warranty"
+              type="text"
+              value={warranty}
+              onChange={(e) => setWarranty(e.target.value)}
+              placeholder="e.g., 1 Year"
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs"
+            />
           </div>
         </div>
 

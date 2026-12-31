@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   FileSpreadsheet,
+  FolderTree,
   LayoutGrid,
   List,
   ListPlus,
@@ -16,15 +17,17 @@ import {
 import { useMemo, useState } from 'react'
 import { LazyPhotoPreview } from '../components/LazyPhotoPreview'
 import { BulkAddCatalogModal } from '../components/modals/BulkAddCatalogModal'
+import { CategoryManagerModal } from '../components/modals/CategoryManagerModal'
 import { CsvImportModal } from '../components/modals/CsvImportModal'
 import { ItemFormModal } from '../components/modals/ItemFormModal'
 import { RapidScanModal } from '../components/modals/RapidScanModal'
 import { formatRs, matchesSearchQuery, normalizeSearchText } from '../lib/format'
 import { getSmartStockStatus } from '../lib/financeHelpers'
-import type { CatalogItem, StockLocationId } from '../types'
+import type { CatalogItem, ProductCategory, StockLocationId } from '../types'
 
 interface ItemsTabProps {
   catalog: CatalogItem[]
+  categoryDefs?: ProductCategory[]
   isOwner?: boolean
   canAdd?: boolean
   canEdit?: boolean
@@ -36,10 +39,17 @@ interface ItemsTabProps {
   onBulkSaveItems: (items: CatalogItem[], location?: StockLocationId) => void
   onDeleteItem: (id: string) => void
   onQuickAddToCart: (item: CatalogItem) => void
+  onAddCategory?: (name: string) => void
+  onRenameCategory?: (oldName: string, newName: string) => void
+  onDeleteCategory?: (name: string) => void
+  onAddSubCategory?: (categoryName: string, subName: string) => void
+  onRenameSubCategory?: (categoryName: string, oldSub: string, newSub: string) => void
+  onDeleteSubCategory?: (categoryName: string, subName: string) => void
 }
 
 export function ItemsTab({
   catalog,
+  categoryDefs = [],
   isOwner = false,
   canAdd = true,
   canEdit = true,
@@ -51,11 +61,18 @@ export function ItemsTab({
   onBulkSaveItems,
   onDeleteItem,
   onQuickAddToCart,
+  onAddCategory,
+  onRenameCategory,
+  onDeleteCategory,
+  onAddSubCategory,
+  onRenameSubCategory,
+  onDeleteSubCategory,
 }: ItemsTabProps) {
   const [search, setSearch] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('All')
   const [lowOnly, setLowOnly] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
+  const [catManagerOpen, setCatManagerOpen] = useState(false)
   const [bulkOpen, setBulkOpen] = useState(false)
   const [scanOpen, setScanOpen] = useState(false)
   const [csvOpen, setCsvOpen] = useState(false)
@@ -80,8 +97,14 @@ export function ItemsTab({
   const activeCatalog = useMemo(() => catalog.filter((i) => !i.deletedAt), [catalog])
 
   const categories = useMemo(
-    () => Array.from(new Set(activeCatalog.map((i) => i.category || 'General'))),
-    [activeCatalog],
+    () =>
+      Array.from(
+        new Set([
+          ...categoryDefs.map((c) => c.name),
+          ...activeCatalog.map((i) => i.category || 'General'),
+        ]),
+      ),
+    [categoryDefs, activeCatalog],
   )
 
   const lowStockCount = useMemo(
@@ -101,7 +124,7 @@ export function ItemsTab({
         return false
       }
       if (!q) return true
-      return matchesSearchQuery([item.name, item.barcode, item.sku], q)
+      return matchesSearchQuery([item.name, item.barcode, item.sku, item.category, item.subCategory], q)
     })
     if (!q) return matched
     const rank = (item: CatalogItem): number => {
@@ -178,6 +201,16 @@ export function ItemsTab({
                 <ScanBarcode className="h-4 w-4" />
                 Scan
               </button>
+              {(isOwner || canEdit) && onAddCategory && (
+                <button
+                  type="button"
+                  onClick={() => setCatManagerOpen(true)}
+                  className="flex h-10 items-center gap-1.5 rounded-2xl border border-[#B8D2C8] bg-[#E2EFEA] px-3 text-xs font-bold text-[#146356] transition hover:bg-[#cfe5dc]"
+                >
+                  <FolderTree className="h-4 w-4" />
+                  Categories
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setCsvOpen(true)}
@@ -325,9 +358,16 @@ export function ItemsTab({
                         )}
                       </td>
                       <td className="px-3 py-2.5">
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                          {item.category}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                            {item.category}
+                          </span>
+                          {item.subCategory && (
+                            <span className="rounded-md bg-[#E2EFEA] px-1.5 py-0.5 text-[10.5px] font-bold text-[#146356]">
+                              {item.subCategory}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       {isOwner && (
                         <td className="tabular-nums px-3 py-2.5 text-right text-xs font-bold text-amber-800">
@@ -455,6 +495,11 @@ export function ItemsTab({
                     <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">
                       {item.category}
                     </span>
+                    {item.subCategory && (
+                      <span className="rounded-md bg-[#E2EFEA] px-1.5 py-0.5 font-bold text-[#146356]">
+                        {item.subCategory}
+                      </span>
+                    )}
                     <span className="font-mono text-slate-500">
                       #{item.barcode || item.sku}
                     </span>
@@ -515,12 +560,35 @@ export function ItemsTab({
         open={modalOpen}
         item={editingItem}
         existingCategories={categories}
+        categoryDefs={categoryDefs}
         allowCloudPhoto={allowCloudPhoto}
         isOwner={isOwner}
+        onQuickAddCategory={onAddCategory}
+        onQuickAddSubCategory={onAddSubCategory}
         onClose={() => setModalOpen(false)}
         onSave={onSaveItem}
         onDelete={canDelete ? onDeleteItem : undefined}
       />
+
+      {onAddCategory &&
+        onRenameCategory &&
+        onDeleteCategory &&
+        onAddSubCategory &&
+        onRenameSubCategory &&
+        onDeleteSubCategory && (
+          <CategoryManagerModal
+            open={catManagerOpen}
+            categories={categoryDefs}
+            catalog={catalog}
+            onClose={() => setCatManagerOpen(false)}
+            onAddCategory={onAddCategory}
+            onRenameCategory={onRenameCategory}
+            onDeleteCategory={onDeleteCategory}
+            onAddSubCategory={onAddSubCategory}
+            onRenameSubCategory={onRenameSubCategory}
+            onDeleteSubCategory={onDeleteSubCategory}
+          />
+        )}
 
       <BulkAddCatalogModal
         open={bulkOpen}

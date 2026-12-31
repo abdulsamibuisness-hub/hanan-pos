@@ -66,11 +66,17 @@ export interface StockByLocation {
   branch2: number
 }
 
+export interface ProductCategory {
+  name: string
+  subCategories: string[]
+}
+
 export interface CatalogItem {
   id: string
   barcode?: string
   name: string
   category: string
+  subCategory?: string
   sku: string
   price: number
   purchaseCost?: number
@@ -252,6 +258,7 @@ export interface ShopSettings {
   nextInvoiceSeq: number
   nextComplaintSeq: number
   invoicePrefix: string
+  categories?: ProductCategory[]
 }
 
 export interface AttendanceConfig {

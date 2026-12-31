@@ -349,6 +349,7 @@ export async function upsertCloudItem(
       barcode: item.barcode ? item.barcode.slice(0, 80) : undefined,
       name: item.name.slice(0, 200),
       category: (item.category || 'General').slice(0, 80),
+      subCategory: item.subCategory?.trim() ? item.subCategory.trim().slice(0, 80) : undefined,
       sku: (item.sku || item.barcode || 'SKU').slice(0, 64),
       price: Math.min(100000000, Math.max(0, Math.round(item.price || 0))),
       purchaseCost:
@@ -415,6 +416,7 @@ export interface CloudShopConfig {
   phone?: string
   urduPolicy?: string
   salesmen: string[]
+  categories?: { name: string; subCategories: string[] }[]
   showLogoOnReceipt?: boolean
   logoSizePx?: number
   ditherThreshold?: number
@@ -451,13 +453,28 @@ export function subscribeShopConfig(
 export async function saveCloudShopConfig(settings: ShopSettings): Promise<void> {
   const path = 'config/shop'
   try {
-    const payload: CloudShopConfig = {
+    const cleanCategories = Array.isArray(settings.categories)
+      ? settings.categories
+          .slice(0, 200)
+          .map((c) => ({
+            name: String(c.name || '').trim().slice(0, 80),
+            subCategories: Array.isArray(c.subCategories)
+              ? c.subCategories
+                  .map((s) => String(s || '').trim().slice(0, 80))
+                  .filter(Boolean)
+                  .slice(0, 100)
+              : [],
+          }))
+          .filter((c) => Boolean(c.name))
+      : undefined
+    const payload = cleanUndefined({
       shopName: settings.shopName.slice(0, 160),
       shortName: settings.shortName.slice(0, 80),
       address: settings.address.slice(0, 240),
       phone: settings.phone.slice(0, 40),
       urduPolicy: settings.urduPolicy.slice(0, 1000),
       salesmen: settings.salesmen.slice(0, 100),
+      categories: cleanCategories,
       showLogoOnReceipt: Boolean(settings.showLogoOnReceipt),
       logoSizePx: Math.min(400, Math.max(60, Math.round(settings.logoSizePx || 290))),
       ditherThreshold: Math.min(255, Math.max(0, Math.round(settings.ditherThreshold ?? 210))),
@@ -477,7 +494,7 @@ export async function saveCloudShopConfig(settings: ShopSettings): Promise<void>
       approvalPrintTarget:
         settings.approvalPrintTarget === 'staff-phone' ? 'staff-phone' : 'owner-computer',
       updatedAt: Date.now(),
-    }
+    })
     await setDoc(doc(db, 'config', 'shop'), payload)
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path)
