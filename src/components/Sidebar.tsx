@@ -103,7 +103,7 @@ export function Sidebar({
     {
       title: 'Daily Operations',
       items: [
-        { id: 'register', label: 'Register / Sale (F1)', icon: ShoppingCart, badge: badges.cartPcs, badgeTone: 'bg-[#146356] text-white' },
+        { id: 'register', label: 'POS / Sale (F1)', icon: ShoppingCart, badge: badges.cartPcs, badgeTone: 'bg-[#146356] text-white' },
         { id: 'receipts', label: 'Receipts', icon: ReceiptText, badge: badges.pendingApprovals, badgeTone: 'bg-amber-600 text-white' },
         { id: 'items', label: 'Items & Inventory (F3)', icon: Package },
         {

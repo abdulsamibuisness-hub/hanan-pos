@@ -242,7 +242,7 @@ import type {
 } from './types'
 
 const TABS: { id: TabId; label: string; icon: typeof ShoppingCart }[] = [
-  { id: 'register', label: 'Register', icon: ShoppingCart },
+  { id: 'register', label: 'POS', icon: ShoppingCart },
   { id: 'items', label: 'Items', icon: Package },
   { id: 'receipts', label: 'Receipts', icon: ReceiptText },
   { id: 'settings', label: 'Settings', icon: Settings },

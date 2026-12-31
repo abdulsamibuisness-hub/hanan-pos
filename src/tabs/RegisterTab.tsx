@@ -260,6 +260,8 @@ export function RegisterTab({
   const printBtnRef = useRef<HTMLButtonElement>(null)
   const lastCashTabRef = useRef<number>(0)
   const priceInputRefs = useRef<(HTMLInputElement | null)[]>([])
+  const mobileDrawerPriceRefs = useRef<(HTMLInputElement | null)[]>([])
+  const desktopCardsPriceRefs = useRef<(HTMLInputElement | null)[]>([])
 
   const focusPriceRow = (index: number) => {
     const el = priceInputRefs.current[index]
@@ -269,6 +271,17 @@ export function RegisterTab({
     el.select()
     el.scrollIntoView({ block: 'nearest' })
     return true
+  }
+
+  const handleTapMobileCatalogItem = (item: CatalogItem) => {
+    const wasSearchingMobile =
+      window.innerWidth < 1024 &&
+      (search.trim().length > 0 || document.activeElement === mobileSearchRef.current)
+    onAddCatalogItem(item)
+    if (wasSearchingMobile) {
+      if (search.trim().length > 0) setSearch('')
+      mobileSearchRef.current?.focus({ preventScroll: true })
+    }
   }
 
   const switchDesktopLayout = (mode: 'invoice' | 'cards') => {
@@ -611,7 +624,7 @@ export function RegisterTab({
                 </div>
               ) : (
                 <div className="divide-y divide-[#F0EDE5]">
-                  {cart.map((item) => {
+                  {cart.map((item, idx) => {
                     const isEditingName = editingNameId === item.id
                     const isWarrantyOpen = expandedWarrantyId === item.id
                     const hasActiveWarranty = Boolean(item.showWarranty && item.warranty?.trim())
@@ -653,6 +666,7 @@ export function RegisterTab({
                               <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
+                                  tabIndex={isMobileDrawer ? -1 : undefined}
                                   onClick={toggleWarrantyOpen}
                                   title="Tap to show/hide warranty"
                                   className="min-w-0 truncate text-left text-[14.5px] font-semibold text-[#1C211E] hover:text-[#146356]"
@@ -671,6 +685,7 @@ export function RegisterTab({
                                 {hasActiveWarranty && (
                                   <button
                                     type="button"
+                                    tabIndex={isMobileDrawer ? -1 : undefined}
                                     onClick={toggleWarrantyOpen}
                                     title={`Warranty: ${item.warranty?.trim()} (tap to edit)`}
                                     aria-label={`Warranty active: ${item.warranty?.trim()}`}
@@ -698,6 +713,7 @@ export function RegisterTab({
                                 )}
                                 <button
                                   type="button"
+                                  tabIndex={isMobileDrawer ? -1 : undefined}
                                   onClick={() => setEditingNameId(item.id)}
                                   title="Rename item"
                                   aria-label={`Rename ${item.name}`}
@@ -710,6 +726,7 @@ export function RegisterTab({
                           </div>
                           <button
                             type="button"
+                            tabIndex={isMobileDrawer ? -1 : undefined}
                             onClick={toggleWarrantyOpen}
                             title="Tap to show/hide warranty"
                             className="tabular-nums shrink-0 text-[14.5px] font-bold text-[#146356]"
@@ -724,12 +741,20 @@ export function RegisterTab({
                             <div className="flex min-w-0 flex-1 items-center gap-1">
                               <span className="text-xs font-semibold text-[#4C5550]">Rs.</span>
                               <input
+                                ref={(el) => {
+                                  const arr = isMobileDrawer
+                                    ? mobileDrawerPriceRefs.current
+                                    : desktopCardsPriceRefs.current
+                                  arr[idx] = el
+                                }}
                                 type="number"
                                 inputMode="numeric"
+                                enterKeyHint={idx + 1 < cart.length ? 'next' : 'done'}
                                 min="0"
                                 aria-label={`Price for ${item.name}`}
                                 value={item.price === 0 ? '' : item.price}
                                 placeholder="0"
+                                onFocus={(e) => e.currentTarget.select()}
                                 onChange={(e) =>
                                   onUpdateCartItem(item.id, {
                                     price: Math.max(
@@ -738,6 +763,28 @@ export function RegisterTab({
                                     ),
                                   })
                                 }
+                                onKeyDown={(e) => {
+                                  if (
+                                    (e.key === 'Tab' && !e.shiftKey) ||
+                                    e.key === 'Enter'
+                                  ) {
+                                    const arr = isMobileDrawer
+                                      ? mobileDrawerPriceRefs.current
+                                      : desktopCardsPriceRefs.current
+                                    if (idx + 1 < cart.length) {
+                                      const nextEl = arr[idx + 1]
+                                      if (nextEl) {
+                                        e.preventDefault()
+                                        nextEl.focus({ preventScroll: true })
+                                        nextEl.select()
+                                        nextEl.scrollIntoView({ block: 'nearest' })
+                                      }
+                                    } else if (e.key === 'Enter') {
+                                      e.preventDefault()
+                                      e.currentTarget.blur()
+                                    }
+                                  }
+                                }}
                                 className="tabular-nums w-full bg-transparent text-sm font-bold text-[#1C211E] placeholder:text-[#4C5550] focus:outline-none"
                               />
                             </div>
@@ -749,6 +796,7 @@ export function RegisterTab({
                           <div className="flex h-[38px] items-center rounded-xl bg-[#F6F4EE] px-1">
                             <button
                               type="button"
+                              tabIndex={isMobileDrawer ? -1 : undefined}
                               onClick={() =>
                                 item.qty <= 1
                                   ? onRemoveCartItem(item.id)
@@ -771,6 +819,7 @@ export function RegisterTab({
                               type="number"
                               inputMode="numeric"
                               min="1"
+                              tabIndex={isMobileDrawer ? -1 : undefined}
                               aria-label={`Quantity for ${item.name}`}
                               value={item.qty}
                               onChange={(e) =>
@@ -785,6 +834,7 @@ export function RegisterTab({
                             />
                             <button
                               type="button"
+                              tabIndex={isMobileDrawer ? -1 : undefined}
                               onClick={() => onUpdateCartItem(item.id, { qty: item.qty + 1 })}
                               aria-label="Increase quantity"
                               className="flex h-8 w-8 items-center justify-center rounded-lg text-[#1C211E] transition hover:bg-white active:scale-95"
@@ -3235,7 +3285,10 @@ export function RegisterTab({
                 )}
                 <button
                   type="button"
-                  onClick={() => setQuickOpen(true)}
+                  onClick={() => {
+                    setQuickInitialName(search.trim())
+                    setQuickOpen(true)
+                  }}
                   className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#FBEAD6] px-4 text-xs font-bold text-[#1C211E]"
                 >
                   <PlusCircle className="h-4 w-4" />
@@ -3252,11 +3305,19 @@ export function RegisterTab({
                     key={item.id}
                     role="button"
                     tabIndex={0}
-                    onClick={() => onAddCatalogItem(item)}
+                    onMouseDown={(e) => {
+                      if (
+                        window.innerWidth < 1024 &&
+                        document.activeElement === mobileSearchRef.current
+                      ) {
+                        e.preventDefault()
+                      }
+                    }}
+                    onClick={() => handleTapMobileCatalogItem(item)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
-                        onAddCatalogItem(item)
+                        handleTapMobileCatalogItem(item)
                       }
                     }}
                     className={`relative flex min-h-[96px] cursor-pointer flex-col justify-between rounded-2xl bg-white p-4 text-left shadow-[0_1px_3px_rgba(28,33,30,0.04)] transition active:scale-[0.97] ${
@@ -3299,11 +3360,19 @@ export function RegisterTab({
                     key={item.id}
                     role="button"
                     tabIndex={0}
-                    onClick={() => onAddCatalogItem(item)}
+                    onMouseDown={(e) => {
+                      if (
+                        window.innerWidth < 1024 &&
+                        document.activeElement === mobileSearchRef.current
+                      ) {
+                        e.preventDefault()
+                      }
+                    }}
+                    onClick={() => handleTapMobileCatalogItem(item)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
-                        onAddCatalogItem(item)
+                        handleTapMobileCatalogItem(item)
                       }
                     }}
                     className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3.5 text-left transition active:scale-[0.99] ${
@@ -3434,6 +3503,8 @@ export function RegisterTab({
           setInvoiceSearchOpen(false)
           if (window.innerWidth >= 1024) {
             window.setTimeout(() => invoiceSearchRef.current?.focus(), 40)
+          } else if (!drawerOpen) {
+            window.setTimeout(() => mobileSearchRef.current?.focus({ preventScroll: true }), 40)
           }
         }}
       />

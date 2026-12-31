@@ -379,6 +379,7 @@ html[data-theme="emerald"] header h1 {
 html[data-theme="emerald"] header h1 + div,
 html[data-theme="emerald"] header h1 + div > span,
 html[data-theme="emerald"] header h1 + div button,
+html[data-theme="emerald"] header h1 + div button span,
 html[data-theme="emerald"] header h1 + div button svg {
   color: rgba(255, 255, 255, 0.92) !important;
 }
