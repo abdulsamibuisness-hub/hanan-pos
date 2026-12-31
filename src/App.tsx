@@ -42,6 +42,8 @@ import {
   deleteAccessRequest,
   deleteCloudAttendanceRecord,
   deleteCloudChaiSlip,
+  deleteCloudItem,
+  deleteCloudReceipt,
   deleteCloudStaffKhataEntry,
   deleteCloudHeldBill,
   deleteStaffInvite,
@@ -156,6 +158,7 @@ import {
   writeSilentBackupToFolder,
   type FolderLinkStatus,
 } from './lib/pcFolderBackup'
+import { deleteLocalItemPhoto } from './lib/photoStore'
 import { playApprovalChime, printReceiptFromComputer } from './lib/printWindow'
 import { shareReceiptImage } from './lib/receiptExport'
 import { DEFAULT_CATEGORIES, DEFAULT_SETTINGS } from './lib/seedData'
@@ -309,6 +312,28 @@ export function App() {
   const reconciledScrapIdsRef = useRef<Set<string>>(new Set())
   const scrapCloudReadyRef = useRef(false)
   const attendanceCloudReadyRef = useRef(false)
+  const staffCloudReadyRef = useRef(false)
+  const deletedStaffIdsRef = useRef<Set<string>>(
+    (() => {
+      try {
+        const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('hanan_deleted_staff_ids_v1') : null
+        const parsed = raw ? JSON.parse(raw) : []
+        return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [])
+      } catch {
+        return new Set<string>()
+      }
+    })(),
+  )
+  const persistDeletedStaffIds = useCallback(() => {
+    try {
+      localStorage.setItem(
+        'hanan_deleted_staff_ids_v1',
+        JSON.stringify(Array.from(deletedStaffIdsRef.current)),
+      )
+    } catch {
+      // ignore storage quota
+    }
+  }, [])
   const didOwnerBackfillRef = useRef(false)
   const syncBusyRef = useRef(false)
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -505,7 +530,12 @@ export function App() {
       setDailyExpenses(mod.dailyExpenses)
       setGallaRecords(mod.gallaRecords)
       setCustomerKhata(mod.customerKhata)
-      setStaffRoster(mergeLegacySalesmenIntoRoster(mod.staffRoster, data.settings.salesmen || []))
+      setStaffRoster(
+        mergeLegacySalesmenIntoRoster(
+          mod.staffRoster.filter((s) => !deletedStaffIdsRef.current.has(s.id)),
+          data.settings.salesmen || [],
+        ).filter((s) => !deletedStaffIdsRef.current.has(s.id)),
+      )
       setAttendanceRecords(mod.attendanceRecords)
       setStaffKhataEntries(mod.staffKhataEntries)
       setDarazEntries(mod.darazEntries)
@@ -1120,6 +1150,7 @@ export function App() {
     } else {
       scrapCloudReadyRef.current = false
       attendanceCloudReadyRef.current = false
+      staffCloudReadyRef.current = false
       didOwnerBackfillRef.current = false
       setDailyExpenses([])
       setGallaRecords([])
@@ -1159,15 +1190,25 @@ export function App() {
           (snap) => {
             const cloudList = snap.docs
               .map((d) => d.data() as StaffMember)
+              .filter((x) => !deletedStaffIdsRef.current.has(x.id))
               .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-            if (cloudList.length > 0) {
+            if (!snap.metadata.fromCache) {
+              // Authoritative server snapshot: directly replace so permanent deletes sync everywhere
+              staffCloudReadyRef.current = true
+              setStaffRoster(cloudList)
+            } else if (cloudList.length > 0) {
               setStaffRoster((prev) => {
                 const normName = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ')
                 const ids = new Set(cloudList.map((x) => x.id))
                 const cloudNames = new Set(cloudList.map((x) => normName(x.name)))
                 return [
                   ...cloudList,
-                  ...prev.filter((x) => !ids.has(x.id) && !cloudNames.has(normName(x.name))),
+                  ...prev.filter(
+                    (x) =>
+                      !deletedStaffIdsRef.current.has(x.id) &&
+                      !ids.has(x.id) &&
+                      !cloudNames.has(normName(x.name)),
+                  ),
                 ].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
               })
             }
@@ -1510,7 +1551,7 @@ export function App() {
         pushMissing('scrap_categories', cur.scrapCategories, (x) => x.id, saveCloudScrapCategory),
         pushMissing('scrap_intakes', cur.scrapIntakes, (x) => x.id, saveCloudScrapIntake),
         pushMissing('scrap_sales', cur.scrapSales, (x) => x.id, (x) => saveCloudScrapSale(x as unknown as Record<string, unknown> & { id: string })),
-        pushMissing('staff_roster', cur.staffRoster, (x) => x.id, saveCloudStaffMember),
+        // Note: staff_roster is intentionally excluded so permanently deleted staff are never re-uploaded from stale local caches
         pushMissing('attendance_records', cur.attendanceRecords, (x) => x.id, saveCloudAttendanceRecord),
         pushMissing('staff_khata', cur.staffKhataEntries, (x) => x.id, saveCloudStaffKhataEntry),
         pushMissing('daraz_entries', cur.darazEntries, (x) => x.id, saveCloudDarazEntry),
@@ -1572,7 +1613,7 @@ export function App() {
             pushMissing('scrap_categories', cur.scrapCategories, (x) => x.id, saveCloudScrapCategory),
             pushMissing('scrap_intakes', cur.scrapIntakes, (x) => x.id, saveCloudScrapIntake),
             pushMissing('scrap_sales', cur.scrapSales, (x) => x.id, (x) => saveCloudScrapSale(x as unknown as Record<string, unknown> & { id: string })),
-            pushMissing('staff_roster', cur.staffRoster, (x) => x.id, saveCloudStaffMember),
+            // Note: staff_roster is intentionally excluded so permanently deleted staff are never re-uploaded from stale local caches
             pushMissing('staff_khata', cur.staffKhataEntries, (x) => x.id, saveCloudStaffKhataEntry),
             pushMissing('daraz_entries', cur.darazEntries, (x) => x.id, saveCloudDarazEntry),
             pushMissing('account_entries', cur.accountEntries, (x) => x.id, saveCloudAccountEntry),
@@ -3372,6 +3413,72 @@ export function App() {
     [showToast],
   )
 
+  const handlePermanentDeleteReceipt = useCallback(
+    (id: string) => {
+      if (roleRef.current !== 'owner') {
+        showToast('Sirf Owner bill permanently remove kar sakta hai.', 'error')
+        return
+      }
+      const target = receipts.find((r) => r.id === id)
+      const exId = `si_ex_${id}`
+      setReceipts((prev) => prev.filter((r) => r.id !== id))
+      setScrapIntakes((prev) => prev.filter((si) => si.id !== exId))
+      if (userRef.current) {
+        void deleteCloudReceipt(id).catch((err) => {
+          showToast(
+            `Bill delete sync error: ${err instanceof Error ? err.message : 'Check connection'}`,
+            'error',
+          )
+        })
+        void deleteDoc(doc(db, 'scrap_intakes', exId)).catch(() => {})
+      }
+      logActivity(
+        'Permanent Delete Bill',
+        `Permanently deleted bill ${target?.invoiceNumber || id}`,
+        userRef.current?.displayName || 'Owner',
+        id,
+      )
+      showToast(`${target?.invoiceNumber || 'Bill'} permanently delete ho gaya.`, 'info')
+    },
+    [logActivity, receipts, showToast],
+  )
+
+  const handleEmptyTrashReceipts = useCallback(() => {
+    if (roleRef.current !== 'owner') {
+      showToast('Sirf Owner Trash empty kar sakta hai.', 'error')
+      return
+    }
+    const deleted = receipts.filter((r) => Boolean(r.deletedAt))
+    if (deleted.length === 0) return
+    const deletedIds = new Set(deleted.map((r) => r.id))
+    const deletedExIds = new Set(deleted.map((r) => `si_ex_${r.id}`))
+    setReceipts((prev) => prev.filter((r) => !deletedIds.has(r.id)))
+    setScrapIntakes((prev) => prev.filter((si) => !deletedExIds.has(si.id)))
+    if (userRef.current) {
+      let failed = 0
+      void Promise.all(
+        deleted.map(async (r) => {
+          try {
+            await deleteCloudReceipt(r.id)
+          } catch {
+            failed += 1
+          }
+          await deleteDoc(doc(db, 'scrap_intakes', `si_ex_${r.id}`)).catch(() => {})
+        }),
+      ).then(() => {
+        if (failed > 0) {
+          showToast(`${failed} bills cloud se delete nahi hue — internet check karein.`, 'error')
+        }
+      })
+    }
+    logActivity(
+      'Empty Bills Trash',
+      `Permanently deleted ${deleted.length} cancelled bill(s)`,
+      userRef.current?.displayName || 'Owner',
+    )
+    showToast(`${deleted.length} cancelled bill(s) permanently delete ho gaye.`, 'info')
+  }, [logActivity, receipts, showToast])
+
   const handleRequestEditReceipt = useCallback(
     (receipt: Receipt) => {
       if (roleRef.current !== 'owner') {
@@ -3926,6 +4033,76 @@ export function App() {
     [showToast],
   )
 
+  const handlePermanentDeleteItem = useCallback(
+    (id: string) => {
+      if (roleRef.current !== 'owner') {
+        showToast('Sirf Owner product permanently remove kar sakta hai.', 'error')
+        return
+      }
+      const existing = catalogRef.current.find((i) => i.id === id)
+      const nextCatalog = catalogRef.current.filter((i) => i.id !== id)
+      catalogRef.current = nextCatalog
+      setCatalog(nextCatalog)
+      void deleteLocalItemPhoto(id).catch(() => {})
+      if (userRef.current) {
+        void deleteCloudItem(id).catch((err) => {
+          showToast(
+            `Product delete sync error: ${err instanceof Error ? err.message : 'Check connection'}`,
+            'error',
+          )
+        })
+        void deleteDoc(doc(db, 'item_photos', id)).catch(() => {})
+      }
+      logActivity(
+        'Permanent Delete Product',
+        `Permanently deleted product "${existing?.name || id}"`,
+        userRef.current?.displayName || 'Owner',
+        id,
+      )
+      showToast(`${existing?.name || 'Product'} permanently delete ho gaya.`, 'info')
+    },
+    [logActivity, showToast],
+  )
+
+  const handleEmptyTrashItems = useCallback(() => {
+    if (roleRef.current !== 'owner') {
+      showToast('Sirf Owner Trash empty kar sakta hai.', 'error')
+      return
+    }
+    const deleted = catalogRef.current.filter((i) => Boolean(i.deletedAt))
+    if (deleted.length === 0) return
+    const deletedIds = new Set(deleted.map((i) => i.id))
+    const nextCatalog = catalogRef.current.filter((i) => !deletedIds.has(i.id))
+    catalogRef.current = nextCatalog
+    setCatalog(nextCatalog)
+    for (const item of deleted) {
+      void deleteLocalItemPhoto(item.id).catch(() => {})
+    }
+    if (userRef.current) {
+      let failed = 0
+      void Promise.all(
+        deleted.map(async (item) => {
+          try {
+            await deleteCloudItem(item.id)
+          } catch {
+            failed += 1
+          }
+          await deleteDoc(doc(db, 'item_photos', item.id)).catch(() => {})
+        }),
+      ).then(() => {
+        if (failed > 0) {
+          showToast(`${failed} products cloud se delete nahi hue — internet check karein.`, 'error')
+        }
+      })
+    }
+    logActivity(
+      'Empty Products Trash',
+      `Permanently deleted ${deleted.length} deleted product(s)`,
+      userRef.current?.displayName || 'Owner',
+    )
+    showToast(`${deleted.length} deleted product(s) permanently delete ho gaye.`, 'info')
+  }, [logActivity, showToast])
+
   // --- Module Handlers ---
   const handleExecuteTransfer = useCallback(
     (transfer: StockTransfer) => {
@@ -4259,6 +4436,10 @@ export function App() {
             leftAt: null,
             createdAt: member.createdAt || Date.now(),
           }
+      if (deletedStaffIdsRef.current.has(safeMember.id)) {
+        deletedStaffIdsRef.current.delete(safeMember.id)
+        persistDeletedStaffIds()
+      }
       setStaffRoster((prev) => {
         const exists = prev.some((s) => s.id === safeMember.id)
         return exists ? prev.map((s) => (s.id === safeMember.id ? safeMember : s)) : [safeMember, ...prev]
@@ -4299,7 +4480,7 @@ export function App() {
         safeMember.id,
       )
     },
-    [logActivity, showToast, staffRoster],
+    [logActivity, persistDeletedStaffIds, showToast, staffRoster],
   )
 
   const handleMarkAttendance = useCallback(
@@ -4483,29 +4664,42 @@ export function App() {
         showToast('Sirf Owner staff member remove kar sakta hai.', 'error')
         return
       }
+      deletedStaffIdsRef.current.add(member.id)
+      persistDeletedStaffIds()
       setStaffRoster((prev) => prev.filter((s) => s.id !== member.id))
       if (userRef.current) {
         void deleteDoc(doc(db, 'staff_roster', member.id)).catch((err) => {
           showToast(`Staff remove sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
         })
       }
-      setSettings((prev) => {
-        const nextSalesmen = prev.salesmen.filter((n) => n.toLowerCase() !== member.name.toLowerCase())
-        return nextSalesmen.length === prev.salesmen.length
-          ? prev
-          : {
-              ...prev,
-              salesmen: nextSalesmen.length > 0 ? nextSalesmen : ['Walk In Customer'],
-              defaultSalesman:
-                prev.defaultSalesman.toLowerCase() === member.name.toLowerCase()
-                  ? nextSalesmen[0] || 'Walk In Customer'
-                  : prev.defaultSalesman,
-            }
-      })
+      const normKey = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ')
+      const memberKey = normKey(member.name)
+      const prevSettings = settingsRef.current
+      const nextSalesmen = prevSettings.salesmen.filter((n) => normKey(n) !== memberKey)
+      if (nextSalesmen.length !== prevSettings.salesmen.length) {
+        const next: ShopSettings = {
+          ...prevSettings,
+          salesmen: nextSalesmen.length > 0 ? nextSalesmen : ['Counter'],
+          defaultSalesman:
+            normKey(prevSettings.defaultSalesman || '') === memberKey
+              ? nextSalesmen[0] || 'Counter'
+              : prevSettings.defaultSalesman,
+        }
+        setSettings(next)
+        void saveSettings(next)
+        if (userRef.current) {
+          void saveCloudShopConfig(next).catch((err) => {
+            showToast(
+              `Salesmen list sync error: ${err instanceof Error ? err.message : 'Check connection'}`,
+              'error',
+            )
+          })
+        }
+      }
       logActivity('Staff Remove', `Removed Left Staff: ${member.name} (${member.role})`, userRef.current?.displayName || 'Owner', member.id)
       showToast(`${member.name} permanently remove ho gaya.`, 'info')
     },
-    [logActivity, showToast],
+    [logActivity, persistDeletedStaffIds, showToast],
   )
 
   const handleExecuteGoLiveReset = useCallback(
@@ -6311,6 +6505,10 @@ export function App() {
             catalog={catalog}
             onRestoreReceipt={handleRestoreReceipt}
             onRestoreItem={handleRestoreCatalogItem}
+            onPermanentDeleteReceipt={handlePermanentDeleteReceipt}
+            onPermanentDeleteItem={handlePermanentDeleteItem}
+            onEmptyTrashReceipts={handleEmptyTrashReceipts}
+            onEmptyTrashItems={handleEmptyTrashItems}
           />
         ) : (
           <SettingsTab
