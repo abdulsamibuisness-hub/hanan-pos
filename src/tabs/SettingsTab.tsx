@@ -1135,7 +1135,11 @@ export function SettingsTab({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleRemoveStaff(name)}
+                  onClick={() => {
+                    if (window.confirm(`"${name}" ko Salesmen list se hatayein?`)) {
+                      handleRemoveStaff(name)
+                    }
+                  }}
                   aria-label={`Remove ${name}`}
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
                 >

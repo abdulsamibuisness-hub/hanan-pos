@@ -98,6 +98,7 @@ export function CloudSyncCard({
   const [invitePerms, setInvitePerms] = useState<StaffPermissions>({
     ...DEFAULT_STAFF_PERMISSIONS,
   })
+  const [confirmDeleteInvite, setConfirmDeleteInvite] = useState<StaffInvite | null>(null)
 
   const handleSubmitInvite = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -498,8 +499,9 @@ export function CloudSyncCard({
                             </button>
                             <button
                               type="button"
-                              onClick={() => onDeleteStaffInvite(inv.email)}
+                              onClick={() => setConfirmDeleteInvite(inv)}
                               aria-label={`Remove staff access for ${inv.email}`}
+                              title="Delete staff access"
                               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -554,6 +556,74 @@ export function CloudSyncCard({
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {confirmDeleteInvite && (
+        <div
+          className="fixed inset-0 z-[90] flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+          onClick={() => setConfirmDeleteInvite(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm space-y-3 rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Staff Access Delete Karein?
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  <strong>{confirmDeleteInvite.salesmanName}</strong> (
+                  {confirmDeleteInvite.loginLabel || formatUserLoginLabel(confirmDeleteInvite.email)}
+                  )
+                </p>
+              </div>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11.5px] font-medium text-amber-950">
+              Agar sirf login rokna ho to <strong>Disable</strong> karna behtar hai. Delete karne par
+              dobara add karne ke liye purana password chahiye hoga.
+            </div>
+            <div className="flex flex-col gap-2">
+              {confirmDeleteInvite.active && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleStaffInvite(confirmDeleteInvite, false)
+                    setConfirmDeleteInvite(null)
+                  }}
+                  className="h-11 w-full rounded-2xl bg-[#146356] text-xs font-extrabold text-white shadow-xs transition hover:bg-[#0F4E44]"
+                >
+                  Sirf Disable Karein (Safe)
+                </button>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteInvite(null)}
+                  className="h-11 rounded-2xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetEmail = confirmDeleteInvite.email
+                    setConfirmDeleteInvite(null)
+                    onDeleteStaffInvite(targetEmail)
+                  }}
+                  className="h-11 rounded-2xl bg-rose-600 text-xs font-extrabold text-white transition hover:bg-rose-700"
+                >
+                  Yes, Delete
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </section>

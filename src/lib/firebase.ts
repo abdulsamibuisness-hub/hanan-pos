@@ -296,7 +296,13 @@ export async function createStaffCredentialAccount(
   authEmail: string,
   password: string,
   displayName: string,
-): Promise<{ ok: boolean; uid?: string; errorCode?: string; errorMessage?: string }> {
+): Promise<{
+  ok: boolean
+  uid?: string
+  restored?: boolean
+  errorCode?: string
+  errorMessage?: string
+}> {
   const cleanPass = (password || '').trim()
   if (cleanPass.length < 6) {
     return {
@@ -305,12 +311,12 @@ export async function createStaffCredentialAccount(
       errorMessage: 'Password kam az kam 6 characters ka hona chahiye.',
     }
   }
+  const secondaryName = 'hananStaffCreator'
+  const secondaryApp =
+    getApps().find((a) => a.name === secondaryName) ||
+    initializeApp(firebaseConfig, secondaryName)
+  const secondaryAuth = getAuth(secondaryApp)
   try {
-    const secondaryName = 'hananStaffCreator'
-    const secondaryApp =
-      getApps().find((a) => a.name === secondaryName) ||
-      initializeApp(firebaseConfig, secondaryName)
-    const secondaryAuth = getAuth(secondaryApp)
     await setPersistence(secondaryAuth, inMemoryPersistence)
     const cred = await createUserWithEmailAndPassword(secondaryAuth, authEmail, cleanPass)
     if (displayName.trim()) {
@@ -322,14 +328,32 @@ export async function createStaffCredentialAccount(
   } catch (err: unknown) {
     const code =
       typeof err === 'object' && err && 'code' in err ? String((err as { code: unknown }).code) : ''
+    if (code === 'auth/email-already-in-use') {
+      // Recover an accidentally deleted staff card if the Owner enters its existing password
+      try {
+        await setPersistence(secondaryAuth, inMemoryPersistence)
+        const cred = await signInWithEmailAndPassword(secondaryAuth, authEmail, cleanPass)
+        if (displayName.trim()) {
+          await updateProfile(cred.user, { displayName: displayName.trim().slice(0, 80) }).catch(() => {})
+        }
+        const uid = cred.user.uid
+        await signOut(secondaryAuth).catch(() => {})
+        return { ok: true, uid, restored: true }
+      } catch {
+        await signOut(secondaryAuth).catch(() => {})
+        return {
+          ok: false,
+          errorCode: code,
+          errorMessage:
+            'Ye Phone Number / Username pehle se bana hua hai. Agar galti se delete kiya tha to purana password daal kar wapas add karein — warna naya number/username use karein.',
+        }
+      }
+    }
     const rawMsg = err instanceof Error ? err.message : String(err)
     let errorMessage = rawMsg
     if (code === 'auth/operation-not-allowed' || /PASSWORD_LOGIN_DISABLED|ADMIN_ONLY_OPERATION/i.test(rawMsg)) {
       errorMessage =
         'Firebase Console mein "Email/Password" sign-in abhi OFF hai. Authentication → Sign-in method → Email/Password ko Enable kar ke dobara save karein.'
-    } else if (code === 'auth/email-already-in-use') {
-      errorMessage =
-        'Ye Phone Number / Username pehle se bana hua hai. Naya username ya doosra number use karein.'
     } else if (code === 'auth/weak-password') {
       errorMessage = 'Password kam az kam 6 characters ka rakhein.'
     }

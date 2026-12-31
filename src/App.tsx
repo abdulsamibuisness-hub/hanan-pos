@@ -2041,7 +2041,9 @@ export function App() {
           loginLabel: parsed.displayLabel,
         })
         showToast(
-          `Staff login ready: ${parsed.displayLabel} (${salesmanName})`,
+          created.restored
+            ? `Staff login wapas restore ho gaya: ${parsed.displayLabel} (${salesmanName})`
+            : `Staff login ready: ${parsed.displayLabel} (${salesmanName})`,
           'success',
         )
         return { ok: true }
