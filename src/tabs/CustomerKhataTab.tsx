@@ -93,12 +93,21 @@ export function CustomerKhataTab({
 
   const stats = useMemo(
     () => ({
-      totalReceivable: khataSummary.khataDueTotal,
+      totalReceivable: khataSummary.totalReceivable,
       totalRecovered: khataSummary.khataPaidTotal,
       activeCount: khataSummary.khataCustomersDueCount,
+      unlinkedCount: khataSummary.unlinkedBillDueCount,
     }),
     [khataSummary],
   )
+
+  const filteredUnlinkedDue = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return khataSummary.unlinkedDueReceipts.filter((r) => {
+      if (!q) return true
+      return matchesSearchQuery([r.invoiceNumber, r.salesman, r.customerName], q)
+    })
+  }, [khataSummary.unlinkedDueReceipts, search])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -278,6 +287,11 @@ export function CustomerKhataTab({
                 <div className="tabular-nums mt-1 text-sm font-extrabold text-slate-900 sm:text-base">
                   {kpiCount}
                 </div>
+                {!selectedCustomer && stats.unlinkedCount > 0 && (
+                  <div className="truncate text-[9.5px] font-bold text-amber-800">
+                    +{stats.unlinkedCount} alag bill
+                  </div>
+                )}
               </button>
             </div>
             {selectedCustomer && (
@@ -533,6 +547,103 @@ export function CustomerKhataTab({
           })
         )}
       </div>
+
+      {/* Bina Naam / Khata se Alag Baqi Bills (so unpaid bills without a Khata card are never hidden) */}
+      {filteredUnlinkedDue.length > 0 && (
+        <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50/70 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-extrabold uppercase tracking-wide text-amber-950">
+                Bina Naam wale Baqi Bills ({filteredUnlinkedDue.length})
+              </h3>
+              <p className="text-[10.5px] font-medium text-amber-900/80">
+                Ye unpaid bills kisi Customer Khata card se linked nahi hain — tap karke preview ya Wasool karein
+              </p>
+            </div>
+            <span className="tabular-nums rounded-xl bg-white px-2.5 py-1 text-xs font-extrabold text-amber-950 ring-1 ring-amber-300">
+              {formatRs(khataSummary.unlinkedBillDueTotal)}
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            {filteredUnlinkedDue.map((r) => {
+              const billDue = Math.max(0, Math.round(r.remainingBalance ?? 0))
+              const billPaid = Math.max(0, Math.round(r.total - billDue))
+              const placeholderCustomer: CustomerKhataEntry = {
+                id: '__unlinked__',
+                name: (r.customerName || '').trim() || 'Bina Naam Bill',
+                phone: '',
+                totalUdhaar: billDue,
+                paymentsReceived: 0,
+                transactions: [],
+                createdAt: r.createdAt,
+                updatedAt: r.createdAt,
+              }
+              return (
+                <div
+                  key={r.id}
+                  className="rounded-xl border border-amber-200 bg-white px-3 py-2.5 text-xs shadow-2xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    {onPreviewReceipt ? (
+                      <button
+                        type="button"
+                        onClick={() => onPreviewReceipt(r)}
+                        className="group min-w-0 flex-1 text-left transition active:scale-[0.99]"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 font-extrabold text-slate-900 group-hover:text-[#146356]">
+                          <ReceiptText className="h-3.5 w-3.5 shrink-0 text-[#146356]" />
+                          <span className="underline decoration-emerald-300 underline-offset-2">
+                            Bill #{r.invoiceNumber}
+                          </span>
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#146356]">
+                            Preview
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-slate-500">
+                          {formatDateTime(r.createdAt).full} • {r.salesman}
+                          {r.customerName?.trim() ? ` • ${r.customerName.trim()}` : ' • Bina Naam'}
+                        </div>
+                      </button>
+                    ) : (
+                      <div className="min-w-0 flex-1">
+                        <div className="font-extrabold text-slate-900">
+                          Bill #{r.invoiceNumber}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-slate-500">
+                          {formatDateTime(r.createdAt).full} • {r.salesman}
+                        </div>
+                      </div>
+                    )}
+                    <span className="shrink-0 tabular-nums font-extrabold text-amber-900">
+                      {formatRs(billDue)}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                    <div className="flex flex-wrap items-center gap-2 text-[10.5px] font-bold">
+                      <span className="text-slate-600">Total: {formatRs(r.total)}</span>
+                      <span className="text-slate-300">•</span>
+                      <span className="text-emerald-700">Mila: {formatRs(billPaid)}</span>
+                      <span className="text-slate-300">•</span>
+                      <span className="text-amber-800">Baqi: {formatRs(billDue)}</span>
+                    </div>
+                    {onReceiveForReceipt && (
+                      <button
+                        type="button"
+                        onClick={() => openTxModal(placeholderCustomer, 'payment', r)}
+                        className="h-7 rounded-lg bg-[#146356] px-2.5 text-[10.5px] font-extrabold text-white shadow-2xs active:scale-95"
+                      >
+                        Baqi Wasool
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Add Customer Modal */}
       {addOpen && (

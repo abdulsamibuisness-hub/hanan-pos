@@ -478,6 +478,7 @@ export function computeCustomerKhataSummary(
   khataCustomersDueCount: number
   unlinkedBillDueTotal: number
   unlinkedBillDueCount: number
+  unlinkedDueReceipts: Receipt[]
   totalReceivable: number
   totalDueBillsCount: number
 } {
@@ -568,6 +569,7 @@ export function computeCustomerKhataSummary(
 
   let unlinkedBillDueTotal = 0
   let unlinkedBillDueCount = 0
+  const unlinkedDueReceipts: Receipt[] = []
   for (const r of activeById.values()) {
     const due = Math.max(0, Math.round(r.remainingBalance ?? 0))
     if (due <= 0) continue
@@ -575,7 +577,9 @@ export function computeCustomerKhataSummary(
     if (linkedReceiptIds.has(r.id) || (invKey && linkedInvoices.has(invKey))) continue
     unlinkedBillDueTotal += due
     unlinkedBillDueCount += 1
+    unlinkedDueReceipts.push(r)
   }
+  unlinkedDueReceipts.sort((a, b) => b.createdAt - a.createdAt)
 
   return {
     statsByCustomerId,
@@ -584,6 +588,7 @@ export function computeCustomerKhataSummary(
     khataCustomersDueCount,
     unlinkedBillDueTotal,
     unlinkedBillDueCount,
+    unlinkedDueReceipts,
     totalReceivable: khataDueTotal + unlinkedBillDueTotal,
     totalDueBillsCount: khataUnpaidBillsCount + unlinkedBillDueCount,
   }
