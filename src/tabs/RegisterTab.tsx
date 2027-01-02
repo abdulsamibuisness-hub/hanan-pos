@@ -256,7 +256,7 @@ export function RegisterTab({
     }
   })
   const [invoiceSearchOpen, setInvoiceSearchOpen] = useState(false)
-  const [highlightIdx, setHighlightIdx] = useState(0)
+  const [highlightIdx, setHighlightIdx] = useState(-1)
   const [mobileSearchFocused, setMobileSearchFocused] = useState(false)
   const [prePrintOpen, setPrePrintOpen] = useState(false)
   const [insertAfterIndex, setInsertAfterIndex] = useState<number | null>(null)
@@ -298,7 +298,7 @@ export function RegisterTab({
   const startInsertAfter = (index: number, closeMobileDrawer = false) => {
     setInsertAfterIndex(index)
     setSearch('')
-    setHighlightIdx(0)
+    setHighlightIdx(-1)
     searchNavigatedRef.current = false
     setInvoiceSearchOpen(false)
     if (closeMobileDrawer) {
@@ -1614,7 +1614,8 @@ export function RegisterTab({
   const handleSelectInvoiceItem = (item: CatalogItem) => {
     onAddCatalogItem(item, consumeInsertAtIndex())
     setSearch('')
-    setHighlightIdx(0)
+    setHighlightIdx(-1)
+    searchNavigatedRef.current = false
     setInvoiceSearchOpen(false)
     setTimeout(() => invoiceSearchRef.current?.focus(), 20)
   }
@@ -1638,7 +1639,7 @@ export function RegisterTab({
       const len = filteredCatalog.slice(0, 12).length
       if (len === 0) return
       searchNavigatedRef.current = true
-      const next = invoiceSearchOpen ? (highlightIdx + 1) % len : 0
+      const next = highlightIdx < 0 ? 0 : (highlightIdx + 1) % len
       setHighlightIdx(next)
       setTimeout(() => {
         const el = invoiceSearchWrapRef.current?.querySelector(`[data-opt-idx="${next}"]`)
@@ -1651,7 +1652,7 @@ export function RegisterTab({
       const len = filteredCatalog.slice(0, 12).length
       if (len === 0) return
       searchNavigatedRef.current = true
-      const next = invoiceSearchOpen ? (highlightIdx - 1 + len) % len : len - 1
+      const next = highlightIdx < 0 ? len - 1 : (highlightIdx - 1 + len) % len
       setHighlightIdx(next)
       setTimeout(() => {
         const el = invoiceSearchWrapRef.current?.querySelector(`[data-opt-idx="${next}"]`)
@@ -1660,6 +1661,8 @@ export function RegisterTab({
     } else if (e.key === 'Escape') {
       if (invoiceSearchOpen) {
         setInvoiceSearchOpen(false)
+        setHighlightIdx(-1)
+        searchNavigatedRef.current = false
       } else if (insertAfterIndex !== null) {
         setInsertAfterIndex(null)
       }
@@ -1678,16 +1681,18 @@ export function RegisterTab({
       )
       const exactName = activeCatalog.find((i) => normalizeSearchText(i.name) === q)
       const safeIdx = list.length > 0 ? Math.min(Math.max(0, highlightIdx), list.length - 1) : 0
-      const pick =
-        exactBarcode ||
-        exactName ||
-        (searchNavigatedRef.current && list.length > 0 ? list[safeIdx] : undefined)
+      const navigatedPick =
+        searchNavigatedRef.current && highlightIdx >= 0 && list.length > 0
+          ? list[safeIdx]
+          : undefined
+      const pick = navigatedPick || exactBarcode || exactName
       if (pick) {
         handleSelectInvoiceItem(pick)
-        searchNavigatedRef.current = false
       } else {
         setQuickInitialName(search.trim())
         setInvoiceSearchOpen(false)
+        setHighlightIdx(-1)
+        searchNavigatedRef.current = false
         setQuickOpen(true)
       }
     }
@@ -1969,7 +1974,7 @@ export function RegisterTab({
                 </span>
               ) : (
                 <span className="font-medium normal-case text-[#6A736E]">
-                  Type karein phir Enter se add
+                  ↓ se select • Enter se add
                 </span>
               )}
             </label>
@@ -1986,7 +1991,7 @@ export function RegisterTab({
                   onChange={(e) => {
                     const nextVal = e.target.value
                     setSearch(nextVal)
-                    setHighlightIdx(0)
+                    setHighlightIdx(-1)
                     searchNavigatedRef.current = false
                     setInvoiceSearchOpen(nextVal.trim().length > 0)
                   }}
@@ -2008,7 +2013,7 @@ export function RegisterTab({
                     type="button"
                     onClick={() => {
                       setSearch('')
-                      setHighlightIdx(0)
+                      setHighlightIdx(-1)
                       searchNavigatedRef.current = false
                       setInvoiceSearchOpen(false)
                       invoiceSearchRef.current?.focus()
@@ -3809,6 +3814,7 @@ export function RegisterTab({
           onQuickAddItem(payload, consumeInsertAtIndex())
           setSearch('')
           setQuickInitialName('')
+          setHighlightIdx(-1)
           searchNavigatedRef.current = false
           setInvoiceSearchOpen(false)
           if (window.innerWidth >= 1024) {
