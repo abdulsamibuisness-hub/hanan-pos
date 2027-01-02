@@ -2507,49 +2507,59 @@ export function App() {
     [showToast],
   )
 
+  const insertIntoCart = (prev: CartItem[], newItems: CartItem[], insertAtIndex?: number): CartItem[] => {
+    if (typeof insertAtIndex === 'number' && insertAtIndex >= 0 && insertAtIndex <= prev.length) {
+      return [...prev.slice(0, insertAtIndex), ...newItems, ...prev.slice(insertAtIndex)]
+    }
+    return [...prev, ...newItems]
+  }
+
   // Cart Operations — always add as a separate row (never merge duplicates into qty)
   const handleAddCatalogItem = useCallback(
-    (item: CatalogItem) => {
-      setCart((prev) => [
-        ...prev,
-        {
-          id: generateId('cart'),
-          itemId: item.id,
-          barcode: item.barcode || item.sku,
-          name: item.name,
-          price: item.price,
-          purchaseCost: item.purchaseCost,
-          qty: 1,
-          warranty: item.warranty,
-          hasPhoto: item.hasPhoto,
-          showWarranty: false,
-        },
-      ])
-      showToast(`Added ${item.name}`, 'success')
+    (item: CatalogItem, insertAtIndex?: number) => {
+      const nextRow: CartItem = {
+        id: generateId('cart'),
+        itemId: item.id,
+        barcode: item.barcode || item.sku,
+        name: item.name,
+        price: item.price,
+        purchaseCost: item.purchaseCost,
+        qty: 1,
+        warranty: item.warranty,
+        hasPhoto: item.hasPhoto,
+        showWarranty: false,
+      }
+      setCart((prev) => insertIntoCart(prev, [nextRow], insertAtIndex))
+      showToast(
+        typeof insertAtIndex === 'number'
+          ? `Inserted #${insertAtIndex + 1}: ${item.name}`
+          : `Added ${item.name}`,
+        'success',
+      )
     },
     [showToast],
   )
 
   const handleAddOutsideItem = useCallback(
-    (payload: OutsideItemPayload) => {
-      setCart((prev) => [
-        ...prev,
-        {
-          id: generateId('cart'),
-          name: payload.name,
-          price: payload.salePrice,
-          purchaseCost: payload.purchaseCost,
-          qty: payload.qty,
-          isOutsideItem: true,
-          outsideShopkeeper: payload.shopkeeper,
-          outsidePaymentMode: payload.paymentMode,
-          outsideBroughtBy: payload.broughtBy,
-          outsideReason: payload.reason,
-          showWarranty: false,
-        },
-      ])
+    (payload: OutsideItemPayload, insertAtIndex?: number) => {
+      const nextRow: CartItem = {
+        id: generateId('cart'),
+        name: payload.name,
+        price: payload.salePrice,
+        purchaseCost: payload.purchaseCost,
+        qty: payload.qty,
+        isOutsideItem: true,
+        outsideShopkeeper: payload.shopkeeper,
+        outsidePaymentMode: payload.paymentMode,
+        outsideBroughtBy: payload.broughtBy,
+        outsideReason: payload.reason,
+        showWarranty: false,
+      }
+      setCart((prev) => insertIntoCart(prev, [nextRow], insertAtIndex))
       showToast(
-        `Added Outside Item: ${payload.name} (${payload.paymentMode})`,
+        typeof insertAtIndex === 'number'
+          ? `Inserted #${insertAtIndex + 1} Outside Item: ${payload.name} (${payload.paymentMode})`
+          : `Added Outside Item: ${payload.name} (${payload.paymentMode})`,
         'success',
       )
     },
@@ -2564,6 +2574,7 @@ export function App() {
         defaultCategory: string
         categoriesById: Record<string, string>
       },
+      insertAtIndex?: number,
     ) => {
       let savedCount = 0
       const updatedItems = items.map((cartItem) => {
@@ -2587,11 +2598,13 @@ export function App() {
         }
         return cartItem
       })
-      setCart((prev) => [...prev, ...updatedItems])
+      setCart((prev) => insertIntoCart(prev, updatedItems, insertAtIndex))
       showToast(
         savedCount > 0
           ? `Added ${items.length} to bill & saved ${savedCount} new item${savedCount > 1 ? 's' : ''} to catalog!`
-          : `Added ${items.length} item${items.length > 1 ? 's' : ''} to bill`,
+          : typeof insertAtIndex === 'number'
+            ? `Inserted ${items.length} item${items.length > 1 ? 's' : ''} at #${insertAtIndex + 1}`
+            : `Added ${items.length} item${items.length > 1 ? 's' : ''} to bill`,
         'success',
       )
     },
@@ -2599,13 +2612,16 @@ export function App() {
   )
 
   const handleQuickAddItem = useCallback(
-    (payload: {
-      name: string
-      price: number
-      qty: number
-      saveToCatalog: boolean
-      category: string
-    }) => {
+    (
+      payload: {
+        name: string
+        price: number
+        qty: number
+        saveToCatalog: boolean
+        category: string
+      },
+      insertAtIndex?: number,
+    ) => {
       let createdCatalogId: string | undefined
       if (payload.saveToCatalog) {
         if (!canAddCatalog) {
@@ -2628,21 +2644,21 @@ export function App() {
           }
         }
       }
-      setCart((prev) => [
-        ...prev,
-        {
-          id: generateId('cart'),
-          itemId: createdCatalogId,
-          name: payload.name,
-          price: payload.price,
-          qty: payload.qty,
-          showWarranty: false,
-        },
-      ])
+      const nextRow: CartItem = {
+        id: generateId('cart'),
+        itemId: createdCatalogId,
+        name: payload.name,
+        price: payload.price,
+        qty: payload.qty,
+        showWarranty: false,
+      }
+      setCart((prev) => insertIntoCart(prev, [nextRow], insertAtIndex))
       showToast(
         payload.saveToCatalog && cloudRole !== 'staff'
           ? `Added & saved "${payload.name}" to catalog`
-          : `Added "${payload.name}" to bill`,
+          : typeof insertAtIndex === 'number'
+            ? `Inserted #${insertAtIndex + 1}: "${payload.name}"`
+            : `Added "${payload.name}" to bill`,
         'success',
       )
     },
@@ -2658,6 +2674,24 @@ export function App() {
     },
     [],
   )
+
+  const handleMoveCartItem = useCallback((fromIndex: number, toIndex: number) => {
+    setCart((prev) => {
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length
+      ) {
+        return prev
+      }
+      const next = [...prev]
+      const [moved] = next.splice(fromIndex, 1)
+      next.splice(toIndex, 0, moved)
+      return next
+    })
+  }, [])
 
   const handleRemoveCartItem = useCallback((id: string) => {
     setCart((prev) => prev.filter((c) => c.id !== id))
@@ -6626,6 +6660,7 @@ export function App() {
             canShare={canShareBill}
             onQuickAddItem={handleQuickAddItem}
             onUpdateCartItem={handleUpdateCartItem}
+            onMoveCartItem={handleMoveCartItem}
             onRemoveCartItem={handleRemoveCartItem}
             onClearCart={() => {
               handleClearCart()

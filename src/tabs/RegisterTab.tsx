@@ -1,7 +1,10 @@
 import {
+  ArrowDown,
+  ArrowUp,
   Calendar,
   ChevronRight,
   FileSpreadsheet,
+  GripVertical,
   LayoutGrid,
   List,
   ListPlus,
@@ -106,12 +109,13 @@ interface RegisterTabProps {
   focusSearchSignal?: number
   staffEarnings?: StaffPersonalEarnings | null
   settings: ShopSettings
-  onAddCatalogItem: (item: CatalogItem) => void
+  onAddCatalogItem: (item: CatalogItem, insertAtIndex?: number) => void
   onAddCartItems: (
     items: CartItem[],
     saveOptions?: { saveToCatalog: boolean; defaultCategory: string; categoriesById: Record<string, string> },
+    insertAtIndex?: number,
   ) => void
-  onAddOutsideItem?: (payload: OutsideItemPayload) => void
+  onAddOutsideItem?: (payload: OutsideItemPayload, insertAtIndex?: number) => void
   onDirectScrapBuy?: (payload: {
     line: ScrapLineItem
     source: MoneySource
@@ -119,17 +123,21 @@ interface RegisterTabProps {
   }) => void
   canSaveToCatalog?: boolean
   canShare?: boolean
-  onQuickAddItem: (payload: {
-    name: string
-    price: number
-    qty: number
-    saveToCatalog: boolean
-    category: string
-  }) => void
+  onQuickAddItem: (
+    payload: {
+      name: string
+      price: number
+      qty: number
+      saveToCatalog: boolean
+      category: string
+    },
+    insertAtIndex?: number,
+  ) => void
   onUpdateCartItem: (
     id: string,
     patch: Partial<Pick<CartItem, 'price' | 'qty' | 'name' | 'warranty' | 'showWarranty'>>,
   ) => void
+  onMoveCartItem?: (fromIndex: number, toIndex: number) => void
   onRemoveCartItem: (id: string) => void
   onClearCart: () => void
   onChangeCustomerName: (name: string) => void
@@ -195,6 +203,7 @@ export function RegisterTab({
   canShare = true,
   onQuickAddItem,
   onUpdateCartItem,
+  onMoveCartItem,
   onRemoveCartItem,
   onClearCart,
   onChangeCustomerName,
@@ -250,6 +259,9 @@ export function RegisterTab({
   const [highlightIdx, setHighlightIdx] = useState(0)
   const [mobileSearchFocused, setMobileSearchFocused] = useState(false)
   const [prePrintOpen, setPrePrintOpen] = useState(false)
+  const [insertAfterIndex, setInsertAfterIndex] = useState<number | null>(null)
+  const [dragFromIdx, setDragFromIdx] = useState<number | null>(null)
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null)
   const pendingPrintNodeRef = useRef<HTMLElement | null>(null)
 
   const desktopReceiptRef = useRef<HTMLDivElement>(null)
@@ -268,6 +280,36 @@ export function RegisterTab({
   const mobileDrawerPriceRefs = useRef<(HTMLInputElement | null)[]>([])
   const desktopCardsPriceRefs = useRef<(HTMLInputElement | null)[]>([])
 
+  useEffect(() => {
+    if (insertAfterIndex !== null && (cart.length === 0 || insertAfterIndex >= cart.length)) {
+      setInsertAfterIndex(null)
+    }
+  }, [cart.length, insertAfterIndex])
+
+  const consumeInsertAtIndex = (): number | undefined => {
+    if (insertAfterIndex === null || insertAfterIndex < 0 || insertAfterIndex >= cart.length) {
+      return undefined
+    }
+    const target = insertAfterIndex + 1
+    setInsertAfterIndex(null)
+    return target
+  }
+
+  const startInsertAfter = (index: number, closeMobileDrawer = false) => {
+    setInsertAfterIndex(index)
+    setSearch('')
+    setHighlightIdx(0)
+    searchNavigatedRef.current = false
+    setInvoiceSearchOpen(false)
+    if (closeMobileDrawer) {
+      setDrawerOpen(false)
+      window.setTimeout(() => mobileSearchRef.current?.focus({ preventScroll: true }), 80)
+    } else if (typeof window !== 'undefined' && window.innerWidth >= 1024 && desktopLayout === 'invoice') {
+      window.setTimeout(() => invoiceSearchRef.current?.focus(), 30)
+    }
+    onToast?.(`Item #${index + 1} ke baad add karne ke liye item search karein`, 'info')
+  }
+
   const focusPriceRow = (index: number) => {
     const el = priceInputRefs.current[index]
     if (!el) return false
@@ -282,7 +324,7 @@ export function RegisterTab({
     const wasSearchingMobile =
       window.innerWidth < 1024 &&
       (search.trim().length > 0 || document.activeElement === mobileSearchRef.current)
-    onAddCatalogItem(item)
+    onAddCatalogItem(item, consumeInsertAtIndex())
     if (wasSearchingMobile) {
       if (search.trim().length > 0) setSearch('')
       mobileSearchRef.current?.focus({ preventScroll: true })
@@ -301,6 +343,7 @@ export function RegisterTab({
   useEffect(() => {
     if (typeof window === 'undefined' || window.innerWidth < 1024) return
     if (desktopLayout !== 'invoice') return
+    setInvoiceSearchOpen(false)
     const id = window.setTimeout(() => {
       invoiceSearchRef.current?.focus()
     }, 60)
@@ -312,7 +355,7 @@ export function RegisterTab({
       if (e.altKey && (e.key === 'i' || e.key === 'I')) {
         e.preventDefault()
         invoiceSearchRef.current?.focus()
-        setInvoiceSearchOpen(true)
+        setInvoiceSearchOpen(Boolean(invoiceSearchRef.current?.value.trim()))
       } else if (e.key === 'F9') {
         e.preventDefault()
         // Jump straight to Cash Received input (desktop Sale Invoice)
@@ -656,10 +699,13 @@ export function RegisterTab({
                     const lineAmt = Math.round(item.price * item.qty)
                     const toggleWarrantyOpen = () =>
                       setExpandedWarrantyId((prev) => (prev === item.id ? null : item.id))
+                    const isInsertTarget = insertAfterIndex === idx
                     return (
                       <div
                         key={item.id}
-                        className="p-3.5 transition"
+                        className={`p-3.5 transition ${
+                          isInsertTarget ? 'border-b-2 border-[#146356] bg-[#E2EFEA]/35' : ''
+                        }`}
                         onClick={(e) => {
                           // Tapping the empty card surface toggles the Warranty editor
                           const target = e.target as HTMLElement
@@ -689,6 +735,9 @@ export function RegisterTab({
                               />
                             ) : (
                               <div className="flex items-center gap-1.5">
+                                <span className="tabular-nums shrink-0 rounded bg-[#F0EDE5] px-1.5 py-0.5 text-[10px] font-extrabold text-[#5A625D]">
+                                  {idx + 1}
+                                </span>
                                 <button
                                   type="button"
                                   tabIndex={isMobileDrawer ? -1 : undefined}
@@ -867,6 +916,62 @@ export function RegisterTab({
                               <Plus className="h-3.5 w-3.5" />
                             </button>
                           </div>
+                        </div>
+
+                        {/* Reorder (Up/Down) & Insert Forgotten Item After This Row */}
+                        <div className="mt-2 flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1">
+                            {onMoveCartItem && cart.length > 1 && (
+                              <>
+                                <button
+                                  type="button"
+                                  tabIndex={isMobileDrawer ? -1 : undefined}
+                                  disabled={idx === 0}
+                                  onClick={() => {
+                                    setInsertAfterIndex(null)
+                                    onMoveCartItem(idx, idx - 1)
+                                  }}
+                                  title="Upar le jayein"
+                                  aria-label={`Move ${item.name} up`}
+                                  className="inline-flex h-6 w-7 items-center justify-center rounded-md border border-[#DCD8CD] bg-[#FAF9F5] text-[#4C5550] transition hover:bg-[#E2EFEA] hover:text-[#146356] disabled:opacity-35"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  tabIndex={isMobileDrawer ? -1 : undefined}
+                                  disabled={idx === cart.length - 1}
+                                  onClick={() => {
+                                    setInsertAfterIndex(null)
+                                    onMoveCartItem(idx, idx + 1)
+                                  }}
+                                  title="Neeche le jayein"
+                                  aria-label={`Move ${item.name} down`}
+                                  className="inline-flex h-6 w-7 items-center justify-center rounded-md border border-[#DCD8CD] bg-[#FAF9F5] text-[#4C5550] transition hover:bg-[#E2EFEA] hover:text-[#146356] disabled:opacity-35"
+                                >
+                                  <ArrowDown className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            tabIndex={isMobileDrawer ? -1 : undefined}
+                            onClick={() =>
+                              isInsertTarget
+                                ? setInsertAfterIndex(null)
+                                : startInsertAfter(idx, isMobileDrawer)
+                            }
+                            title={`Item #${idx + 1} ke baad naya item daalein`}
+                            className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[10.5px] font-bold transition ${
+                              isInsertTarget
+                                ? 'bg-[#146356] text-white'
+                                : 'border border-[#D4D1C7] bg-[#FAF9F5] text-[#146356] hover:bg-[#E2EFEA]'
+                            }`}
+                          >
+                            <Plus className="h-3 w-3" />
+                            {isInsertTarget ? 'Cancel' : 'Iske baad +'}
+                          </button>
                         </div>
 
                         {/* Warranty input — ONLY visible after clicking product; closing keeps orange shield badge */}
@@ -1502,12 +1607,12 @@ export function RegisterTab({
 
   const todayPktDate = getPktDateKey(Date.now())
   const invoiceDropdownItems = useMemo(
-    () => (invoiceSearchOpen ? filteredCatalog.slice(0, 12) : []),
-    [invoiceSearchOpen, filteredCatalog],
+    () => (invoiceSearchOpen && search.trim().length > 0 ? filteredCatalog.slice(0, 12) : []),
+    [invoiceSearchOpen, search, filteredCatalog],
   )
 
   const handleSelectInvoiceItem = (item: CatalogItem) => {
-    onAddCatalogItem(item)
+    onAddCatalogItem(item, consumeInsertAtIndex())
     setSearch('')
     setHighlightIdx(0)
     setInvoiceSearchOpen(false)
@@ -1527,6 +1632,7 @@ export function RegisterTab({
       return
     }
     if (e.key === 'ArrowDown') {
+      if (!search.trim()) return
       e.preventDefault()
       setInvoiceSearchOpen(true)
       const len = filteredCatalog.slice(0, 12).length
@@ -1539,6 +1645,7 @@ export function RegisterTab({
         el?.scrollIntoView({ block: 'nearest' })
       }, 0)
     } else if (e.key === 'ArrowUp') {
+      if (!search.trim()) return
       e.preventDefault()
       setInvoiceSearchOpen(true)
       const len = filteredCatalog.slice(0, 12).length
@@ -1551,16 +1658,15 @@ export function RegisterTab({
         el?.scrollIntoView({ block: 'nearest' })
       }, 0)
     } else if (e.key === 'Escape') {
-      setInvoiceSearchOpen(false)
+      if (invoiceSearchOpen) {
+        setInvoiceSearchOpen(false)
+      } else if (insertAfterIndex !== null) {
+        setInsertAfterIndex(null)
+      }
     } else if (e.key === 'Enter') {
       const q = normalizeSearchText(search)
       const list = filteredCatalog.slice(0, 12)
       if (!q) {
-        if (invoiceSearchOpen && list.length > 0) {
-          e.preventDefault()
-          const safeIdx = Math.min(Math.max(0, highlightIdx), list.length - 1)
-          handleSelectInvoiceItem(list[safeIdx])
-        }
         return
       }
       e.preventDefault()
@@ -1602,14 +1708,14 @@ export function RegisterTab({
         normalizeSearchText(i.sku) === q,
     )
     if (exactBarcode) {
-      onAddCatalogItem(exactBarcode)
+      onAddCatalogItem(exactBarcode, consumeInsertAtIndex())
       setSearch('')
       onToast?.(`Added: ${exactBarcode.name}`, 'success')
       return
     }
     const exactName = activeCatalog.find((i) => normalizeSearchText(i.name) === q)
     if (exactName) {
-      onAddCatalogItem(exactName)
+      onAddCatalogItem(exactName, consumeInsertAtIndex())
       setSearch('')
       onToast?.(`Added: ${exactName.name}`, 'success')
       return
@@ -1621,7 +1727,7 @@ export function RegisterTab({
       return
     }
     if (filteredCatalog.length === 1) {
-      onAddCatalogItem(filteredCatalog[0])
+      onAddCatalogItem(filteredCatalog[0], consumeInsertAtIndex())
       setSearch('')
       onToast?.(`Added: ${filteredCatalog[0].name}`, 'success')
       return
@@ -1845,13 +1951,27 @@ export function RegisterTab({
             </select>
           </div>
 
-          {/* Search & Scan Item (Alt+I) with Instant Autocomplete Dropdown */}
+          {/* Search & Scan Item (F1 / Alt+I) with Instant Autocomplete Dropdown */}
           <div ref={invoiceSearchWrapRef} className="relative col-span-6">
-            <label className="mb-0.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#146356]">
-              <span>Search &amp; Scan Item (Alt + I)</span>
-              <span className="font-medium normal-case text-[#6A736E]">
-                Enter se add karein
-              </span>
+            <label className="mb-0.5 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-[#146356]">
+              <span>Search &amp; Scan Item (F1 / Alt + I)</span>
+              {insertAfterIndex !== null && cart[insertAfterIndex] ? (
+                <span className="inline-flex items-center gap-1 rounded bg-[#146356] px-1.5 py-0.5 text-[9.5px] font-bold normal-case text-white">
+                  #{insertAfterIndex + 1} ke baad insert
+                  <button
+                    type="button"
+                    onClick={() => setInsertAfterIndex(null)}
+                    aria-label="Cancel insert position"
+                    className="ml-0.5 rounded hover:bg-white/20"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ) : (
+                <span className="font-medium normal-case text-[#6A736E]">
+                  Type karein phir Enter se add
+                </span>
+              )}
             </label>
             <div className="flex gap-1.5">
               <div className="relative flex-1">
@@ -1860,17 +1980,28 @@ export function RegisterTab({
                   ref={invoiceSearchRef}
                   type="text"
                   value={search}
-                  onFocus={() => setInvoiceSearchOpen(true)}
+                  onFocus={() => {
+                    if (search.trim().length > 0) setInvoiceSearchOpen(true)
+                  }}
                   onChange={(e) => {
-                    setSearch(e.target.value)
+                    const nextVal = e.target.value
+                    setSearch(nextVal)
                     setHighlightIdx(0)
                     searchNavigatedRef.current = false
-                    setInvoiceSearchOpen(true)
+                    setInvoiceSearchOpen(nextVal.trim().length > 0)
                   }}
                   onKeyDown={handleInvoiceSearchKeyDown}
-                  placeholder="Barcode scan karein ya item ka naam likhein..."
+                  placeholder={
+                    insertAfterIndex !== null && cart[insertAfterIndex]
+                      ? `Item #${insertAfterIndex + 1} (${cart[insertAfterIndex].name}) ke baad naya item...`
+                      : 'Barcode scan karein ya item ka naam likhein...'
+                  }
                   aria-label="Search and scan item"
-                  className="h-10 w-full rounded-xl border-2 border-[#146356]/50 bg-[#F6F4EE]/40 pr-8 pl-9 text-sm font-semibold text-[#1C211E] placeholder:text-[#7C857F] focus:border-[#146356] focus:bg-white focus:outline-none"
+                  className={`h-10 w-full rounded-xl border-2 pr-8 pl-9 text-sm font-semibold text-[#1C211E] placeholder:text-[#7C857F] focus:bg-white focus:outline-none ${
+                    insertAfterIndex !== null
+                      ? 'border-[#146356] bg-[#E2EFEA]/40 focus:border-[#0F4E44]'
+                      : 'border-[#146356]/50 bg-[#F6F4EE]/40 focus:border-[#146356]'
+                  }`}
                 />
                 {search && (
                   <button
@@ -1879,6 +2010,7 @@ export function RegisterTab({
                       setSearch('')
                       setHighlightIdx(0)
                       searchNavigatedRef.current = false
+                      setInvoiceSearchOpen(false)
                       invoiceSearchRef.current?.focus()
                     }}
                     aria-label="Clear search"
@@ -1902,7 +2034,7 @@ export function RegisterTab({
               </button>
             </div>
 
-            {invoiceSearchOpen && (
+            {invoiceSearchOpen && search.trim().length > 0 && (
               <div className="absolute inset-x-0 top-full z-50 mt-1.5 max-h-72 overflow-y-auto rounded-2xl border border-[#D4D1C7] bg-white p-1.5 shadow-2xl">
                 {invoiceDropdownItems.length === 0 ? (
                   <div className="flex items-center justify-between gap-2 px-3 py-3 text-xs text-slate-500">
@@ -2244,7 +2376,7 @@ export function RegisterTab({
           <table className="w-full border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-[#E2EFEA] text-[11px] font-extrabold uppercase tracking-wider text-[#1C211E]">
               <tr>
-                <th className="w-10 px-3 py-2.5 text-center">#</th>
+                <th className="w-24 px-2 py-2.5 text-center">#</th>
                 <th className="px-3 py-2.5">Item Name</th>
                 <th className="w-36 px-3 py-2.5 text-right">
                   Price (Rs.)
@@ -2254,7 +2386,7 @@ export function RegisterTab({
                 </th>
                 <th className="w-32 px-3 py-2.5 text-center">Qty</th>
                 <th className="w-32 px-3 py-2.5 text-right">Total (Rs.)</th>
-                <th className="w-14 px-2 py-2.5 text-center">Del</th>
+                <th className="w-24 px-2 py-2.5 text-center">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F0EDE5]">
@@ -2266,7 +2398,7 @@ export function RegisterTab({
                     </div>
                     <p className="text-sm font-bold text-[#1C211E]">Bill abhi khali hai</p>
                     <p className="mt-1 text-xs text-[#6A736E]">
-                      Upar <span className="font-bold text-[#146356]">Search &amp; Scan Item (Alt+I)</span> se item likhein ya neeche se add karein.
+                      Upar <span className="font-bold text-[#146356]">Search &amp; Scan Item (F1 / Alt+I)</span> se item likhein ya neeche se add karein.
                     </p>
                   </td>
                 </tr>
@@ -2277,21 +2409,104 @@ export function RegisterTab({
                   const hasActiveWarranty = Boolean(item.showWarranty && item.warranty?.trim())
                   const lineAmt = Math.round(item.price * item.qty)
                   const stockInfo = item.itemId ? stockMap.get(item.itemId) : undefined
+                  const isInsertTarget = insertAfterIndex === idx
+                  const isDragOver = dragOverIdx === idx && dragFromIdx !== null && dragFromIdx !== idx
                   const toggleWarrantyOpen = () =>
                     setExpandedWarrantyId((prev) => (prev === item.id ? null : item.id))
 
                   return (
                     <tr
                       key={item.id}
-                      className="group transition hover:bg-[#FAF9F5]"
+                      draggable={Boolean(onMoveCartItem && cart.length > 1 && !isEditingName)}
+                      onDragStart={(e) => {
+                        if (!onMoveCartItem || isEditingName) return
+                        setDragFromIdx(idx)
+                        setDragOverIdx(idx)
+                        e.dataTransfer.effectAllowed = 'move'
+                        try {
+                          e.dataTransfer.setData('text/plain', String(idx))
+                        } catch {
+                          // ignore dataTransfer errors
+                        }
+                      }}
+                      onDragOver={(e) => {
+                        if (dragFromIdx === null) return
+                        e.preventDefault()
+                        e.dataTransfer.dropEffect = 'move'
+                        if (dragOverIdx !== idx) setDragOverIdx(idx)
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault()
+                        if (dragFromIdx !== null && dragFromIdx !== idx && onMoveCartItem) {
+                          setInsertAfterIndex(null)
+                          onMoveCartItem(dragFromIdx, idx)
+                        }
+                        setDragFromIdx(null)
+                        setDragOverIdx(null)
+                      }}
+                      onDragEnd={() => {
+                        setDragFromIdx(null)
+                        setDragOverIdx(null)
+                      }}
+                      className={`group transition ${
+                        dragFromIdx === idx
+                          ? 'bg-[#E2EFEA]/60 opacity-60'
+                          : isDragOver
+                            ? dragFromIdx !== null && dragFromIdx < idx
+                              ? 'border-b-2 border-[#146356] bg-[#E2EFEA]/45'
+                              : 'border-t-2 border-[#146356] bg-[#E2EFEA]/45'
+                            : isInsertTarget
+                              ? 'border-b-2 border-[#146356] bg-[#E2EFEA]/35'
+                              : 'hover:bg-[#FAF9F5]'
+                      }`}
                       onClick={(e) => {
                         const target = e.target as HTMLElement
                         if (target.closest('input, button, select')) return
                         toggleWarrantyOpen()
                       }}
                     >
-                      <td className="tabular-nums px-3 py-2.5 text-center text-xs font-bold text-[#6A736E]">
-                        {idx + 1}
+                      <td className="tabular-nums px-1.5 py-2 text-center text-xs font-bold text-[#6A736E]">
+                        <div className="flex items-center justify-center gap-0.5">
+                          {onMoveCartItem && cart.length > 1 && (
+                            <span
+                              title="Drag karke upar / neeche karein"
+                              className="cursor-grab text-[#9AA29C] active:cursor-grabbing group-hover:text-[#146356]"
+                            >
+                              <GripVertical className="h-3.5 w-3.5" />
+                            </span>
+                          )}
+                          <span className="min-w-[1.2rem] text-center">{idx + 1}</span>
+                          {onMoveCartItem && cart.length > 1 && (
+                            <div className="flex flex-col leading-none">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => {
+                                  setInsertAfterIndex(null)
+                                  onMoveCartItem(idx, idx - 1)
+                                }}
+                                title="Upar le jayein"
+                                aria-label={`Move ${item.name} up`}
+                                className="flex h-3.5 w-4 items-center justify-center rounded text-[#6A736E] hover:bg-[#E2EFEA] hover:text-[#146356] disabled:opacity-25"
+                              >
+                                <ArrowUp className="h-2.5 w-2.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === cart.length - 1}
+                                onClick={() => {
+                                  setInsertAfterIndex(null)
+                                  onMoveCartItem(idx, idx + 1)
+                                }}
+                                title="Neeche le jayein"
+                                aria-label={`Move ${item.name} down`}
+                                className="flex h-3.5 w-4 items-center justify-center rounded text-[#6A736E] hover:bg-[#E2EFEA] hover:text-[#146356] disabled:opacity-25"
+                              >
+                                <ArrowDown className="h-2.5 w-2.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2">
                         {isEditingName ? (
@@ -2499,14 +2714,42 @@ export function RegisterTab({
                         {formatRs(lineAmt)}
                       </td>
                       <td className="px-2 py-2 text-center">
-                        <button
-                          type="button"
-                          onClick={() => onRemoveCartItem(item.id)}
-                          aria-label={`Remove ${item.name}`}
-                          className="mx-auto flex h-8 w-8 items-center justify-center rounded-lg text-rose-500 transition hover:bg-rose-50 hover:text-rose-700"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isInsertTarget ? setInsertAfterIndex(null) : startInsertAfter(idx)
+                            }
+                            title={
+                              isInsertTarget
+                                ? 'Insert cancel karein'
+                                : `Item #${idx + 1} ke baad naya item daalein`
+                            }
+                            aria-label={`Insert item after ${item.name}`}
+                            className={`flex h-8 w-8 items-center justify-center rounded-lg transition ${
+                              isInsertTarget
+                                ? 'bg-[#146356] text-white'
+                                : 'text-[#146356] hover:bg-[#E2EFEA]'
+                            }`}
+                          >
+                            {isInsertTarget ? (
+                              <X className="h-4 w-4" />
+                            ) : (
+                              <Plus className="h-4 w-4" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInsertAfterIndex(null)
+                              onRemoveCartItem(item.id)
+                            }}
+                            aria-label={`Remove ${item.name}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-500 transition hover:bg-rose-50 hover:text-rose-700"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -3216,6 +3459,21 @@ export function RegisterTab({
             </div>
           )}
 
+          {insertAfterIndex !== null && cart[insertAfterIndex] && (
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#146356] px-3 py-1.5 text-[11px] font-bold text-white shadow-2xs">
+              <span className="truncate">
+                Item #{insertAfterIndex + 1} ({cart[insertAfterIndex].name}) ke baad add hoga
+              </span>
+              <button
+                type="button"
+                onClick={() => setInsertAfterIndex(null)}
+                className="shrink-0 rounded-lg bg-white/20 px-2 py-0.5 text-[10px] font-extrabold hover:bg-white/30"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-4 h-4.5 w-4.5 -translate-y-1/2 text-[#5A625D]" />
@@ -3536,7 +3794,7 @@ export function RegisterTab({
         canSaveToCatalog={canSaveToCatalog}
         onClose={() => setBulkOpen(false)}
         onAddItems={(items, saveOptions) => {
-          onAddCartItems(items, saveOptions)
+          onAddCartItems(items, saveOptions, consumeInsertAtIndex())
           if (window.innerWidth < 1024) setDrawerOpen(true)
         }}
       />
@@ -3548,7 +3806,7 @@ export function RegisterTab({
           setQuickInitialName('')
         }}
         onSubmit={(payload) => {
-          onQuickAddItem(payload)
+          onQuickAddItem(payload, consumeInsertAtIndex())
           setSearch('')
           setQuickInitialName('')
           searchNavigatedRef.current = false
@@ -3566,7 +3824,7 @@ export function RegisterTab({
         defaultSalesman={salesman}
         onClose={() => setOutsideOpen(false)}
         onSubmit={(payload) => {
-          onAddOutsideItem?.(payload)
+          onAddOutsideItem?.(payload, consumeInsertAtIndex())
           if (window.innerWidth < 1024) setDrawerOpen(true)
         }}
       />
