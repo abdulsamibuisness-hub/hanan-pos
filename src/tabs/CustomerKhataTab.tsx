@@ -33,6 +33,7 @@ export function CustomerKhataTab({
   const [search, setSearch] = useState('')
   const [addOpen, setAddOpen] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null)
   const [txModal, setTxModal] = useState<{
     customer: CustomerKhataEntry
     type: 'udhaar' | 'payment'
@@ -50,22 +51,20 @@ export function CustomerKhataTab({
   const [payChannel, setPayChannel] = useState<AccountChannel>('jazzcash')
   const [payTrxId, setPayTrxId] = useState('')
 
-  const receiptById = useMemo(() => {
-    const m = new Map<string, Receipt>()
+  const { receiptById, receiptByInvoice, allReceiptById } = useMemo(() => {
+    const byId = new Map<string, Receipt>()
+    const byInv = new Map<string, Receipt>()
+    const allById = new Map<string, Receipt>()
     for (const r of receipts) {
-      if (!r.deletedAt) m.set(r.id, r)
-    }
-    return m
-  }, [receipts])
-
-  const receiptByInvoice = useMemo(() => {
-    const m = new Map<string, Receipt>()
-    for (const r of receipts) {
-      if (!r.deletedAt && r.invoiceNumber) {
-        m.set(r.invoiceNumber.trim().toLowerCase(), r)
+      allById.set(r.id, r)
+      if (!r.deletedAt) {
+        byId.set(r.id, r)
+        if (r.invoiceNumber) {
+          byInv.set(r.invoiceNumber.trim().toLowerCase(), r)
+        }
       }
     }
-    return m
+    return { receiptById: byId, receiptByInvoice: byInv, allReceiptById: allById }
   }, [receipts])
 
   const findLinkedReceipt = (tx: CustomerKhataTx): Receipt | undefined => {
@@ -83,28 +82,89 @@ export function CustomerKhataTab({
     return undefined
   }
 
+  // Reconcile live totals against actual linked receipts so bills cleared earlier (even before v5.12.0) never inflate balance
+  const customerStatsMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { totalUdhaar: number; paid: number; balance: number; unpaidBills: number }
+    >()
+    for (const c of entries) {
+      let linkedUdhaar = 0
+      let linkedDue = 0
+      let manualUdhaar = 0
+      let manualPaid = 0
+      let unpaidBills = 0
+      const hasTxList = Array.isArray(c.transactions) && c.transactions.length > 0
+      if (!hasTxList) {
+        const total = Math.max(0, c.totalUdhaar || 0)
+        const paid = Math.max(0, c.paymentsReceived || 0)
+        map.set(c.id, { totalUdhaar: total, paid, balance: Math.max(0, total - paid), unpaidBills: 0 })
+        continue
+      }
+      for (const tx of c.transactions) {
+        const amt = Math.max(0, Math.round(tx.amount || 0))
+        if (tx.type === 'udhaar') {
+          const isDeletedReceiptTx =
+            tx.id.startsWith('ctx_') && Boolean(allReceiptById.get(tx.id.slice(4))?.deletedAt)
+          if (isDeletedReceiptTx) continue
+          const linked = findLinkedReceipt(tx)
+          if (linked) {
+            const billDue = Math.min(amt, Math.max(0, Math.round(linked.remainingBalance ?? 0)))
+            linkedUdhaar += amt
+            linkedDue += billDue
+            if (billDue > 0) unpaidBills += 1
+          } else {
+            manualUdhaar += amt
+          }
+        } else {
+          const isLinkedBillPayment =
+            tx.id.startsWith('ckp_') || /^Payment\s*[—-]\s*Bill\s*#/i.test(tx.note || '')
+          if (!isLinkedBillPayment) {
+            manualPaid += amt
+          }
+        }
+      }
+      const totalUdhaar = linkedUdhaar + manualUdhaar
+      const balance = Math.max(0, linkedDue + manualUdhaar - manualPaid)
+      const paid = Math.max(0, totalUdhaar - balance)
+      map.set(c.id, { totalUdhaar, paid, balance, unpaidBills })
+    }
+    return map
+  }, [entries, receiptById, receiptByInvoice, allReceiptById])
+
+  const selectedCustomer = useMemo(
+    () => (selectedCustomerId ? entries.find((c) => c.id === selectedCustomerId) || null : null),
+    [entries, selectedCustomerId],
+  )
+
   const stats = useMemo(() => {
     let totalReceivable = 0
     let totalRecovered = 0
     let activeCount = 0
     for (const c of entries) {
-      const bal = Math.max(0, c.totalUdhaar - c.paymentsReceived)
+      const s = customerStatsMap.get(c.id)
+      const bal = s ? s.balance : Math.max(0, c.totalUdhaar - c.paymentsReceived)
+      const paid = s ? s.paid : Math.max(0, c.paymentsReceived)
       totalReceivable += bal
-      totalRecovered += c.paymentsReceived
+      totalRecovered += paid
       if (bal > 0) activeCount += 1
     }
     return { totalReceivable, totalRecovered, activeCount }
-  }, [entries])
+  }, [entries, customerStatsMap])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     return [...entries]
-      .sort((a, b) => (b.totalUdhaar - b.paymentsReceived) - (a.totalUdhaar - a.paymentsReceived))
+      .sort((a, b) => {
+        const ba = customerStatsMap.get(a.id)?.balance ?? Math.max(0, a.totalUdhaar - a.paymentsReceived)
+        const bb = customerStatsMap.get(b.id)?.balance ?? Math.max(0, b.totalUdhaar - b.paymentsReceived)
+        return bb - ba
+      })
       .filter((c) => {
         if (!q) return true
         return matchesSearchQuery([c.name, c.phone], q)
       })
-  }, [entries, search])
+  }, [entries, search, customerStatsMap])
 
   const handleAddCustomer = (e: React.FormEvent) => {
     e.preventDefault()
@@ -176,7 +236,8 @@ export function CustomerKhataTab({
   }
 
   const sendWhatsAppReminder = (c: CustomerKhataEntry) => {
-    const bal = Math.max(0, c.totalUdhaar - c.paymentsReceived)
+    const bal =
+      customerStatsMap.get(c.id)?.balance ?? Math.max(0, c.totalUdhaar - c.paymentsReceived)
     const cleanPhone = c.phone.replace(/[^\d]/g, '')
     const intl = cleanPhone.startsWith('0') ? `92${cleanPhone.slice(1)}` : cleanPhone
     const msg = encodeURIComponent(
@@ -206,27 +267,88 @@ export function CustomerKhataTab({
         </button>
       </div>
 
-      {/* KPI Summary */}
-      <div className="grid grid-cols-3 gap-2">
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3">
-          <div className="text-[10px] font-bold uppercase text-amber-800">Customer se Lene Hain</div>
-          <div className="tabular-nums mt-1 text-sm font-extrabold text-amber-950 sm:text-base">
-            {formatRs(stats.totalReceivable)}
+      {/* KPI Summary (All Customers OR Selected Single Customer) */}
+      {(() => {
+        const selStats = selectedCustomer ? customerStatsMap.get(selectedCustomer.id) : null
+        const kpiDue = selectedCustomer && selStats ? selStats.balance : stats.totalReceivable
+        const kpiPaid = selectedCustomer && selStats ? selStats.paid : stats.totalRecovered
+        const kpiCount = selectedCustomer && selStats ? selStats.unpaidBills : stats.activeCount
+        const shortName = selectedCustomer ? selectedCustomer.name.trim().split(/\s+/)[0] : ''
+        return (
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedCustomer) setSelectedCustomerId(null)
+                }}
+                className={`rounded-2xl border p-3 text-left transition ${
+                  selectedCustomer
+                    ? 'border-amber-400 bg-amber-100/90 ring-2 ring-amber-400/50 active:scale-[0.99]'
+                    : 'border-amber-200 bg-amber-50'
+                }`}
+              >
+                <div className="truncate text-[10px] font-bold uppercase text-amber-800">
+                  {selectedCustomer ? `${shortName} se Lene` : 'Customer se Lene Hain'}
+                </div>
+                <div className="tabular-nums mt-1 text-sm font-extrabold text-amber-950 sm:text-base">
+                  {formatRs(kpiDue)}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedCustomer) setSelectedCustomerId(null)
+                }}
+                className={`rounded-2xl border p-3 text-left transition ${
+                  selectedCustomer
+                    ? 'border-emerald-400 bg-emerald-100/80 ring-2 ring-emerald-400/40 active:scale-[0.99]'
+                    : 'border-emerald-200 bg-emerald-50'
+                }`}
+              >
+                <div className="truncate text-[10px] font-bold uppercase text-emerald-800">
+                  {selectedCustomer ? `${shortName} Mila` : 'Recovered'}
+                </div>
+                <div className="tabular-nums mt-1 text-sm font-extrabold text-emerald-950 sm:text-base">
+                  {formatRs(kpiPaid)}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedCustomer) setSelectedCustomerId(null)
+                }}
+                className={`rounded-2xl border p-3 text-left transition ${
+                  selectedCustomer
+                    ? 'border-slate-300 bg-slate-50 ring-1 ring-slate-300 active:scale-[0.99]'
+                    : 'border-slate-200 bg-white'
+                }`}
+              >
+                <div className="truncate text-[10px] font-bold uppercase text-slate-500">
+                  {selectedCustomer ? 'Bills Due' : 'Customers Due'}
+                </div>
+                <div className="tabular-nums mt-1 text-sm font-extrabold text-slate-900 sm:text-base">
+                  {kpiCount}
+                </div>
+              </button>
+            </div>
+            {selectedCustomer && (
+              <div className="flex items-center justify-between px-1 text-[11px] font-bold text-slate-600">
+                <span className="truncate">
+                  Showing: <strong className="text-[#146356]">{selectedCustomer.name}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCustomerId(null)}
+                  className="shrink-0 rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-800 hover:bg-slate-300"
+                >
+                  Show All
+                </button>
+              </div>
+            )}
           </div>
-        </div>
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3">
-          <div className="text-[10px] font-bold uppercase text-emerald-800">Recovered</div>
-          <div className="tabular-nums mt-1 text-sm font-extrabold text-emerald-950 sm:text-base">
-            {formatRs(stats.totalRecovered)}
-          </div>
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-3">
-          <div className="text-[10px] font-bold uppercase text-slate-500">Customers Due</div>
-          <div className="tabular-nums mt-1 text-sm font-extrabold text-slate-900 sm:text-base">
-            {stats.activeCount}
-          </div>
-        </div>
-      </div>
+        )
+      })()}
 
       {/* Search */}
       <div className="relative">
@@ -267,15 +389,30 @@ export function CustomerKhataTab({
           </div>
         ) : (
           filtered.map((c) => {
-            const balance = Math.max(0, c.totalUdhaar - c.paymentsReceived)
+            const eff = customerStatsMap.get(c.id) || {
+              totalUdhaar: c.totalUdhaar,
+              paid: c.paymentsReceived,
+              balance: Math.max(0, c.totalUdhaar - c.paymentsReceived),
+              unpaidBills: 0,
+            }
+            const balance = eff.balance
             const isOpen = expandedId === c.id
+            const isSelected = selectedCustomerId === c.id
             return (
               <div
                 key={c.id}
-                className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs"
+                className={`overflow-hidden rounded-2xl border bg-white shadow-2xs transition ${
+                  isSelected
+                    ? 'border-[#146356] ring-2 ring-[#146356]/25'
+                    : 'border-slate-200'
+                }`}
               >
                 <div className="p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCustomerId(isSelected ? null : c.id)}
+                    className="flex w-full flex-wrap items-start justify-between gap-2 text-left"
+                  >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-extrabold text-slate-900">
@@ -294,8 +431,8 @@ export function CustomerKhataTab({
                         </div>
                       )}
                       <div className="mt-1 text-[11px] text-slate-600">
-                        Total Udhaar: <strong>{formatRs(c.totalUdhaar)}</strong> • Paid:{' '}
-                        <strong className="text-emerald-700">{formatRs(c.paymentsReceived)}</strong>
+                        Total Udhaar: <strong>{formatRs(eff.totalUdhaar)}</strong> • Paid:{' '}
+                        <strong className="text-emerald-700">{formatRs(eff.paid)}</strong>
                       </div>
                     </div>
                     <div className="text-right">
@@ -308,7 +445,7 @@ export function CustomerKhataTab({
                         {formatRs(balance)}
                       </div>
                     </div>
-                  </div>
+                  </button>
 
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
