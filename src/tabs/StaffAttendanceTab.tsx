@@ -22,7 +22,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { STAFF_ROLES, getStaffKhataBalance } from '../lib/financeHelpers'
 import { formatRs, generateId, getPktDateKey, startOfPktDay } from '../lib/format'
 import { calcProfitCommission, calcTargetBonus } from '../lib/modulesStore'
@@ -106,44 +106,147 @@ function Time12hPicker({
   value,
   onChange,
   compact = false,
+  autoFocusHour = false,
   className = '',
 }: {
   value: string
   onChange: (hhmm: string) => void
   compact?: boolean
+  autoFocusHour?: boolean
   className?: string
 }) {
   const { hour, minute, period } = parseHHMMTo12h(value)
-  const selCls = compact
-    ? 'h-8 rounded-lg border border-slate-200 bg-white px-1.5 text-xs font-extrabold text-slate-900'
-    : 'h-11 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-sm font-extrabold text-slate-900'
+  const [hourDraft, setHourDraft] = useState(String(hour))
+  const [minDraft, setMinDraft] = useState(String(minute).padStart(2, '0'))
+  const focusedRef = useRef<'hour' | 'min' | null>(null)
+  const hourRef = useRef<HTMLInputElement | null>(null)
+  const minRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (focusedRef.current !== 'hour') setHourDraft(String(hour))
+    if (focusedRef.current !== 'min') setMinDraft(String(minute).padStart(2, '0'))
+  }, [hour, minute])
+
+  useEffect(() => {
+    if (!autoFocusHour) return
+    const t = window.setTimeout(() => {
+      hourRef.current?.focus()
+      hourRef.current?.select()
+    }, 40)
+    return () => window.clearTimeout(t)
+  }, [autoFocusHour])
+
+  const inputCls = compact
+    ? 'h-8 w-10 rounded-lg border border-slate-200 bg-white px-1 text-center text-xs font-extrabold tabular-nums text-slate-900 focus:border-[#146356] focus:outline-none focus:ring-2 focus:ring-[#146356]/20'
+    : 'h-11 w-14 rounded-xl border border-slate-200 bg-slate-50 px-2 text-center text-base font-extrabold tabular-nums text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#146356]/20'
+
+  const handleHourChange = (raw: string) => {
+    // Support typing or pasting "9:05" or "10:30" directly
+    if (raw.includes(':')) {
+      const [hPart, mPart] = raw.split(':')
+      const hDigits = (hPart || '').replace(/\D/g, '').slice(0, 2)
+      const mDigits = (mPart || '').replace(/\D/g, '').slice(0, 2)
+      const nextH = hDigits ? Math.min(12, Math.max(1, Number(hDigits))) : hour
+      const nextM = mDigits ? Math.min(59, Math.max(0, Number(mDigits))) : minute
+      setHourDraft(String(nextH))
+      if (mDigits) setMinDraft(mDigits.length === 2 ? String(nextM).padStart(2, '0') : mDigits)
+      onChange(compose12hToHHMM(nextH, nextM, period))
+      minRef.current?.focus()
+      minRef.current?.select()
+      return
+    }
+    const digits = raw.replace(/\D/g, '').slice(0, 2)
+    setHourDraft(digits)
+    if (!digits) return
+    const num = Number(digits)
+    if (num >= 1 && num <= 12) {
+      onChange(compose12hToHHMM(num, minute, period))
+    } else if (digits.length === 2 && num > 12) {
+      setHourDraft('12')
+      onChange(compose12hToHHMM(12, minute, period))
+    }
+    if (digits.length === 2 && num > 0) {
+      minRef.current?.focus()
+      minRef.current?.select()
+    }
+  }
+
+  const handleHourBlur = () => {
+    focusedRef.current = null
+    const digits = hourDraft.replace(/\D/g, '')
+    const num = Number(digits)
+    const finalH = digits && num >= 1 ? Math.min(12, num) : hour
+    setHourDraft(String(finalH))
+    onChange(compose12hToHHMM(finalH, minute, period))
+  }
+
+  const handleMinChange = (raw: string) => {
+    const digits = raw.replace(/\D/g, '').slice(0, 2)
+    setMinDraft(digits)
+    if (!digits) return
+    const num = Number(digits)
+    const clamped = Math.min(59, Math.max(0, num))
+    if (digits.length === 2 && num > 59) {
+      setMinDraft('59')
+    }
+    onChange(compose12hToHHMM(hour, clamped, period))
+  }
+
+  const handleMinBlur = () => {
+    focusedRef.current = null
+    const digits = minDraft.replace(/\D/g, '')
+    const finalM = digits ? Math.min(59, Math.max(0, Number(digits))) : minute
+    setMinDraft(String(finalM).padStart(2, '0'))
+    onChange(compose12hToHHMM(hour, finalM, period))
+  }
+
   return (
-    <div className={`inline-flex items-center gap-1 ${className}`}>
-      <select
+    <div className={`inline-flex items-center gap-1.5 ${className}`}>
+      <input
+        ref={hourRef}
+        type="text"
+        inputMode="numeric"
         aria-label="Hour"
-        value={hour}
-        onChange={(e) => onChange(compose12hToHHMM(Number(e.target.value), minute, period))}
-        className={selCls}
-      >
-        {[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((h) => (
-          <option key={h} value={h}>
-            {h}
-          </option>
-        ))}
-      </select>
+        placeholder="HH"
+        value={hourDraft}
+        onFocus={(e) => {
+          focusedRef.current = 'hour'
+          e.currentTarget.select()
+        }}
+        onChange={(e) => handleHourChange(e.target.value)}
+        onBlur={handleHourBlur}
+        onKeyDown={(e) => {
+          if (e.key === ':' || e.key === '.') {
+            e.preventDefault()
+            minRef.current?.focus()
+            minRef.current?.select()
+          }
+        }}
+        className={inputCls}
+      />
       <span className="font-black text-slate-400">:</span>
-      <select
+      <input
+        ref={minRef}
+        type="text"
+        inputMode="numeric"
         aria-label="Minute"
-        value={minute}
-        onChange={(e) => onChange(compose12hToHHMM(hour, Number(e.target.value), period))}
-        className={selCls}
-      >
-        {Array.from({ length: 60 }, (_, m) => (
-          <option key={m} value={m}>
-            {String(m).padStart(2, '0')}
-          </option>
-        ))}
-      </select>
+        placeholder="MM"
+        value={minDraft}
+        onFocus={(e) => {
+          focusedRef.current = 'min'
+          e.currentTarget.select()
+        }}
+        onChange={(e) => handleMinChange(e.target.value)}
+        onBlur={handleMinBlur}
+        onKeyDown={(e) => {
+          if (e.key === 'Backspace' && minDraft === '') {
+            e.preventDefault()
+            hourRef.current?.focus()
+            hourRef.current?.select()
+          }
+        }}
+        className={inputCls}
+      />
       <div
         className={`inline-flex overflow-hidden border border-slate-200 bg-slate-100 p-0.5 ${
           compact ? 'rounded-lg' : 'rounded-xl'
@@ -1875,7 +1978,10 @@ export function StaffAttendanceTab({
               <label className="mb-1.5 block text-xs font-bold text-slate-600">
                 Departure Time * ({formatTime12h(depTime)})
               </label>
-              <Time12hPicker value={depTime} onChange={setDepTime} />
+              <Time12hPicker value={depTime} onChange={setDepTime} autoFocusHour />
+              <p className="mt-1 text-[10.5px] font-medium text-slate-400">
+                Seedha type karein (e.g. 3 : 30)
+              </p>
             </div>
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-600">Note (optional)</label>
@@ -1956,10 +2062,14 @@ export function StaffAttendanceTab({
                 </label>
                 <Time12hPicker
                   value={arrivalEditModal.time}
+                  autoFocusHour
                   onChange={(t) =>
                     setArrivalEditModal((prev) => (prev ? { ...prev, time: t } : null))
                   }
                 />
+                <p className="mt-1 text-[10.5px] font-medium text-slate-400">
+                  Seedha type karein (e.g. 9 : 05) • 2 digit se auto-next
+                </p>
               </div>
               {!keepHalfDay && (
                 <div
