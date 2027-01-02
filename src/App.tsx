@@ -120,7 +120,13 @@ import {
   getDarazRunningBalance,
   mergeLegacySalesmenIntoRoster,
 } from './lib/financeHelpers'
-import { formatInvoiceNumber, generateId, getPktDateKey, startOfPktDay } from './lib/format'
+import {
+  formatInvoiceNumber,
+  generateId,
+  getPktDateKey,
+  startOfPktDay,
+  validateUdhaarCustomer,
+} from './lib/format'
 import {
   calcProfitCommission,
   calcTargetBonus,
@@ -2997,7 +3003,10 @@ export function App() {
           : customerName.trim()
       const finalSalesman =
         overrides?.salesman?.trim() || salesman || settings.salesmen[0] || 'Staff'
-      const phoneNote = overrides?.customerPhone?.trim() || customerPhone.trim()
+      const phoneNote =
+        overrides?.customerPhone !== undefined
+          ? overrides.customerPhone.trim()
+          : customerPhone.trim()
       const noteParts: string[] = []
       if (isUdhaar && rem > 0) noteParts.push('Udhaar')
       if (useSplit && splitEnteredTotal > 0 && rawSplitCash > 0 && rawSplitOnline > 0) {
@@ -3397,9 +3406,16 @@ export function App() {
   const handleSaveBill = useCallback(() => {
     if (cart.length === 0 && billScrapItems.length === 0) return
     const receipt = buildCurrentReceipt('Saved')
+    if (isUdhaar || (receipt.remainingBalance ?? 0) > 0) {
+      const check = validateUdhaarCustomer(receipt.customerName, customerPhone)
+      if (!check.ok) {
+        showToast(check.message, 'error')
+        return
+      }
+    }
     commitReceipt(receipt, true)
     showToast(`Saved bill ${receipt.invoiceNumber}`, 'success')
-  }, [cart.length, billScrapItems.length, buildCurrentReceipt, commitReceipt, showToast])
+  }, [cart.length, billScrapItems.length, buildCurrentReceipt, isUdhaar, customerPhone, commitReceipt, showToast])
 
   const handlePrintLan = useCallback(
     (
@@ -3408,9 +3424,20 @@ export function App() {
     ) => {
       if (cart.length === 0 && billScrapItems.length === 0) return
       void receiptNode
+      const effectiveName =
+        overrides?.customerName !== undefined ? overrides.customerName : customerName
+      const effectivePhone =
+        overrides?.customerPhone !== undefined ? overrides.customerPhone : customerPhone
       // Staff without Direct Print sends bill to Owner for approval before printing
       if (roleRef.current === 'staff' && !permissionsRef.current.canDirectPrint) {
         const reqReceipt = buildCurrentReceipt('Pending Approval', overrides)
+        if (isUdhaar || (reqReceipt.remainingBalance ?? 0) > 0) {
+          const check = validateUdhaarCustomer(effectiveName, effectivePhone)
+          if (!check.ok) {
+            showToast(check.message, 'error')
+            return
+          }
+        }
         commitReceipt(reqReceipt, true)
         showToast(
           `Sent ${reqReceipt.invoiceNumber} (${reqReceipt.salesman}) to Owner for approval!`,
@@ -3419,6 +3446,13 @@ export function App() {
         return
       }
       const draftReceipt = buildCurrentReceipt('Sent to Print', overrides)
+      if (isUdhaar || (draftReceipt.remainingBalance ?? 0) > 0) {
+        const check = validateUdhaarCustomer(effectiveName, effectivePhone)
+        if (!check.ok) {
+          showToast(check.message, 'error')
+          return
+        }
+      }
       commitReceipt(draftReceipt, true)
       if (Capacitor.isNativePlatform()) {
         enqueuePrintJob(draftReceipt)
@@ -3428,7 +3462,17 @@ export function App() {
         showToast(`Saved & sent ${draftReceipt.invoiceNumber} to printer.`, 'success')
       }
     },
-    [cart.length, billScrapItems.length, buildCurrentReceipt, commitReceipt, enqueuePrintJob, showToast],
+    [
+      cart.length,
+      billScrapItems.length,
+      buildCurrentReceipt,
+      isUdhaar,
+      customerName,
+      customerPhone,
+      commitReceipt,
+      enqueuePrintJob,
+      showToast,
+    ],
   )
 
   useEffect(() => {
@@ -3575,6 +3619,13 @@ export function App() {
     async (receiptNode: HTMLElement | null) => {
       if (cart.length === 0 && billScrapItems.length === 0) return
       const draftReceipt = buildCurrentReceipt('Shared')
+      if (isUdhaar || (draftReceipt.remainingBalance ?? 0) > 0) {
+        const check = validateUdhaarCustomer(draftReceipt.customerName, customerPhone)
+        if (!check.ok) {
+          showToast(check.message, 'error')
+          return
+        }
+      }
       try {
         const res = await shareReceiptImage(receiptNode, draftReceipt, settings)
         if (res.ok) {
@@ -3587,7 +3638,16 @@ export function App() {
         showToast('Could not export receipt image. Try opening Receipt Preview.', 'error')
       }
     },
-    [cart.length, billScrapItems.length, buildCurrentReceipt, settings, commitReceipt, showToast],
+    [
+      cart.length,
+      billScrapItems.length,
+      buildCurrentReceipt,
+      isUdhaar,
+      customerPhone,
+      settings,
+      commitReceipt,
+      showToast,
+    ],
   )
 
   // Past Receipt Actions

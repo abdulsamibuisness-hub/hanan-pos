@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Phone, Printer, User, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { validateUdhaarCustomer } from '../../lib/format'
 
 interface PrePrintConfirmModalProps {
   open: boolean
@@ -8,6 +9,7 @@ interface PrePrintConfirmModalProps {
   customerName: string
   customerPhone: string
   requiresApproval?: boolean
+  requireCustomerInfo?: boolean
   onCancel: () => void
   onConfirm: (data: {
     salesman: string
@@ -23,6 +25,7 @@ export function PrePrintConfirmModal({
   customerName,
   customerPhone,
   requiresApproval = false,
+  requireCustomerInfo = false,
   onCancel,
   onConfirm,
 }: PrePrintConfirmModalProps) {
@@ -30,7 +33,11 @@ export function PrePrintConfirmModal({
   const [activeIndex, setActiveIndex] = useState(0)
   const [nameDraft, setNameDraft] = useState(customerName)
   const [phoneDraft, setPhoneDraft] = useState(customerPhone)
+  const [validationError, setValidationError] = useState<string | null>(null)
+  const [showMissing, setShowMissing] = useState(false)
   const modalRef = useRef<HTMLDivElement | null>(null)
+  const nameInputRef = useRef<HTMLInputElement | null>(null)
+  const phoneInputRef = useRef<HTMLInputElement | null>(null)
   const confirmArmedRef = useRef(false)
   const enterNeedsReleaseRef = useRef(false)
 
@@ -46,10 +53,35 @@ export function PrePrintConfirmModal({
     setActiveIndex((prev) => (prev + 1) % safeList.length)
   }
 
+  const tryConfirm = (chosenName: string) => {
+    if (requireCustomerInfo) {
+      const check = validateUdhaarCustomer(nameDraft, phoneDraft)
+      if (!check.ok) {
+        setValidationError(check.message)
+        setShowMissing(true)
+        if (check.missingName) {
+          nameInputRef.current?.focus()
+        } else if (check.missingPhone) {
+          phoneInputRef.current?.focus()
+        }
+        return
+      }
+    }
+    setValidationError(null)
+    setShowMissing(false)
+    onConfirm({
+      salesman: chosenName,
+      customerName: nameDraft.trim(),
+      customerPhone: phoneDraft.trim(),
+    })
+  }
+
   useEffect(() => {
     if (!open) {
       confirmArmedRef.current = false
       enterNeedsReleaseRef.current = false
+      setValidationError(null)
+      setShowMissing(false)
       return
     }
     const idx = safeList.findIndex(
@@ -58,6 +90,8 @@ export function PrePrintConfirmModal({
     setActiveIndex(idx >= 0 ? idx : 0)
     setNameDraft(customerName)
     setPhoneDraft(customerPhone)
+    setValidationError(null)
+    setShowMissing(false)
 
     // Blur whatever input/button opened the modal (e.g. Cash Received) so keys don't leak behind it
     if (document.activeElement instanceof HTMLElement) {
@@ -70,10 +104,23 @@ export function PrePrintConfirmModal({
       confirmArmedRef.current = true
       enterNeedsReleaseRef.current = false
     }, 320)
-    window.requestAnimationFrame(() => modalRef.current?.focus())
+    window.requestAnimationFrame(() => {
+      if (requireCustomerInfo) {
+        const check = validateUdhaarCustomer(customerName, customerPhone)
+        if (check.missingName) {
+          nameInputRef.current?.focus()
+          return
+        }
+        if (check.missingPhone) {
+          phoneInputRef.current?.focus()
+          return
+        }
+      }
+      modalRef.current?.focus()
+    })
 
     return () => window.clearTimeout(timer)
-  }, [open, selectedSalesman, customerName, customerPhone, salesmen.length])
+  }, [open, selectedSalesman, customerName, customerPhone, salesmen.length, requireCustomerInfo])
 
   useEffect(() => {
     if (!open) return
@@ -110,11 +157,7 @@ export function PrePrintConfirmModal({
         // Ignore held/repeated Enter or the exact Enter keypress that opened this modal
         if (e.repeat || !confirmArmedRef.current || enterNeedsReleaseRef.current) return
         const chosen = safeList[activeIndex] || safeList[0] || 'Staff'
-        onConfirm({
-          salesman: chosen,
-          customerName: nameDraft.trim(),
-          customerPhone: phoneDraft.trim(),
-        })
+        tryConfirm(chosen)
       } else if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
@@ -127,11 +170,14 @@ export function PrePrintConfirmModal({
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('keyup', onKeyUp, true)
     }
-  }, [open, activeIndex, safeList, nameDraft, phoneDraft, onConfirm, onCancel])
+  }, [open, activeIndex, safeList, nameDraft, phoneDraft, requireCustomerInfo, onConfirm, onCancel])
 
   if (!open) return null
 
   const activeName = safeList[activeIndex] || safeList[0] || 'Staff'
+  const liveCheck = requireCustomerInfo ? validateUdhaarCustomer(nameDraft, phoneDraft) : null
+  const nameInvalid = Boolean(requireCustomerInfo && showMissing && liveCheck?.missingName)
+  const phoneInvalid = Boolean(requireCustomerInfo && showMissing && liveCheck?.missingPhone)
 
   return (
     <div
@@ -199,26 +245,81 @@ export function PrePrintConfirmModal({
           </button>
         </div>
 
-        {/* Optional Customer Name & Phone right before print */}
+        {requireCustomerInfo && (
+          <div
+            className={`rounded-xl border px-3 py-2 text-[11px] font-bold ${
+              validationError
+                ? 'border-rose-300 bg-rose-50 text-rose-800'
+                : 'border-amber-300 bg-amber-50 text-amber-900'
+            }`}
+          >
+            {validationError ||
+              'Udhaar / Baqi bill: Customer ka Naam * aur Phone Number * zaroori hai'}
+          </div>
+        )}
+
+        {/* Customer Name & Phone right before print (compulsory for Udhaar / Baqi bills) */}
         <div className="grid grid-cols-2 gap-2">
-          <div className="flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 focus-within:border-[#146356] focus-within:bg-white">
-            <User className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+          <div
+            className={`flex h-10 items-center gap-1.5 rounded-xl border px-2.5 focus-within:bg-white ${
+              nameInvalid
+                ? 'border-rose-500 bg-rose-50/70 focus-within:border-rose-600'
+                : requireCustomerInfo
+                  ? 'border-amber-400 bg-amber-50/60 focus-within:border-amber-600'
+                  : 'border-slate-200 bg-slate-50 focus-within:border-[#146356]'
+            }`}
+          >
+            <User
+              className={`h-3.5 w-3.5 shrink-0 ${
+                nameInvalid
+                  ? 'text-rose-500'
+                  : requireCustomerInfo
+                    ? 'text-amber-700'
+                    : 'text-slate-400'
+              }`}
+            />
             <input
+              ref={nameInputRef}
               type="text"
+              required={requireCustomerInfo}
               value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              placeholder="Customer (opt)"
+              onChange={(e) => {
+                setNameDraft(e.target.value)
+                if (validationError) setValidationError(null)
+              }}
+              placeholder={requireCustomerInfo ? 'Customer Name *' : 'Customer (opt)'}
               className="w-full bg-transparent text-xs font-semibold text-slate-900 focus:outline-none"
             />
           </div>
-          <div className="flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 focus-within:border-[#146356] focus-within:bg-white">
-            <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+          <div
+            className={`flex h-10 items-center gap-1.5 rounded-xl border px-2.5 focus-within:bg-white ${
+              phoneInvalid
+                ? 'border-rose-500 bg-rose-50/70 focus-within:border-rose-600'
+                : requireCustomerInfo
+                  ? 'border-amber-400 bg-amber-50/60 focus-within:border-amber-600'
+                  : 'border-slate-200 bg-slate-50 focus-within:border-[#146356]'
+            }`}
+          >
+            <Phone
+              className={`h-3.5 w-3.5 shrink-0 ${
+                phoneInvalid
+                  ? 'text-rose-500'
+                  : requireCustomerInfo
+                    ? 'text-amber-700'
+                    : 'text-slate-400'
+              }`}
+            />
             <input
+              ref={phoneInputRef}
               type="tel"
               inputMode="tel"
+              required={requireCustomerInfo}
               value={phoneDraft}
-              onChange={(e) => setPhoneDraft(e.target.value)}
-              placeholder="Phone 03xx (opt)"
+              onChange={(e) => {
+                setPhoneDraft(e.target.value)
+                if (validationError) setValidationError(null)
+              }}
+              placeholder={requireCustomerInfo ? 'Phone Number *' : 'Phone 03xx (opt)'}
               className="w-full bg-transparent text-xs font-semibold text-slate-900 focus:outline-none"
             />
           </div>
@@ -234,13 +335,7 @@ export function PrePrintConfirmModal({
           </button>
           <button
             type="button"
-            onClick={() =>
-              onConfirm({
-                salesman: activeName,
-                customerName: nameDraft.trim(),
-                customerPhone: phoneDraft.trim(),
-              })
-            }
+            onClick={() => tryConfirm(activeName)}
             className="flex h-11 flex-[1.6] items-center justify-center gap-1.5 rounded-2xl bg-[#146356] text-xs font-extrabold text-white shadow-sm active:scale-[0.98]"
           >
             <Printer className="h-4 w-4" />

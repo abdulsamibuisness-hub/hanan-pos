@@ -136,3 +136,46 @@ export function formatBalancedAddress(raw: string): string {
   }
   return single
 }
+
+export const UDHAAR_CUSTOMER_REQUIRED_MSG =
+  'Udhaar / Baqi bill ke liye Customer ka Naam aur Phone Number likhna zaroori hai!'
+
+/**
+ * Validates customer name and phone number required on Udhaar / credit-balance bills.
+ * Requires a trimmed name of at least 2 characters and at least 7 numeric digits in phone.
+ */
+export function validateUdhaarCustomer(
+  name: string | undefined,
+  phone: string | undefined,
+): { ok: boolean; missingName: boolean; missingPhone: boolean; message: string } {
+  const cleanName = (name ?? '').trim()
+  const digits = (phone ?? '').replace(/\D/g, '')
+  const missingName = cleanName.length < 2
+  const missingPhone = digits.length < 7
+  if (!missingName && !missingPhone) {
+    return { ok: true, missingName: false, missingPhone: false, message: '' }
+  }
+  if (missingName && missingPhone) {
+    return {
+      ok: false,
+      missingName: true,
+      missingPhone: true,
+      message: UDHAAR_CUSTOMER_REQUIRED_MSG,
+    }
+  }
+  if (missingName) {
+    return {
+      ok: false,
+      missingName: true,
+      missingPhone: false,
+      message: 'Udhaar / Baqi bill ke liye Customer ka Naam likhna zaroori hai!',
+    }
+  }
+  return {
+    ok: false,
+    missingName: false,
+    missingPhone: true,
+    message: 'Udhaar / Baqi bill ke liye Phone Number (kam az kam 7 digits) zaroori hai!',
+  }
+}
+

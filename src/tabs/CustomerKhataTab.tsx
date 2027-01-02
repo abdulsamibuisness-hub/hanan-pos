@@ -2,7 +2,7 @@ import { ChevronDown, ChevronUp, MessageCircle, Phone, Plus, ReceiptText, Search
 import { useMemo, useState } from 'react'
 import { CurrencyInput } from '../components/CurrencyInput'
 import { ACCOUNT_CHANNELS, computeCustomerKhataSummary } from '../lib/financeHelpers'
-import { formatDateTime, formatRs, generateId, matchesSearchQuery, sanitizeNumberInput } from '../lib/format'
+import { formatDateTime, formatRs, generateId, matchesSearchQuery, sanitizeNumberInput, validateUdhaarCustomer } from '../lib/format'
 import type { AccountChannel, CustomerKhataEntry, CustomerKhataTx, Receipt } from '../types'
 
 interface CustomerKhataTabProps {
@@ -42,6 +42,7 @@ export function CustomerKhataTab({
 
   const [newName, setNewName] = useState('')
   const [newPhone, setNewPhone] = useState('')
+  const [addError, setAddError] = useState<string | null>(null)
   const [initialUdhaar, setInitialUdhaar] = useState('')
   const [initialNote, setInitialNote] = useState('')
 
@@ -125,7 +126,11 @@ export function CustomerKhataTab({
 
   const handleAddCustomer = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newName.trim()) return
+    const check = validateUdhaarCustomer(newName, newPhone)
+    if (!check.ok) {
+      setAddError(check.message)
+      return
+    }
     const now = Date.now()
     const amt = Math.max(0, Math.round(sanitizeNumberInput(initialUdhaar)))
     const entry: CustomerKhataEntry = {
@@ -144,6 +149,7 @@ export function CustomerKhataTab({
     onSaveCustomer(entry)
     setNewName('')
     setNewPhone('')
+    setAddError(null)
     setInitialUdhaar('')
     setInitialNote('')
     setAddOpen(false)
@@ -663,21 +669,34 @@ export function CustomerKhataTab({
               </button>
             </div>
             <div className="space-y-3 p-5">
+              {addError && (
+                <div className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">
+                  {addError}
+                </div>
+              )}
               <input
                 type="text"
                 required
                 autoFocus
                 value={newName}
-                onChange={(e) => setNewName(e.target.value)}
+                onChange={(e) => {
+                  setNewName(e.target.value)
+                  if (addError) setAddError(null)
+                }}
                 placeholder="Customer Name *"
                 className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-medium"
               />
               <input
                 type="tel"
+                inputMode="tel"
+                required
                 value={newPhone}
-                onChange={(e) => setNewPhone(e.target.value)}
-                placeholder="Phone Number (03xx...)"
-                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+                onChange={(e) => {
+                  setNewPhone(e.target.value)
+                  if (addError) setAddError(null)
+                }}
+                placeholder="Phone Number * (03xx...)"
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-medium"
               />
               <input
                 type="number"

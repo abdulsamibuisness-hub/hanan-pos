@@ -42,6 +42,7 @@ import {
   matchesSearchQuery,
   normalizeSearchText,
   sanitizeNumberInput,
+  validateUdhaarCustomer,
 } from '../lib/format'
 import type {
   AccountChannel,
@@ -258,6 +259,10 @@ export function RegisterTab({
   const invoiceSearchWrapRef = useRef<HTMLDivElement>(null)
   const cashReceivedRef = useRef<HTMLInputElement>(null)
   const printBtnRef = useRef<HTMLButtonElement>(null)
+  const mobileCustomerNameRef = useRef<HTMLInputElement>(null)
+  const mobileCustomerPhoneRef = useRef<HTMLInputElement>(null)
+  const desktopCustomerNameRef = useRef<HTMLInputElement>(null)
+  const desktopCustomerPhoneRef = useRef<HTMLInputElement>(null)
   const lastCashTabRef = useRef<number>(0)
   const priceInputRefs = useRef<(HTMLInputElement | null)[]>([])
   const mobileDrawerPriceRefs = useRef<(HTMLInputElement | null)[]>([])
@@ -438,6 +443,26 @@ export function RegisterTab({
       : clampedAdvance > 0
         ? Math.max(0, netAfterScrap - clampedAdvance)
         : 0
+
+  const needsCustomerInfo = isUdhaar || remainingBalance > 0
+  const ensureCustomerInfoForAction = (view: 'mobile' | 'desktop'): boolean => {
+    if (!needsCustomerInfo) return true
+    const check = validateUdhaarCustomer(customerName, customerPhone)
+    if (check.ok) return true
+    onToast?.(check.message, 'error')
+    if (panelTab === 'receipt') setPanelTab('bill')
+    if (view === 'mobile') setDrawerOpen(true)
+    window.setTimeout(() => {
+      if (view === 'mobile') {
+        if (check.missingName) mobileCustomerNameRef.current?.focus()
+        else mobileCustomerPhoneRef.current?.focus()
+      } else {
+        if (check.missingName) desktopCustomerNameRef.current?.focus()
+        else desktopCustomerPhoneRef.current?.focus()
+      }
+    }, 60)
+    return false
+  }
 
   const cashReceivedVal = paidInput.trim() ? Math.round(sanitizeNumberInput(paidInput)) : 0
   const changeToReturn = isUdhaar
@@ -1123,12 +1148,14 @@ export function RegisterTab({
             <div className="space-y-2">
               <div
                 className={`flex h-11 items-center gap-2 rounded-xl border px-3.5 focus-within:border-[#146356] focus-within:bg-white ${
-                  isUdhaar ? 'border-amber-400 bg-amber-50/70' : 'border-[#C9C6BC] bg-[#F6F4EE]'
+                  needsCustomerInfo ? 'border-amber-400 bg-amber-50/70' : 'border-[#C9C6BC] bg-[#F6F4EE]'
                 }`}
               >
-                <UserRound className={`h-4 w-4 shrink-0 ${isUdhaar ? 'text-amber-700' : 'text-[#5A625D]'}`} />
+                <UserRound className={`h-4 w-4 shrink-0 ${needsCustomerInfo ? 'text-amber-700' : 'text-[#5A625D]'}`} />
                 <input
+                  ref={mobileCustomerNameRef}
                   type="text"
+                  required={needsCustomerInfo}
                   list={isUdhaar && !isStaff && customerKhata.length > 0 ? 'udhaar-customers-list' : undefined}
                   value={customerName}
                   onChange={(e) => {
@@ -1141,7 +1168,7 @@ export function RegisterTab({
                       if (match?.phone) onChangeCustomerPhone(match.phone)
                     }
                   }}
-                  placeholder={isUdhaar ? 'Customer Name (Udhaar Khata)' : 'Customer Name (optional)'}
+                  placeholder={needsCustomerInfo ? 'Customer Name * (Zaroori)' : 'Customer Name (optional)'}
                   aria-label="Customer Name"
                   className="w-full bg-transparent text-sm font-medium text-[#1C211E] placeholder:text-[#6E7771] focus:outline-none"
                 />
@@ -1155,18 +1182,25 @@ export function RegisterTab({
               </div>
               {onChangeCustomerPhone && (
                 <input
+                  ref={mobileCustomerPhoneRef}
                   type="tel"
                   inputMode="tel"
+                  required={needsCustomerInfo}
                   value={customerPhone}
                   onChange={(e) => onChangeCustomerPhone(e.target.value)}
-                  placeholder="Customer Phone / WhatsApp (optional)"
+                  placeholder={needsCustomerInfo ? 'Phone Number * (Zaroori - 03xx...)' : 'Customer Phone / WhatsApp (optional)'}
                   aria-label="Customer Phone"
                   className={`h-10 w-full rounded-xl border px-3.5 text-xs font-semibold text-[#1C211E] focus:bg-white focus:outline-none ${
-                    isUdhaar
-                      ? 'border-amber-300 bg-amber-50/50 placeholder:text-amber-800/60 focus:border-amber-500'
+                    needsCustomerInfo
+                      ? 'border-amber-400 bg-amber-50/70 placeholder:text-amber-800/75 focus:border-amber-500'
                       : 'border-[#DDD9CF] bg-[#F8F6F1] placeholder:text-[#6E7771] focus:border-[#146356]'
                   }`}
                 />
+              )}
+              {needsCustomerInfo && (
+                <p className="px-1 text-[10.5px] font-bold text-amber-800">
+                  * Udhaar / Baqi bill ke liye Customer ka Naam aur Phone Number zaroori hai
+                </p>
               )}
             </div>
 
@@ -1390,6 +1424,7 @@ export function RegisterTab({
                 setPrePrintOpen(true)
                 return
               }
+              if (!ensureCustomerInfoForAction('mobile')) return
               onPrintLan(activeReceiptNode())
               setPaidInput('')
               setEditingNameId(null)
@@ -1412,6 +1447,7 @@ export function RegisterTab({
             title={!canShare ? 'Share disabled by Owner' : undefined}
             onClick={() => {
               if (!canShare) return
+              if (!ensureCustomerInfoForAction('mobile')) return
               if (panelTab !== 'receipt') {
                 setPanelTab('receipt')
                 setTimeout(() => onShareReceipt(activeReceiptNode()), 140)
@@ -1446,6 +1482,7 @@ export function RegisterTab({
             type="button"
             disabled={cart.length === 0 && billScrapItems.length === 0}
             onClick={() => {
+              if (!ensureCustomerInfoForAction('mobile')) return
               onSaveBill()
               setPaidInput('')
               setEditingNameId(null)
@@ -1948,17 +1985,23 @@ export function RegisterTab({
           {/* Customer Name */}
           <div className="col-span-4">
             <label className="mb-0.5 block text-[10px] font-bold uppercase tracking-wider text-[#6A736E]">
-              {isUdhaar ? 'Customer (Udhaar Khata)' : 'Customer Name'}
+              {needsCustomerInfo ? (
+                <span className="text-amber-800">Customer Name &amp; Phone * (Zaroori)</span>
+              ) : (
+                'Customer Name'
+              )}
             </label>
             <div className="flex gap-1.5">
               <div
                 className={`flex h-10 flex-1 items-center gap-1.5 rounded-xl border px-2.5 focus-within:border-[#146356] focus-within:bg-white ${
-                  isUdhaar ? 'border-amber-400 bg-amber-50/70' : 'border-[#D4D1C7] bg-[#F6F4EE]/70'
+                  needsCustomerInfo ? 'border-amber-400 bg-amber-50/70' : 'border-[#D4D1C7] bg-[#F6F4EE]/70'
                 }`}
               >
-                <UserRound className={`h-3.5 w-3.5 shrink-0 ${isUdhaar ? 'text-amber-700' : 'text-[#5A625D]'}`} />
+                <UserRound className={`h-3.5 w-3.5 shrink-0 ${needsCustomerInfo ? 'text-amber-700' : 'text-[#5A625D]'}`} />
                 <input
+                  ref={desktopCustomerNameRef}
                   type="text"
+                  required={needsCustomerInfo}
                   list={isUdhaar && !isStaff && customerKhata.length > 0 ? 'invoice-udhaar-list' : undefined}
                   value={customerName}
                   onChange={(e) => {
@@ -1971,7 +2014,7 @@ export function RegisterTab({
                       if (match?.phone) onChangeCustomerPhone(match.phone)
                     }
                   }}
-                  placeholder={isUdhaar ? 'Customer name...' : 'Walking Customer'}
+                  placeholder={needsCustomerInfo ? 'Customer Name *' : 'Walking Customer'}
                   aria-label="Customer Name"
                   className="w-full bg-transparent text-xs font-semibold text-[#1C211E] placeholder:text-[#7C857F] focus:outline-none"
                 />
@@ -1985,15 +2028,17 @@ export function RegisterTab({
               </div>
               {onChangeCustomerPhone && (
                 <input
+                  ref={desktopCustomerPhoneRef}
                   type="tel"
                   inputMode="tel"
+                  required={needsCustomerInfo}
                   value={customerPhone}
                   onChange={(e) => onChangeCustomerPhone(e.target.value)}
-                  placeholder="Phone #"
+                  placeholder={needsCustomerInfo ? 'Phone *' : 'Phone #'}
                   aria-label="Customer Phone"
                   className={`h-10 w-32 rounded-xl border px-2.5 text-xs font-semibold text-[#1C211E] focus:bg-white focus:outline-none ${
-                    isUdhaar
-                      ? 'border-amber-300 bg-amber-50/60 placeholder:text-amber-800/60 focus:border-amber-500'
+                    needsCustomerInfo
+                      ? 'border-amber-400 bg-amber-50/70 placeholder:text-amber-800/75 focus:border-amber-500'
                       : 'border-[#DDD9CF] bg-[#F8F6F1] placeholder:text-[#6E7771] focus:border-[#146356]'
                   }`}
                 />
@@ -2800,6 +2845,7 @@ export function RegisterTab({
                   setPrePrintOpen(true)
                   return
                 }
+                if (!ensureCustomerInfoForAction('desktop')) return
                 onPrintLan(activeReceiptNode())
                 setPaidInput('')
                 setEditingNameId(null)
@@ -2820,6 +2866,7 @@ export function RegisterTab({
               type="button"
               disabled={cart.length === 0 && billScrapItems.length === 0}
               onClick={() => {
+                if (!ensureCustomerInfoForAction('desktop')) return
                 onSaveBill()
                 setPaidInput('')
                 setEditingNameId(null)
@@ -2836,6 +2883,7 @@ export function RegisterTab({
               disabled={(cart.length === 0 && billScrapItems.length === 0) || !canShare}
               onClick={() => {
                 if (!canShare) return
+                if (!ensureCustomerInfoForAction('desktop')) return
                 setPanelTab('receipt')
                 setTimeout(() => onShareReceipt(desktopReceiptRef.current), 140)
               }}
@@ -2927,6 +2975,7 @@ export function RegisterTab({
                 type="button"
                 disabled={cart.length === 0 && billScrapItems.length === 0}
                 onClick={() => {
+                  if (!ensureCustomerInfoForAction('desktop')) return
                   onPrintLan(desktopReceiptRef.current)
                   setPaidInput('')
                   setPanelTab('bill')
@@ -2939,7 +2988,10 @@ export function RegisterTab({
               <button
                 type="button"
                 disabled={(cart.length === 0 && billScrapItems.length === 0) || !canShare}
-                onClick={() => onShareReceipt(desktopReceiptRef.current)}
+                onClick={() => {
+                  if (!ensureCustomerInfoForAction('desktop')) return
+                  onShareReceipt(desktopReceiptRef.current)
+                }}
                 className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#FBEAD6] text-xs font-extrabold text-[#1C211E] ring-1 ring-[#ECCDA5]"
               >
                 <Share2 className="h-4 w-4" />
@@ -3550,8 +3602,16 @@ export function RegisterTab({
         customerName={customerName}
         customerPhone={customerPhone}
         requiresApproval={requiresApproval}
+        requireCustomerInfo={needsCustomerInfo}
         onCancel={() => setPrePrintOpen(false)}
         onConfirm={(data) => {
+          if (needsCustomerInfo) {
+            const check = validateUdhaarCustomer(data.customerName, data.customerPhone)
+            if (!check.ok) {
+              onToast?.(check.message, 'error')
+              return
+            }
+          }
           setPrePrintOpen(false)
           onChangeSalesman(data.salesman)
           if (data.customerName !== customerName) onChangeCustomerName(data.customerName)
