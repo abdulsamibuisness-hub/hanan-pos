@@ -4707,10 +4707,11 @@ export function App() {
   )
 
   const handleSettleDadaAbuWeek = useCallback(
-    (settlement: DadaAbuWeekSettlement) => {
+    (settlement: DadaAbuWeekSettlement, carryForwardEntry?: DadaAbuEntry | null) => {
       const settledIds = settlement.entriesSnapshot.map((e) => e.id)
+      const nextEntries = carryForwardEntry ? [carryForwardEntry] : []
       setDadaAbuSettlements((prev) => [settlement, ...prev])
-      setDadaAbuEntries([])
+      setDadaAbuEntries(nextEntries)
       if (
         userRef.current &&
         (roleRef.current === 'owner' || permissionsRef.current.canAccessDadaAbu)
@@ -4719,8 +4720,19 @@ export function App() {
         for (const eid of settledIds) {
           void deleteDoc(doc(db, 'dada_abu_entries', eid)).catch(() => {})
         }
+        if (carryForwardEntry) {
+          void setDoc(doc(db, 'dada_abu_entries', carryForwardEntry.id), carryForwardEntry).catch(() => {})
+        }
       }
-      showToast('Week settled & archived! Current balance reset to Rs. 0.', 'success')
+      const rem = settlement.remainingBalance ?? 0
+      if (rem !== 0) {
+        showToast(
+          `Week settled! Rs. ${Math.abs(rem).toLocaleString('en-PK')} (${rem > 0 ? 'Dena Hai' : 'Lena Hai'}) carried to Previous Balance.`,
+          'success',
+        )
+      } else {
+        showToast('Week settled & archived! Balance is Rs. 0 (Saaf).', 'success')
+      }
     },
     [showToast],
   )

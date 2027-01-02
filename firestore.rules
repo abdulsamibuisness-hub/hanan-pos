@@ -594,7 +594,10 @@ service cloud.firestore {
     function isValidDadaAbuSettlement(data) {
       return data.keys().size() <= 20
         && data.keys().hasAll(['id', 'settledAt', 'totalIn', 'totalOut', 'netBalance', 'entryCount', 'entriesSnapshot'])
-        && data.keys().hasOnly(['id', 'settledAt', 'totalIn', 'totalOut', 'netBalance', 'entryCount', 'entriesSnapshot'])
+        && data.keys().hasOnly([
+          'id', 'settledAt', 'totalIn', 'totalOut', 'netBalance', 'entryCount', 'entriesSnapshot',
+          'previousBalance', 'paidAmount', 'remainingBalance', 'settlementNote'
+        ])
         && data.id is string && data.id.size() > 0 && data.id.size() <= 128
         && isValidTimestampMs(data.settledAt)
         && data.totalIn is number && data.totalIn >= 0 && data.totalIn <= 10000000000
@@ -603,7 +606,11 @@ service cloud.firestore {
         && data.netBalance == data.totalIn - data.totalOut
         && data.entryCount is int && data.entryCount >= 0 && data.entryCount <= 1000
         && data.entriesSnapshot is list && data.entriesSnapshot.size() <= 1000
-        && data.entryCount == data.entriesSnapshot.size();
+        && data.entryCount == data.entriesSnapshot.size()
+        && (!('previousBalance' in data) || (data.previousBalance is number && data.previousBalance >= -10000000000 && data.previousBalance <= 10000000000))
+        && (!('paidAmount' in data) || (data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= 10000000000))
+        && (!('remainingBalance' in data) || (data.remainingBalance is number && data.remainingBalance >= -10000000000 && data.remainingBalance <= 10000000000))
+        && isValidOptionalString(data, 'settlementNote', 500);
     }
 
     function isValidComplaint(data) {

@@ -363,6 +363,10 @@ export interface DadaAbuWeekSettlement {
   totalIn: number
   totalOut: number
   netBalance: number // totalIn - totalOut (> 0 means Payable to Dada Abu, < 0 Receivable)
+  previousBalance?: number // signed previous balance included in this week (> 0 Payable, < 0 Receivable)
+  paidAmount?: number // amount paid to (if netBalance > 0) or received from (if netBalance < 0) Dada Abu
+  remainingBalance?: number // signed balance left unpaid and carried forward (> 0 Payable, < 0 Receivable)
+  settlementNote?: string
   entryCount: number
   entriesSnapshot: DadaAbuEntry[]
 }
