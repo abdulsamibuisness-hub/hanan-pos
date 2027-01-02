@@ -350,6 +350,7 @@ export async function upsertCloudItem(
       name: item.name.slice(0, 200),
       category: (item.category || 'General').slice(0, 80),
       subCategory: item.subCategory?.trim() ? item.subCategory.trim().slice(0, 80) : undefined,
+      company: item.company?.trim() ? item.company.trim().slice(0, 80) : undefined,
       sku: (item.sku || item.barcode || 'SKU').slice(0, 64),
       price: Math.min(100000000, Math.max(0, Math.round(item.price || 0))),
       purchaseCost:
@@ -417,6 +418,7 @@ export interface CloudShopConfig {
   urduPolicy?: string
   salesmen: string[]
   categories?: { name: string; subCategories: string[] }[]
+  companies?: string[]
   showLogoOnReceipt?: boolean
   logoSizePx?: number
   ditherThreshold?: number
@@ -467,6 +469,15 @@ export async function saveCloudShopConfig(settings: ShopSettings): Promise<void>
           }))
           .filter((c) => Boolean(c.name))
       : undefined
+    const cleanCompanies = Array.isArray(settings.companies)
+      ? Array.from(
+          new Set(
+            settings.companies
+              .map((c) => String(c || '').trim().slice(0, 80))
+              .filter(Boolean),
+          ),
+        ).slice(0, 200)
+      : undefined
     const payload = cleanUndefined({
       shopName: settings.shopName.slice(0, 160),
       shortName: settings.shortName.slice(0, 80),
@@ -475,6 +486,7 @@ export async function saveCloudShopConfig(settings: ShopSettings): Promise<void>
       urduPolicy: settings.urduPolicy.slice(0, 1000),
       salesmen: settings.salesmen.slice(0, 100),
       categories: cleanCategories,
+      companies: cleanCompanies,
       showLogoOnReceipt: Boolean(settings.showLogoOnReceipt),
       logoSizePx: Math.min(400, Math.max(60, Math.round(settings.logoSizePx || 290))),
       ditherThreshold: Math.min(255, Math.max(0, Math.round(settings.ditherThreshold ?? 210))),

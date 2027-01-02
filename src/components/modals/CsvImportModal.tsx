@@ -172,8 +172,8 @@ export function CsvImportModal({ open, isOwner = false, onClose, onImportItems }
           <div className="grid grid-cols-2 gap-1.5">
             {(
               [
-                { id: 'main', label: 'Main Shop' },
-                { id: 'godown', label: 'Godown' },
+                { id: 'main', label: 'Plaza (P)' },
+                { id: 'godown', label: 'Godown (G)' },
               ] as const
             ).map((loc) => (
               <button

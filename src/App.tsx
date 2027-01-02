@@ -746,6 +746,7 @@ export function App() {
                 ? cfg.salesmen
                 : prev.salesmen,
             categories: Array.isArray(cfg.categories) ? cfg.categories : prev.categories,
+            companies: Array.isArray(cfg.companies) ? cfg.companies : prev.companies,
             showLogoOnReceipt: cfg.showLogoOnReceipt ?? prev.showLogoOnReceipt,
             logoSizePx: cfg.logoSizePx ?? prev.logoSizePx,
             ditherThreshold: cfg.ditherThreshold ?? prev.ditherThreshold,
@@ -4013,6 +4014,54 @@ export function App() {
     return base
   }, [settings.categories, catalog])
 
+  const companyDefs = useMemo<string[]>(() => {
+    const seen = new Set<string>()
+    const out: string[] = []
+    const push = (val?: string) => {
+      const clean = (val || '').trim()
+      if (!clean) return
+      const key = clean.toLowerCase()
+      if (seen.has(key)) return
+      seen.add(key)
+      out.push(clean)
+    }
+    if (Array.isArray(settings.companies)) {
+      for (const c of settings.companies) push(c)
+    }
+    for (const item of catalog) {
+      if (!item.deletedAt) push(item.company)
+    }
+    return out
+  }, [settings.companies, catalog])
+
+  const handleAddCompany = useCallback(
+    (name: string) => {
+      const clean = name.trim().slice(0, 80)
+      if (!clean) return
+      if (roleRef.current === 'staff' && !permissionsRef.current.canEditSettings) {
+        showToast('Company list edit karne ke liye Owner permission chahiye.', 'error')
+        return
+      }
+      const key = clean.toLowerCase()
+      if (companyDefs.some((c) => c.trim().toLowerCase() === key)) {
+        return
+      }
+      const nextCompanies = [...companyDefs, clean].slice(0, 200)
+      setSettings((prev) => {
+        const next = { ...prev, companies: nextCompanies }
+        void saveSettings(next)
+        if (userRef.current) {
+          void saveCloudShopConfig(next).catch((err) => {
+            console.warn('Company config sync failed:', err)
+          })
+        }
+        return next
+      })
+      showToast(`Company added: ${clean}`, 'success')
+    },
+    [companyDefs, showToast],
+  )
+
   const persistCategories = useCallback(
     (nextCats: ProductCategory[]) => {
       if (roleRef.current === 'staff' && !permissionsRef.current.canEditSettings) {
@@ -6697,6 +6746,7 @@ export function App() {
           <ItemsTab
             catalog={catalog}
             categoryDefs={categoryDefs}
+            companies={companyDefs}
             isOwner={isOwnerCloud}
             canAdd={canAddCatalog}
             canEdit={canEditCatalog}
@@ -6714,6 +6764,7 @@ export function App() {
             onAddSubCategory={isOwnerCloud || canEditSettings ? handleAddSubCategory : undefined}
             onRenameSubCategory={isOwnerCloud || canEditSettings ? handleRenameSubCategory : undefined}
             onDeleteSubCategory={isOwnerCloud || canEditSettings ? handleDeleteSubCategory : undefined}
+            onAddCompany={isOwnerCloud || canEditSettings ? handleAddCompany : undefined}
           />
         ) : activeTab === 'receipts' ? (
           <ReceiptsTab

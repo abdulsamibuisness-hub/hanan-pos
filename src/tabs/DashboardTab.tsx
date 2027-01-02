@@ -1196,13 +1196,13 @@ export function DashboardTab({
                   Godown se Mangwa Lein ({stockAlerts.godownItems.length})
                 </div>
                 {stockAlerts.godownItems.length === 0 ? (
-                  <p className="text-slate-400">Sab items Main Shop mein mojood hain.</p>
+                  <p className="text-slate-400">Sab items Plaza mein mojood hain.</p>
                 ) : (
                   <div className="space-y-1.5">
                     {stockAlerts.godownItems.map((i) => (
                       <div key={i.id} className="flex justify-between rounded-xl bg-amber-50 px-3 py-2 font-bold">
                         <span>{i.name}</span>
-                        <span className="text-amber-900">Main: {i.main} • Godown: {i.godown}</span>
+                        <span className="text-amber-900">Plaza: {i.main} • Godown: {i.godown}</span>
                       </div>
                     ))}
                   </div>
@@ -1219,7 +1219,7 @@ export function DashboardTab({
                     {stockAlerts.lowItems.map((i) => (
                       <div key={i.id} className="flex justify-between rounded-xl bg-rose-50 px-3 py-2 font-bold">
                         <span>{i.name}</span>
-                        <span className="text-rose-800">{i.left} left (M+G)</span>
+                        <span className="text-rose-800">{i.left} left (P+G)</span>
                       </div>
                     ))}
                   </div>

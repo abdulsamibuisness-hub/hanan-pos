@@ -37,13 +37,13 @@ export interface PaymentEntry {
 export type StockLocationId = 'main' | 'godown' | 'branch2'
 
 export const STOCK_LOCATIONS: { id: StockLocationId; label: string; shortLabel: string }[] = [
-  { id: 'main', label: 'Main Shop', shortLabel: 'Main' },
+  { id: 'main', label: 'Plaza', shortLabel: 'Plaza' },
   { id: 'godown', label: 'Godown', shortLabel: 'Godown' },
   { id: 'branch2', label: 'Second Branch', shortLabel: 'Branch 2' },
 ]
 
 export const LIVE_STOCK_LOCATIONS: { id: 'main' | 'godown'; label: string; shortLabel: string }[] = [
-  { id: 'main', label: 'Main Shop', shortLabel: 'M' },
+  { id: 'main', label: 'Plaza', shortLabel: 'P' },
   { id: 'godown', label: 'Godown', shortLabel: 'G' },
 ]
 
@@ -75,6 +75,7 @@ export interface CatalogItem {
   id: string
   barcode?: string
   name: string
+  company?: string
   category: string
   subCategory?: string
   sku: string
@@ -259,6 +260,7 @@ export interface ShopSettings {
   nextComplaintSeq: number
   invoicePrefix: string
   categories?: ProductCategory[]
+  companies?: string[]
 }
 
 export interface AttendanceConfig {

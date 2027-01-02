@@ -198,7 +198,7 @@ export function Sidebar({
         {
           id: 'transfers',
           label: 'Stock Transfer',
-          sub: 'Main Shop / Godown / B2 Dispatch',
+          sub: 'Plaza / Godown / B2 Dispatch',
           icon: ArrowLeftRight,
           visible: isOwner || canAccessTransfers,
         },

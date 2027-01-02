@@ -17,7 +17,7 @@ interface TransfersTabProps {
 }
 
 const LOC_LABEL: Record<StockLocationId, string> = {
-  main: 'Main Shop',
+  main: 'Plaza',
   godown: 'Godown',
   branch2: 'Second Branch (Dispatch)',
 }
@@ -87,7 +87,7 @@ export function TransfersTab({
           Stock Transfer &amp; Branch Dispatch
         </h2>
         <p className="text-xs text-slate-500">
-          Live Stock = Main Shop (M) + Godown (G) only • Second Branch = Dispatch / Return History only
+          Live Stock = Plaza (P) + Godown (G) only • Second Branch = Dispatch / Return History only
         </p>
       </div>
 
@@ -96,7 +96,7 @@ export function TransfersTab({
         {(
           [
             { id: 'transfer', label: 'Transfer / Dispatch', icon: ArrowLeftRight },
-            { id: 'stock', label: 'Live Stock (M+G)', icon: MapPin },
+            { id: 'stock', label: 'Live Stock (P+G)', icon: MapPin },
             { id: 'history', label: `History (${transfers.length})`, icon: History },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
@@ -233,7 +233,7 @@ export function TransfersTab({
                 const g = item.stockByLocation?.godown ?? 0
                 return (
                   <option key={item.id} value={item.id}>
-                    {item.name} ({item.barcode || item.sku}) — [M:{m} | G:{g}]
+                    {item.name} ({item.barcode || item.sku}) — [P:{m} | G:{g}]
                   </option>
                 )
               })}
@@ -243,7 +243,7 @@ export function TransfersTab({
           {selectedItem && (
             <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[#F6F4EE] p-3 text-center text-xs">
               <div>
-                <div className="text-[10px] font-bold uppercase text-slate-500">Main Shop (M)</div>
+                <div className="text-[10px] font-bold uppercase text-slate-500">Plaza (P)</div>
                 <div className="tabular-nums text-base font-extrabold text-emerald-700">
                   {selectedItem.stockByLocation?.main ?? 0}
                 </div>
@@ -317,7 +317,7 @@ export function TransfersTab({
       {view === 'stock' && (
         <div className="space-y-3">
           <div className="flex gap-1.5 overflow-x-auto">
-            {[{ id: 'all', label: 'All Live (M+G)' }, ...LIVE_STOCK_LOCATIONS].map((loc) => (
+            {[{ id: 'all', label: 'All Live (P+G)' }, ...LIVE_STOCK_LOCATIONS].map((loc) => (
               <button
                 key={loc.id}
                 type="button"
@@ -352,14 +352,14 @@ export function TransfersTab({
                     </div>
                     {godownAlert && (
                       <div className="mt-1 inline-block rounded-lg bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">
-                        Main Shop mein kam/0 hai, Godown mein {g} pare hain — mangwa lein.
+                        Plaza mein kam/0 hai, Godown mein {g} pare hain — mangwa lein.
                       </div>
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5 text-[11px] font-bold">
                     {(stockFilterLoc === 'all' || stockFilterLoc === 'main') && (
                       <span className="rounded-lg bg-emerald-50 px-2 py-1 text-emerald-800">
-                        M: {m}
+                        P: {m}
                       </span>
                     )}
                     {(stockFilterLoc === 'all' || stockFilterLoc === 'godown') && (

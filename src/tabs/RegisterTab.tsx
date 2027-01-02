@@ -2097,7 +2097,7 @@ export function RegisterTab({
                                     : 'bg-emerald-50 text-emerald-800'
                                 }`}
                               >
-                                M:{mainStock}
+                                P:{mainStock}
                                 {godownStock > 0 ? ` • G:${godownStock}` : ''}
                               </span>
                             </div>

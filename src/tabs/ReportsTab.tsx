@@ -491,10 +491,10 @@ export function ReportsTab({
     if (activeReport === 'stock_cost') {
       const locTitle =
         stockLoc === 'main'
-          ? 'Main Shop Only'
+          ? 'Plaza Only'
           : stockLoc === 'godown'
             ? 'Godown Only'
-            : 'Main Shop + Godown (Both)'
+            : 'Plaza + Godown (Both)'
       return {
         title: 'Stock Cost Report',
         subtitle: locTitle,
@@ -510,7 +510,7 @@ export function ReportsTab({
           { label: 'Barcode', align: 'left' },
           { label: 'Name', align: 'left' },
           { label: 'Category', align: 'left' },
-          { label: 'Main', align: 'center' },
+          { label: 'Plaza', align: 'center' },
           { label: 'Godown', align: 'center' },
           { label: 'Qty', align: 'center' },
           { label: 'Cost Rate', align: 'right' },
@@ -539,7 +539,7 @@ export function ReportsTab({
           formatAmountPlain(stockReport.totals.costValue),
         ],
         thermalLines: [
-          { label: 'Main Shop Pcs', value: formatAmountPlain(stockReport.totals.mainPcs) },
+          { label: 'Plaza Pcs', value: formatAmountPlain(stockReport.totals.mainPcs) },
           { label: 'Godown Pcs', value: formatAmountPlain(stockReport.totals.godownPcs) },
           { label: 'Missing Cost Items', value: String(stockReport.totals.missingCostCount) },
           { label: 'Total Cost Value', value: formatRs(stockReport.totals.costValue), bold: true },
@@ -1013,7 +1013,7 @@ export function ReportsTab({
         </div>
       )}
 
-      {/* ===== TAB 3: STOCK COST REPORT (Main Shop / Godown / Both) ===== */}
+      {/* ===== TAB 3: STOCK COST REPORT (Plaza / Godown / Both) ===== */}
       {activeReport === 'stock_cost' && (
         <div className="space-y-4">
           {/* Location Switcher + Controls */}
@@ -1022,7 +1022,7 @@ export function ReportsTab({
               {(
                 [
                   ['both', 'Both (Kul)'],
-                  ['main', 'Main Shop Only'],
+                  ['main', 'Plaza Only'],
                   ['godown', 'Godown Only'],
                 ] as [StockLocationFilter, string][]
               ).map(([id, label]) => (
@@ -1087,10 +1087,10 @@ export function ReportsTab({
 
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
             <div className="rounded-2xl bg-blue-600 p-3.5 text-white shadow-sm">
-              <div className="text-[11px] font-bold text-blue-100">Total Pcs ({stockLoc === 'both' ? 'M+G' : stockLoc === 'main' ? 'Main' : 'Godown'})</div>
+              <div className="text-[11px] font-bold text-blue-100">Total Pcs ({stockLoc === 'both' ? 'P+G' : stockLoc === 'main' ? 'Plaza' : 'Godown'})</div>
               <div className="tabular-nums mt-1 text-lg font-black">{formatAmountPlain(stockReport.totals.pcs)}</div>
               <div className="text-[10px] font-semibold text-blue-100">
-                M:{stockReport.totals.mainPcs} • G:{stockReport.totals.godownPcs}
+                P:{stockReport.totals.mainPcs} • G:{stockReport.totals.godownPcs}
               </div>
             </div>
             <div className="rounded-2xl bg-emerald-600 p-3.5 text-white shadow-sm">
@@ -1119,7 +1119,7 @@ export function ReportsTab({
                     <th className="px-3 py-2.5">Barcode</th>
                     <th className="px-3 py-2.5">Name</th>
                     <th className="px-3 py-2.5">Category</th>
-                    <th className="px-3 py-2.5 text-center">Main</th>
+                    <th className="px-3 py-2.5 text-center">Plaza</th>
                     <th className="px-3 py-2.5 text-center">Godown</th>
                     <th className="px-3 py-2.5 text-center">Qty</th>
                     <th className="px-3 py-2.5 text-right">Cost Rate</th>

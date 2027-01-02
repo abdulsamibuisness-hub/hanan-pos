@@ -28,6 +28,7 @@ import type { CatalogItem, ProductCategory, StockLocationId } from '../types'
 interface ItemsTabProps {
   catalog: CatalogItem[]
   categoryDefs?: ProductCategory[]
+  companies?: string[]
   isOwner?: boolean
   canAdd?: boolean
   canEdit?: boolean
@@ -45,11 +46,13 @@ interface ItemsTabProps {
   onAddSubCategory?: (categoryName: string, subName: string) => void
   onRenameSubCategory?: (categoryName: string, oldSub: string, newSub: string) => void
   onDeleteSubCategory?: (categoryName: string, subName: string) => void
+  onAddCompany?: (name: string) => void
 }
 
 export function ItemsTab({
   catalog,
   categoryDefs = [],
+  companies = [],
   isOwner = false,
   canAdd = true,
   canEdit = true,
@@ -67,6 +70,7 @@ export function ItemsTab({
   onAddSubCategory,
   onRenameSubCategory,
   onDeleteSubCategory,
+  onAddCompany,
 }: ItemsTabProps) {
   const [search, setSearch] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('All')
@@ -124,7 +128,7 @@ export function ItemsTab({
         return false
       }
       if (!q) return true
-      return matchesSearchQuery([item.name, item.barcode, item.sku, item.category, item.subCategory], q)
+      return matchesSearchQuery([item.name, item.company, item.barcode, item.sku, item.category, item.subCategory], q)
     })
     if (!q) return matched
     const rank = (item: CatalogItem): number => {
@@ -335,8 +339,13 @@ export function ItemsTab({
                         {item.barcode || item.sku}
                       </td>
                       <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-bold text-slate-900">{item.name}</span>
+                          {item.company && (
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 ring-1 ring-indigo-200/70">
+                              {item.company}
+                            </span>
+                          )}
                           <LazyPhotoPreview
                             size="xs"
                             itemId={item.id}
@@ -390,7 +399,7 @@ export function ItemsTab({
                                 : 'bg-emerald-50 text-emerald-800'
                             }`}
                           >
-                            M:{st.main} • G:{st.godown}
+                            P:{st.main} • G:{st.godown}
                           </span>
                         ) : (
                           <span className="text-xs text-slate-400">—</span>
@@ -492,6 +501,11 @@ export function ItemsTab({
                     }}
                     className={`mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 ${canEdit ? 'cursor-pointer' : ''}`}
                   >
+                    {item.company && (
+                      <span className="rounded-md bg-indigo-50 px-1.5 py-0.5 font-bold text-indigo-700 ring-1 ring-indigo-200/70">
+                        {item.company}
+                      </span>
+                    )}
                     <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">
                       {item.category}
                     </span>
@@ -511,7 +525,7 @@ export function ItemsTab({
                             : 'bg-emerald-50 text-emerald-800'
                         }`}
                       >
-                        M:{st.main} G:{st.godown} (Σ{st.total})
+                        P:{st.main} G:{st.godown} (Σ{st.total})
                       </span>
                     )}
                     {isOwner && typeof item.purchaseCost === 'number' && item.purchaseCost > 0 && (
@@ -528,7 +542,7 @@ export function ItemsTab({
                   </div>
                   {st.isGodownAlert && (
                     <div className="mt-1.5 inline-block rounded-lg bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">
-                      Main Shop mein kam/0 hai, Godown mein {st.godown} pare hain — mangwa lein.
+                      Plaza mein kam/0 hai, Godown mein {st.godown} pare hain — mangwa lein.
                     </div>
                   )}
                 </div>
@@ -561,10 +575,12 @@ export function ItemsTab({
         item={editingItem}
         existingCategories={categories}
         categoryDefs={categoryDefs}
+        companies={companies}
         allowCloudPhoto={allowCloudPhoto}
         isOwner={isOwner}
         onQuickAddCategory={onAddCategory}
         onQuickAddSubCategory={onAddSubCategory}
+        onQuickAddCompany={onAddCompany}
         onClose={() => setModalOpen(false)}
         onSave={onSaveItem}
         onDelete={canDelete ? onDeleteItem : undefined}

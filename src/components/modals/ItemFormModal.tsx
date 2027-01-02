@@ -1,4 +1,4 @@
-import { Camera, Package, Plus, Trash2, X } from 'lucide-react'
+import { Building2, Camera, Package, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { generateId, sanitizeNumberInput } from '../../lib/format'
 import {
@@ -15,10 +15,12 @@ interface ItemFormModalProps {
   item: CatalogItem | null
   existingCategories: string[]
   categoryDefs?: ProductCategory[]
+  companies?: string[]
   allowCloudPhoto?: boolean
   isOwner?: boolean
   onQuickAddCategory?: (name: string) => void
   onQuickAddSubCategory?: (categoryName: string, subName: string) => void
+  onQuickAddCompany?: (name: string) => void
   onClose: () => void
   onSave: (item: CatalogItem) => void
   onDelete?: (id: string) => void
@@ -29,16 +31,21 @@ export function ItemFormModal({
   item,
   existingCategories,
   categoryDefs = [],
+  companies = [],
   allowCloudPhoto = true,
   isOwner = false,
   onQuickAddCategory,
   onQuickAddSubCategory,
+  onQuickAddCompany,
   onClose,
   onSave,
   onDelete,
 }: ItemFormModalProps) {
   const [barcode, setBarcode] = useState('')
   const [name, setName] = useState('')
+  const [company, setCompany] = useState('')
+  const [addingCompany, setAddingCompany] = useState(false)
+  const [newCompanyInput, setNewCompanyInput] = useState('')
   const [price, setPrice] = useState('')
   const [purchaseCost, setPurchaseCost] = useState('')
   const [category, setCategory] = useState(DEFAULT_CATEGORIES[0])
@@ -68,9 +75,12 @@ export function ItemFormModal({
     setNewCatInput('')
     setAddingSub(false)
     setNewSubInput('')
+    setAddingCompany(false)
+    setNewCompanyInput('')
     if (item) {
       setBarcode(item.barcode || item.sku || '')
       setName(item.name)
+      setCompany(item.company || '')
       setPrice(item.price > 0 ? String(item.price) : '')
       setPurchaseCost(item.purchaseCost ? String(item.purchaseCost) : '')
       setCategory(item.category || 'General')
@@ -88,6 +98,7 @@ export function ItemFormModal({
     } else {
       setBarcode('')
       setName('')
+      setCompany('')
       setPrice('')
       setPurchaseCost('')
       setCategory(categoryDefs[0]?.name || existingCategories[0] || DEFAULT_CATEGORIES[0])
@@ -111,6 +122,13 @@ export function ItemFormModal({
     ]),
   )
 
+  const companyOptions = Array.from(
+    new Set([
+      ...companies.map((c) => c.trim()).filter(Boolean),
+      ...(company.trim() ? [company.trim()] : []),
+    ]),
+  )
+
   const activeDef = categoryDefs.find(
     (c) => c.name.trim().toLowerCase() === category.trim().toLowerCase(),
   )
@@ -120,6 +138,23 @@ export function ItemFormModal({
       ...(subCategory.trim() ? [subCategory.trim()] : []),
     ]),
   )
+
+  const handleGenerateBarcode = () => {
+    const code = `${Math.floor(1000 + Math.random() * 9000)}${String(Date.now()).slice(-2)}`
+    setBarcode(code)
+  }
+
+  const handleConfirmAddCompany = () => {
+    const clean = newCompanyInput.trim()
+    if (!clean) {
+      setAddingCompany(false)
+      return
+    }
+    onQuickAddCompany?.(clean)
+    setCompany(clean)
+    setNewCompanyInput('')
+    setAddingCompany(false)
+  }
 
   const handleConfirmAddCat = () => {
     const clean = newCatInput.trim()
@@ -165,9 +200,9 @@ export function ItemFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    const cleanBarcode = barcode.trim()
     const cleanName = name.trim()
-    if (!cleanBarcode || !cleanName) return
+    if (!cleanName) return
+    const cleanBarcode = barcode.trim() || `IT-${Date.now().toString().slice(-5)}`
 
     const id = item?.id ?? generateId('itm')
     let hasPhoto = Boolean(item?.hasPhoto)
@@ -188,6 +223,7 @@ export function ItemFormModal({
       barcode: cleanBarcode,
       sku: cleanBarcode,
       name: cleanName,
+      company: company.trim() || undefined,
       price: Math.max(0, Math.round(sanitizeNumberInput(price))),
       purchaseCost: purchaseCost.trim()
         ? Math.max(0, Math.round(sanitizeNumberInput(purchaseCost)))
@@ -219,7 +255,7 @@ export function ItemFormModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="item-form-title"
-        className="animate-slide-up flex max-h-[92vh] w-full max-w-md flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
+        className="animate-slide-up flex max-h-[92vh] w-full max-w-lg flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
@@ -229,10 +265,10 @@ export function ItemFormModal({
             </div>
             <div>
               <h2 id="item-form-title" className="text-base font-bold text-slate-900">
-                {item ? 'Edit Product' : 'Add New Product'}
+                {item ? 'Edit Product' : 'Add Item'}
               </h2>
               <p className="text-xs text-slate-500">
-                Barcode &amp; Name compulsory • Price &amp; Photo optional
+                Name compulsory • Barcode Auto ya scan • Plaza (P) &amp; Godown (G)
               </p>
             </div>
           </div>
@@ -247,22 +283,7 @@ export function ItemFormModal({
         </div>
 
         <div className="flex-1 space-y-3.5 overflow-y-auto p-5">
-          <div>
-            <label htmlFor="item-barcode" className="mb-1 block text-xs font-bold text-slate-700">
-              Barcode Number *
-            </label>
-            <input
-              id="item-barcode"
-              type="text"
-              required
-              autoFocus={!item}
-              value={barcode}
-              onChange={(e) => setBarcode(e.target.value)}
-              placeholder="Scan or enter barcode (e.g., 89012345)"
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 font-mono text-sm font-bold text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none"
-            />
-          </div>
-
+          {/* 1. Product Name */}
           <div>
             <label htmlFor="item-name" className="mb-1 block text-xs font-bold text-slate-700">
               Product Name *
@@ -271,14 +292,107 @@ export function ItemFormModal({
               id="item-name"
               type="text"
               required
+              autoFocus={!item}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Bone China Dinner Set (72 Pcs)"
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-medium text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none"
+              placeholder="e.g., Martban Zeenat N3 XRT / Dinner Set"
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none"
             />
           </div>
 
-          {/* Category + Sub-Category directly under Product Name, each with + button */}
+          {/* 2. Company Select (+ quick add) + Barcode (with Auto Generate) */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="item-company" className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-600">
+                <Building2 className="h-3.5 w-3.5 text-[#146356]" />
+                Select Company <span className="font-normal text-slate-400">(opt)</span>
+              </label>
+              {addingCompany ? (
+                <div className="flex gap-1">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newCompanyInput}
+                    onChange={(e) => setNewCompanyInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        handleConfirmAddCompany()
+                      } else if (e.key === 'Escape') {
+                        setAddingCompany(false)
+                      }
+                    }}
+                    placeholder="New company..."
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-[#146356] bg-white px-2.5 text-xs font-semibold focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleConfirmAddCompany}
+                    className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl bg-[#146356] text-xs font-bold text-white"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex gap-1">
+                  <select
+                    id="item-company"
+                    value={company}
+                    onChange={(e) => setCompany(e.target.value)}
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none"
+                  >
+                    <option value="">Select Company</option>
+                    {companyOptions.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  {onQuickAddCompany && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewCompanyInput('')
+                        setAddingCompany(true)
+                      }}
+                      title="Nayi Company add karein"
+                      aria-label="Add new company"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#B8D2C8] bg-[#E2EFEA] text-[#146356] transition hover:bg-[#146356] hover:text-white"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="item-barcode" className="mb-1 block text-xs font-semibold text-slate-600">
+                Barcode <span className="font-normal text-slate-400">(scan / auto)</span>
+              </label>
+              <div className="flex gap-1">
+                <input
+                  id="item-barcode"
+                  type="text"
+                  value={barcode}
+                  onChange={(e) => setBarcode(e.target.value)}
+                  placeholder="Scan or auto..."
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-xs font-bold text-slate-900 focus:border-[#146356] focus:bg-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleGenerateBarcode}
+                  title="Auto barcode generate karein"
+                  className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-teal-200 bg-teal-50 px-2.5 text-[11px] font-bold text-[#146356] hover:bg-teal-100"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Auto
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Category + Sub-Category, each with + button */}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label htmlFor="item-category" className="mb-1 block text-xs font-semibold text-slate-600">
@@ -409,46 +523,67 @@ export function ItemFormModal({
             </div>
           </div>
 
-          <div className={`grid gap-3 ${isOwner ? 'grid-cols-2' : 'grid-cols-1'}`}>
-            <div>
-              <label htmlFor="item-price" className="mb-1 block text-xs font-semibold text-slate-600">
-                Sale Price (optional)
-              </label>
-              <input
-                id="item-price"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                placeholder="0"
-                className="tabular-nums h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold focus:border-[#146356] focus:bg-white focus:outline-none"
-              />
+          {/* 4. Warranty */}
+          <div>
+            <label htmlFor="item-warranty" className="mb-1 block text-xs font-semibold text-slate-600">
+              Warranty <span className="font-normal text-slate-400">(optional)</span>
+            </label>
+            <input
+              id="item-warranty"
+              type="text"
+              value={warranty}
+              onChange={(e) => setWarranty(e.target.value)}
+              placeholder="e.g., 1 Year / 6 Months / No Warranty"
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium focus:border-[#146356] focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          {/* 5. Pricing Card (Sale Price + Cost Price) */}
+          <div className="rounded-2xl border border-teal-200/80 bg-teal-50/40 p-3">
+            <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#146356]">
+              Pricing
             </div>
-            {isOwner && (
+            <div className={`grid gap-2.5 ${isOwner ? 'grid-cols-2' : 'grid-cols-1'}`}>
               <div>
-                <label htmlFor="item-cost" className="mb-1 block text-xs font-semibold text-slate-600">
-                  Purchase Cost / Kharid Rate (Owner Only)
+                <label htmlFor="item-price" className="mb-1 block text-[10.5px] font-bold text-slate-600">
+                  Sale Price (Rs.)
                 </label>
                 <input
-                  id="item-cost"
+                  id="item-price"
                   type="number"
                   inputMode="numeric"
                   min="0"
-                  value={purchaseCost}
-                  onChange={(e) => setPurchaseCost(e.target.value)}
-                  placeholder="For profit calc"
-                  className="tabular-nums h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold focus:border-[#146356] focus:bg-white focus:outline-none"
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value)}
+                  placeholder="0"
+                  className="tabular-nums h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold focus:border-[#146356] focus:outline-none"
                 />
               </div>
-            )}
+              {isOwner && (
+                <div>
+                  <label htmlFor="item-cost" className="mb-1 block text-[10.5px] font-bold text-amber-800">
+                    Cost Price / Kharid (Owner)
+                  </label>
+                  <input
+                    id="item-cost"
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    value={purchaseCost}
+                    onChange={(e) => setPurchaseCost(e.target.value)}
+                    placeholder="0"
+                    className="tabular-nums h-10 w-full rounded-xl border border-amber-200 bg-white px-3 text-sm font-bold focus:border-[#146356] focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* 2 Live Locations Only: Main Shop + Godown (Second Branch = Dispatch History only) */}
+          {/* 6. Stock Card: Plaza (P) + Godown (G) */}
           <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                Live Stock (Main Shop + Godown)
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                Stock (Plaza + Godown)
               </span>
               <span className="text-[10.5px] font-semibold text-slate-500">
                 Low alert ≤
@@ -461,35 +596,41 @@ export function ItemFormModal({
                 />
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="mb-0.5 block text-[10px] font-bold text-slate-500">Main Shop (M)</label>
+                <label htmlFor="item-stock-plaza" className="mb-0.5 block text-[10.5px] font-bold text-emerald-800">
+                  Plaza (P)
+                </label>
                 <input
+                  id="item-stock-plaza"
                   type="number"
                   inputMode="numeric"
                   min="0"
                   value={stockMain}
                   onChange={(e) => setStockMain(e.target.value)}
-                  className="tabular-nums h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold"
+                  className="tabular-nums h-10 w-full rounded-xl border border-emerald-200 bg-white px-3 text-sm font-bold text-emerald-950 focus:border-[#146356] focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-0.5 block text-[10px] font-bold text-slate-500">Godown (G)</label>
+                <label htmlFor="item-stock-godown" className="mb-0.5 block text-[10.5px] font-bold text-sky-800">
+                  Godown (G)
+                </label>
                 <input
+                  id="item-stock-godown"
                   type="number"
                   inputMode="numeric"
                   min="0"
                   value={stockGodown}
                   onChange={(e) => setStockGodown(e.target.value)}
-                  className="tabular-nums h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold"
+                  className="tabular-nums h-10 w-full rounded-xl border border-sky-200 bg-white px-3 text-sm font-bold text-sky-950 focus:border-[#146356] focus:outline-none"
                 />
               </div>
             </div>
           </div>
 
-          {/* Optional Compressed Photo */}
+          {/* 7. Optional Compressed Photo */}
           <div className="flex items-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 p-3">
-            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white ring-1 ring-slate-200">
               {photoPreview ? (
                 <img src={photoPreview} alt="Product thumbnail" className="h-full w-full object-contain" />
               ) : (
@@ -528,23 +669,9 @@ export function ItemFormModal({
                 )}
               </div>
               <div className="mt-1 truncate text-[10px] text-slate-500">
-                {photoInfo || 'Auto-compressed ~250px WebP (20–30 KB, IndexedDB)'}
+                {photoInfo || 'Optional compressed image (~25 KB WebP)'}
               </div>
             </div>
-          </div>
-
-          <div>
-            <label htmlFor="item-warranty" className="mb-1 block text-xs font-semibold text-slate-600">
-              Warranty (optional)
-            </label>
-            <input
-              id="item-warranty"
-              type="text"
-              value={warranty}
-              onChange={(e) => setWarranty(e.target.value)}
-              placeholder="e.g., 1 Year"
-              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs"
-            />
           </div>
         </div>
 
@@ -574,7 +701,7 @@ export function ItemFormModal({
             type="submit"
             className="h-12 flex-[1.5] rounded-2xl bg-[#146356] text-sm font-bold text-white"
           >
-            {item ? 'Save Changes' : 'Add Product'}
+            {item ? 'Save Changes' : 'Save Item'}
           </button>
         </div>
       </form>
