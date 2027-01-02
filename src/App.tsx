@@ -4521,6 +4521,8 @@ export function App() {
           return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${p}`
         }
         const timeStr = fmt12(cleanRecord.arrivalTime)
+        const cleanReason = (cleanRecord.note || '').trim().slice(0, 120)
+        const baseFineNote = timeStr ? `Late Fine (${timeStr})` : 'Late Fine'
         const fineEntry: StaffKhataEntry = {
           id: fineId,
           staffId: cleanRecord.staffId,
@@ -4530,7 +4532,7 @@ export function App() {
           type: 'other_debit',
           amount: safeFine,
           refId: cleanRecord.id,
-          note: timeStr ? `Late Fine (${timeStr})` : 'Late Fine',
+          note: cleanReason ? `${baseFineNote} — ${cleanReason}` : baseFineNote,
           handledBy: cleanRecord.markedBy || userRef.current?.displayName || (isOwnerRole ? 'Owner' : 'Haazri Boy'),
           createdAt: Date.now(),
         }

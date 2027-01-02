@@ -390,6 +390,7 @@ export function StaffAttendanceTab({
     record: AttendanceRecord | null
     time: string
     fine: string
+    note: string
     mode?: 'mark_present' | 'mark_late' | 'edit_arrival'
   } | null>(null)
   const [nightConfirm, setNightConfirm] = useState<{
@@ -771,6 +772,7 @@ export function StaffAttendanceTab({
     status: AttendanceStatus,
     arrivalOverride?: string,
     lateFineOverride?: number,
+    noteOverride?: string,
   ) => {
     const nowTime = arrivalOverride ?? getCurrentPktTimeHHMM()
     if (status === 'half_day') {
@@ -793,6 +795,12 @@ export function StaffAttendanceTab({
         : 0
     const safeFine =
       Number.isFinite(rawFine) && rawFine > 0 ? Math.min(50000, Math.round(rawFine)) : 0
+    const cleanNote =
+      noteOverride !== undefined
+        ? noteOverride.trim().slice(0, 500) || undefined
+        : resolvedStatus === 'late'
+          ? existing?.note || undefined
+          : undefined
     const rec: AttendanceRecord = {
       id: `${staff.id}_${activeDate}`,
       staffId: staff.id,
@@ -804,6 +812,7 @@ export function StaffAttendanceTab({
           ? arrivalOverride ?? existing?.arrivalTime ?? nowTime
           : undefined,
       lateFine: resolvedStatus === 'late' && safeFine > 0 ? safeFine : undefined,
+      note: cleanNote,
       markedBy: actorName || (isOwner ? 'Owner' : 'Haazri Boy'),
       updatedAt: Date.now(),
     }
@@ -831,13 +840,14 @@ export function StaffAttendanceTab({
 
     const execute = () => {
       const nowTime = arrivalOverride ?? getCurrentPktTimeHHMM()
-      // Always ask arrival time when tapping Present or Late (Late also asks optional Fine Rs.)
+      // Always ask arrival time when tapping Present or Late (Late also asks optional Fine Rs. + Note)
       if (arrivalOverride === undefined && (status === 'present' || status === 'late')) {
         setArrivalEditModal({
           staff,
           record: existing || null,
           time: existing?.arrivalTime || nowTime,
           fine: existing?.lateFine && existing.lateFine > 0 ? String(existing.lateFine) : '',
+          note: existing?.note || '',
           mode: status === 'late' ? 'mark_late' : 'mark_present',
         })
         return
@@ -885,6 +895,7 @@ export function StaffAttendanceTab({
         record: rec,
         time: rec.arrivalTime || getCurrentPktTimeHHMM(),
         fine: rec.lateFine && rec.lateFine > 0 ? String(rec.lateFine) : '',
+        note: rec.note || '',
         mode: 'edit_arrival',
       })
     requirePinIfMarked(staff, 'In Time tabdeel karein', open)
@@ -893,7 +904,7 @@ export function StaffAttendanceTab({
   const handleSaveArrivalEdit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!arrivalEditModal) return
-    const { staff, record, time, fine, mode } = arrivalEditModal
+    const { staff, record, time, fine, note, mode } = arrivalEditModal
     const fineLockedForStaff = !isOwner && Boolean(record?.lateFine && record.lateFine > 0)
     const parsedFine = Number(String(fine || '').replace(/,/g, ''))
     const safeFine = fineLockedForStaff
@@ -901,6 +912,7 @@ export function StaffAttendanceTab({
       : Number.isFinite(parsedFine) && parsedFine > 0
         ? Math.min(50000, Math.round(parsedFine))
         : 0
+    const cleanNote = note.trim().slice(0, 500)
     if (mode === 'edit_arrival' && record?.status === 'half_day') {
       const updated: AttendanceRecord = {
         ...record,
@@ -911,9 +923,9 @@ export function StaffAttendanceTab({
       onMarkAttendance(updated)
       onToast(`${staff.name} In time updated (${formatTime12h(time)})`, 'success')
     } else if (mode === 'mark_late') {
-      commitMark(staff, 'late', time, safeFine)
+      commitMark(staff, 'late', time, safeFine, cleanNote)
     } else {
-      commitMark(staff, 'present', time, safeFine)
+      commitMark(staff, 'present', time, safeFine, cleanNote)
     }
     setArrivalEditModal(null)
   }
@@ -1453,6 +1465,11 @@ export function StaffAttendanceTab({
                             -{formatRs(rec.lateFine)}
                           </span>
                         ) : null}
+                        {rec?.note && (
+                          <span className="max-w-[140px] truncate text-[10px] font-semibold text-slate-500">
+                            • {rec.note}
+                          </span>
+                        )}
                       </span>
                     )
                   })}
@@ -1602,6 +1619,11 @@ export function StaffAttendanceTab({
                               <span className="text-[10px] text-slate-400">by {rec.markedBy}</span>
                             )}
                           </div>
+                          {rec?.note && (
+                            <p className="mt-1.5 rounded-lg border border-amber-200/70 bg-amber-50/70 px-2 py-1 text-[11px] font-semibold text-amber-950">
+                              <span className="font-extrabold">Wajah:</span> {rec.note}
+                            </p>
+                          )}
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
                           {rec && onDeleteAttendance && (
@@ -2102,6 +2124,16 @@ export function StaffAttendanceTab({
                                     • Out {formatTime12h(d.att.departureTime)}
                                   </span>
                                 )}
+                                {d.att.status === 'late' && d.att.lateFine && d.att.lateFine > 0 ? (
+                                  <span className="rounded bg-rose-50 px-1 py-0.5 text-[9.5px] font-extrabold text-rose-800">
+                                    Fine {formatRs(d.att.lateFine)}
+                                  </span>
+                                ) : null}
+                                {d.att.note && (
+                                  <span className="truncate text-[10px] font-semibold text-amber-900">
+                                    • {d.att.note}
+                                  </span>
+                                )}
                               </div>
                             ) : (
                               <span className="text-[10px] text-slate-400">—</span>
@@ -2559,6 +2591,26 @@ export function StaffAttendanceTab({
                       })}
                     </div>
                   )}
+                </div>
+              )}
+
+              {willBeLate && (
+                <div>
+                  <label className="mb-1 block text-xs font-extrabold text-slate-700">
+                    Late ki Wajah / Note (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={500}
+                    value={arrivalEditModal.note}
+                    onChange={(e) =>
+                      setArrivalEditModal((prev) =>
+                        prev ? { ...prev, note: e.target.value } : null,
+                      )
+                    }
+                    placeholder="e.g., Traffic, Bike puncture, Ghar ka kaam..."
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-[#146356] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#146356]/20"
+                  />
                 </div>
               )}
 
