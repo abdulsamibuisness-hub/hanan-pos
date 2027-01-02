@@ -986,6 +986,57 @@ service cloud.firestore {
         && isValidTimestampMs(data.createdAt);
     }
 
+    function isValidSupplier(data) {
+      return data.keys().hasAll(['id', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'phone', 'company', 'city', 'address', 'notes',
+          'openingBalance', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 160
+        && isValidOptionalString(data, 'phone', 40)
+        && isValidOptionalString(data, 'company', 80)
+        && isValidOptionalString(data, 'city', 80)
+        && isValidOptionalString(data, 'address', 240)
+        && isValidOptionalString(data, 'notes', 500)
+        && (!('openingBalance' in data) || (data.openingBalance is number && data.openingBalance >= 0 && data.openingBalance <= 1000000000))
+        && isValidTimestampMs(data.createdAt)
+        && isValidTimestampMs(data.updatedAt);
+    }
+
+    function isValidPurchaseGrn(data) {
+      return data.keys().hasAll([
+          'id', 'grnNumber', 'supplierId', 'supplierName', 'location', 'dateKey',
+          'paymentMethod', 'paidAmount', 'totalAmount', 'remainingBalance',
+          'totalQty', 'items', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'grnNumber', 'supplierId', 'supplierName', 'supplierInvoiceNo',
+          'location', 'dateKey', 'paymentMethod', 'transferChannel',
+          'paidAmount', 'totalAmount', 'remainingBalance', 'totalQty',
+          'notes', 'items', 'createdByName', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.grnNumber is string && data.grnNumber.size() > 0 && data.grnNumber.size() <= 40
+        && data.supplierId is string && data.supplierId.size() > 0 && data.supplierId.size() <= 128
+        && data.supplierName is string && data.supplierName.size() > 0 && data.supplierName.size() <= 160
+        && isValidOptionalString(data, 'supplierInvoiceNo', 80)
+        && data.location in ['main', 'godown']
+        && isValidDateKey(data.dateKey)
+        && data.paymentMethod in ['Cash', 'Udhaar', 'Transfer']
+        && (!('transferChannel' in data) || isValidAccountChannel(data.transferChannel))
+        && data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= 1000000000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000000
+        && data.remainingBalance is number && data.remainingBalance >= 0 && data.remainingBalance <= 1000000000
+        && data.totalQty is number && data.totalQty >= 0 && data.totalQty <= 1000000
+        && isValidOptionalString(data, 'notes', 500)
+        && data.items is list && data.items.size() <= 200
+        && isValidOptionalString(data, 'createdByName', 120)
+        && isValidTimestampMs(data.createdAt)
+        && isValidTimestampMs(data.updatedAt)
+        && isValidOptionalNullableTimestampMs(data, 'deletedAt');
+    }
+
     match /users/{userId} {
       allow get, list: if isShopMember();
       allow create: if isShopMember()
@@ -1510,6 +1561,29 @@ service cloud.firestore {
         && isValidChaiSlip(request.resource.data, slipId)
         && areImmutableFieldsUnchanged(['id', 'createdAt']);
       allow delete: if isAdmin() || staffHasPermission('canPrintChaiSlip');
+    }
+
+    // --- Hanan POS v5.14.0: Owner-Only Purchase & Supplier Ledger ---
+    match /suppliers/{supplierId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.id == supplierId
+        && isValidSupplier(request.resource.data);
+      allow update: if isAdmin()
+        && isValidSupplier(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /purchase_grns/{grnId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.id == grnId
+        && isValidPurchaseGrn(request.resource.data);
+      allow update: if isAdmin()
+        && isValidPurchaseGrn(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if isAdmin();
     }
 
     match /{document=**} {

@@ -107,6 +107,13 @@ export function Sidebar({
         { id: 'receipts', label: 'Receipts', icon: ReceiptText, badge: badges.pendingApprovals, badgeTone: 'bg-amber-600 text-white' },
         { id: 'items', label: 'Items & Inventory (F3)', icon: Package },
         {
+          id: 'purchases',
+          label: 'Purchase & GRN',
+          sub: 'Suppliers, Invoices & Zebra Barcodes',
+          icon: Truck,
+          visible: isOwner,
+        },
+        {
           id: 'scrap',
           label: 'Scrap / Purane Bartan',
           sub: '9 Types, Kaat & Dealer Sales',

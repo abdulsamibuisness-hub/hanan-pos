@@ -17,6 +17,7 @@ export type TabId =
   | 'customer_khata'
   | 'scrap'
   | 'maal_trips'
+  | 'purchases'
   | 'activity_log'
   | 'trash'
 
@@ -780,5 +781,54 @@ export interface MaalTrip {
   closedByOwnerId?: string
   closedAt?: number
   createdAt: number
+  deletedAt?: number | null
+}
+
+export interface Supplier {
+  id: string
+  name: string
+  phone?: string
+  company?: string
+  city?: string
+  address?: string
+  notes?: string
+  openingBalance?: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface PurchaseGrnItem {
+  id: string
+  itemId?: string
+  barcode: string
+  sku?: string
+  name: string
+  category?: string
+  company?: string
+  qty: number
+  costPrice: number
+  salePrice: number
+  lineTotal: number
+}
+
+export interface PurchaseGrn {
+  id: string
+  grnNumber: string
+  supplierId: string
+  supplierName: string
+  supplierInvoiceNo?: string
+  location: 'main' | 'godown'
+  dateKey: string
+  paymentMethod: 'Cash' | 'Udhaar' | 'Transfer'
+  transferChannel?: AccountChannel
+  paidAmount: number
+  totalAmount: number
+  remainingBalance: number
+  totalQty: number
+  notes?: string
+  items: PurchaseGrnItem[]
+  createdByName?: string
+  createdAt: number
+  updatedAt: number
   deletedAt?: number | null
 }

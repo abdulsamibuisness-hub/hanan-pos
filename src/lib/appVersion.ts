@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.13.2'
+export const APP_VERSION = '5.14.0'
 
 export const UPDATE_EVENT_NAME = 'hanan:update-available'
 

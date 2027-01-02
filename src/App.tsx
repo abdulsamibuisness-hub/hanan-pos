@@ -66,6 +66,9 @@ import {
   saveCloudCommitteeEntry,
   saveCloudDayLock,
   saveCloudMaalTrip,
+  saveCloudSupplier,
+  deleteCloudSupplier,
+  saveCloudPurchaseGrn,
   saveAttendanceConfig,
   saveCloudOwnersConfig,
   saveStaffInvite,
@@ -193,6 +196,7 @@ import { GallaTab } from './tabs/GallaTab'
 import { ItemsTab } from './tabs/ItemsTab'
 import { MaalTripsTab } from './tabs/MaalTripsTab'
 import { OutsideKhataTab } from './tabs/OutsideKhataTab'
+import { PurchasesTab } from './tabs/PurchasesTab'
 import { ReceiptsTab } from './tabs/ReceiptsTab'
 import { RegisterTab, type StaffHistoryDay } from './tabs/RegisterTab'
 import { ScrapTab } from './tabs/ScrapTab'
@@ -234,6 +238,7 @@ import type {
   PrinterStatus,
   PrintJob,
   ProductCategory,
+  PurchaseGrn,
   Receipt,
   ReceiptStatus,
   ScrapCategory,
@@ -248,6 +253,7 @@ import type {
   StockLocationId,
   StockMovement,
   StockTransfer,
+  Supplier,
   TabId,
 } from './types'
 
@@ -304,6 +310,22 @@ export function App() {
   const [scrapIntakes, setScrapIntakes] = useState<ScrapIntakeRecord[]>([])
   const [scrapSales, setScrapSales] = useState<ScrapDealerSale[]>([])
   const [maalTrips, setMaalTrips] = useState<MaalTrip[]>([])
+  const [suppliers, setSuppliers] = useState<Supplier[]>(() => {
+    try {
+      const raw = localStorage.getItem('hanan_suppliers_v1')
+      return raw ? (JSON.parse(raw) as Supplier[]) : []
+    } catch {
+      return []
+    }
+  })
+  const [purchaseGrns, setPurchaseGrns] = useState<PurchaseGrn[]>(() => {
+    try {
+      const raw = localStorage.getItem('hanan_purchase_grns_v1')
+      return raw ? (JSON.parse(raw) as PurchaseGrn[]) : []
+    } catch {
+      return []
+    }
+  })
   const [closeDayOpen, setCloseDayOpen] = useState(false)
   const [goLiveResetOpen, setGoLiveResetOpen] = useState(false)
   const [scrapLinkTripId, setScrapLinkTripId] = useState<string | null>(null)
@@ -1148,6 +1170,34 @@ export function App() {
       )
       modUnsubs.push(
         onSnapshot(
+          collection(db, 'suppliers'),
+          (snap) => {
+            if (!snap.metadata.fromCache || snap.docs.length > 0) {
+              const list = snap.docs
+                .map((d) => d.data() as Supplier)
+                .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+              setSuppliers(list)
+            }
+          },
+          (err) => console.warn('suppliers listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
+          collection(db, 'purchase_grns'),
+          (snap) => {
+            if (!snap.metadata.fromCache || snap.docs.length > 0) {
+              const list = snap.docs
+                .map((d) => d.data() as PurchaseGrn)
+                .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              setPurchaseGrns(list)
+            }
+          },
+          (err) => console.warn('purchase_grns listener error:', err),
+        ),
+      )
+      modUnsubs.push(
+        onSnapshot(
           doc(db, 'config', 'owners_pins'),
           (snap) => {
             const data = snap.data() as { owners?: OwnerAccount[] } | undefined
@@ -1176,6 +1226,8 @@ export function App() {
       setCommitteeEntries([])
       setDayLocks([])
       setMaalTrips([])
+      setSuppliers([])
+      setPurchaseGrns([])
       setActivityLogs([])
     }
     // Scrap category names & saved intake rates readable by active billing members for Bill Exchange
@@ -1763,6 +1815,22 @@ export function App() {
   useEffect(() => { if (hydrated) void saveScrapIntakes(scrapIntakes) }, [scrapIntakes, hydrated])
   useEffect(() => { if (hydrated) void saveScrapSales(scrapSales) }, [scrapSales, hydrated])
   useEffect(() => { if (hydrated) void saveMaalTrips(maalTrips) }, [maalTrips, hydrated])
+  useEffect(() => {
+    if (!hydrated) return
+    try {
+      localStorage.setItem('hanan_suppliers_v1', JSON.stringify(suppliers))
+    } catch {
+      // ignore storage errors
+    }
+  }, [suppliers, hydrated])
+  useEffect(() => {
+    if (!hydrated) return
+    try {
+      localStorage.setItem('hanan_purchase_grns_v1', JSON.stringify(purchaseGrns))
+    } catch {
+      // ignore storage errors
+    }
+  }, [purchaseGrns, hydrated])
 
   // Append-only Owner Activity Log helper
   const logActivity = useCallback(
@@ -5651,6 +5719,230 @@ export function App() {
     [handleAddAccountEntry, handleAddDarazEntry, logActivity, showToast],
   )
 
+  // --- Suppliers & Candela-Style Purchase GRN Handlers (Owner-only) ---
+  const nextGrnNumber = useMemo(() => {
+    let maxSeq = 0
+    for (const g of purchaseGrns) {
+      const m = String(g.grnNumber || '').match(/(\d+)$/)
+      if (m) {
+        const num = Number(m[1])
+        if (Number.isFinite(num) && num > maxSeq) maxSeq = num
+      }
+    }
+    return `GRN-${String(maxSeq + 1).padStart(3, '0')}`
+  }, [purchaseGrns])
+
+  const handleSaveSupplier = useCallback(
+    (sup: Supplier) => {
+      if (roleRef.current !== 'owner') return
+      setSuppliers((prev) => {
+        const exists = prev.some((s) => s.id === sup.id)
+        const next = exists ? prev.map((s) => (s.id === sup.id ? sup : s)) : [sup, ...prev]
+        return next.sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+      })
+      if (userRef.current) {
+        void saveCloudSupplier(sup).catch((err) => {
+          console.warn('Supplier cloud sync error:', err)
+          showToast('Supplier cloud sync error.', 'error')
+        })
+      }
+      showToast(`Saved supplier "${sup.name}"`, 'success')
+    },
+    [showToast],
+  )
+
+  const handleDeleteSupplier = useCallback(
+    (supplierId: string) => {
+      if (roleRef.current !== 'owner') return
+      setSuppliers((prev) => prev.filter((s) => s.id !== supplierId))
+      if (userRef.current) {
+        void deleteCloudSupplier(supplierId).catch((err) => {
+          console.warn('Supplier delete error:', err)
+        })
+      }
+      showToast('Supplier removed.', 'info')
+    },
+    [showToast],
+  )
+
+  const handleSaveGrn = useCallback(
+    (grn: PurchaseGrn, isEdit: boolean, oldGrn?: PurchaseGrn) => {
+      if (roleRef.current !== 'owner') return
+      const now = Date.now()
+      setPurchaseGrns((prev) => {
+        const exists = prev.some((g) => g.id === grn.id)
+        return exists
+          ? prev.map((g) => (g.id === grn.id ? grn : g))
+          : [grn, ...prev]
+      })
+
+      // Compute exact per-item per-location stock deltas (reversing old GRN cleanly on edit!)
+      const deltaMap = new Map<string, { main: number; godown: number }>()
+      const ensureDelta = (id: string) => {
+        let entry = deltaMap.get(id)
+        if (!entry) {
+          entry = { main: 0, godown: 0 }
+          deltaMap.set(id, entry)
+        }
+        return entry
+      }
+      if (isEdit && oldGrn) {
+        for (const it of oldGrn.items) {
+          if (!it.itemId) continue
+          ensureDelta(it.itemId)[oldGrn.location] -= Math.max(0, Math.round(it.qty || 0))
+        }
+      }
+      const priceCostMap = new Map<string, { costPrice: number; salePrice: number }>()
+      for (const it of grn.items) {
+        if (!it.itemId) continue
+        ensureDelta(it.itemId)[grn.location] += Math.max(0, Math.round(it.qty || 0))
+        priceCostMap.set(it.itemId, { costPrice: it.costPrice, salePrice: it.salePrice })
+      }
+
+      if (deltaMap.size > 0 || priceCostMap.size > 0) {
+        const newMovements: StockMovement[] = []
+        const updatedItems: CatalogItem[] = []
+        const nextCatalog = catalogRef.current.map((catItem) => {
+          const d = deltaMap.get(catItem.id)
+          const pc = priceCostMap.get(catItem.id)
+          if (!d && !pc) return catItem
+          const prevStock = catItem.stockByLocation || { main: 0, godown: 0, branch2: 0 }
+          const nextMain = Math.max(0, (prevStock.main || 0) + (d?.main || 0))
+          const nextGodown = Math.max(0, (prevStock.godown || 0) + (d?.godown || 0))
+          const updated: CatalogItem = {
+            ...catItem,
+            purchaseCost: pc && pc.costPrice > 0 ? pc.costPrice : catItem.purchaseCost,
+            price: pc && pc.salePrice > 0 ? pc.salePrice : catItem.price,
+            stockByLocation: {
+              ...prevStock,
+              main: nextMain,
+              godown: nextGodown,
+            },
+            updatedAt: now,
+          }
+          if (d?.main) {
+            newMovements.push({
+              id: generateId('mov'),
+              itemId: catItem.id,
+              itemName: catItem.name,
+              location: 'main',
+              delta: d.main,
+              reason: 'adjust',
+              refId: grn.grnNumber,
+              note: isEdit ? 'Purchase GRN Edit' : 'Purchase GRN',
+              actorName: grn.createdByName || 'Owner',
+              createdAt: now,
+            })
+          }
+          if (d?.godown) {
+            newMovements.push({
+              id: generateId('mov'),
+              itemId: catItem.id,
+              itemName: catItem.name,
+              location: 'godown',
+              delta: d.godown,
+              reason: 'adjust',
+              refId: grn.grnNumber,
+              note: isEdit ? 'Purchase GRN Edit' : 'Purchase GRN',
+              actorName: grn.createdByName || 'Owner',
+              createdAt: now,
+            })
+          }
+          updatedItems.push(updated)
+          return updated
+        })
+        catalogRef.current = nextCatalog
+        setCatalog(nextCatalog)
+        if (newMovements.length > 0) {
+          setStockMovements((prev) => [...newMovements, ...prev].slice(0, 500))
+        }
+        if (userRef.current) {
+          const uid = userRef.current.uid
+          for (const it of updatedItems) {
+            void upsertCloudItem(it, uid, true).catch((err) =>
+              console.warn('GRN stock sync err:', it.id, err),
+            )
+          }
+        }
+      }
+
+      if (userRef.current) {
+        void saveCloudPurchaseGrn(grn).catch((err) => {
+          console.warn('GRN cloud sync error:', err)
+          showToast('GRN cloud sync error — retry when online.', 'error')
+        })
+      }
+      logActivity(
+        isEdit ? 'GRN Edited' : 'GRN Created',
+        `${grn.grnNumber} (${grn.supplierName}) — ${grn.totalQty} pcs • Rs.${grn.totalAmount} → ${grn.location === 'main' ? 'Plaza' : 'Godown'}`,
+        grn.createdByName || 'Owner',
+        grn.id,
+      )
+      showToast(
+        isEdit
+          ? `Updated ${grn.grnNumber} (stock adjusted!)`
+          : `Saved ${grn.grnNumber} (+${grn.totalQty} pcs → ${grn.location === 'main' ? 'Plaza' : 'Godown'})`,
+        'success',
+      )
+    },
+    [logActivity, showToast],
+  )
+
+  const handleDeleteGrn = useCallback(
+    (grn: PurchaseGrn) => {
+      if (roleRef.current !== 'owner') return
+      const now = Date.now()
+      const deleted: PurchaseGrn = { ...grn, deletedAt: now, updatedAt: now }
+      setPurchaseGrns((prev) => prev.map((g) => (g.id === grn.id ? deleted : g)))
+
+      // Reverse stock added by this GRN
+      const revMap = new Map<string, number>()
+      for (const it of grn.items) {
+        if (!it.itemId) continue
+        revMap.set(it.itemId, (revMap.get(it.itemId) || 0) + Math.max(0, Math.round(it.qty || 0)))
+      }
+      if (revMap.size > 0) {
+        const updatedItems: CatalogItem[] = []
+        const nextCatalog = catalogRef.current.map((catItem) => {
+          const revQty = revMap.get(catItem.id)
+          if (!revQty) return catItem
+          const prevStock = catItem.stockByLocation || { main: 0, godown: 0, branch2: 0 }
+          const updated: CatalogItem = {
+            ...catItem,
+            stockByLocation: {
+              ...prevStock,
+              [grn.location]: Math.max(0, (prevStock[grn.location] || 0) - revQty),
+            },
+            updatedAt: now,
+          }
+          updatedItems.push(updated)
+          return updated
+        })
+        catalogRef.current = nextCatalog
+        setCatalog(nextCatalog)
+        if (userRef.current) {
+          const uid = userRef.current.uid
+          for (const it of updatedItems) {
+            void upsertCloudItem(it, uid, true).catch(() => {})
+          }
+        }
+      }
+      if (userRef.current) {
+        void saveCloudPurchaseGrn(deleted).catch((err) => {
+          console.warn('GRN delete sync err:', err)
+        })
+      }
+      logActivity(
+        'GRN Deleted',
+        `Deleted ${grn.grnNumber} (${grn.supplierName}) — reversed ${grn.totalQty} pcs from ${grn.location === 'main' ? 'Plaza' : 'Godown'}`,
+        userRef.current?.displayName || 'Owner',
+        grn.id,
+      )
+      showToast(`Deleted ${grn.grnNumber} & reversed stock.`, 'info')
+    },
+    [logActivity, showToast],
+  )
+
   const handleSendNightlyWhatsApp = useCallback(() => {
     const todayKey = getPktDateKey(Date.now())
     const closed = gallaRecords.find((r) => r.dateKey === todayKey)
@@ -6772,6 +7064,27 @@ export function App() {
             onRenameSubCategory={isOwnerCloud || canEditSettings ? handleRenameSubCategory : undefined}
             onDeleteSubCategory={isOwnerCloud || canEditSettings ? handleDeleteSubCategory : undefined}
             onAddCompany={isOwnerCloud || canEditSettings ? handleAddCompany : undefined}
+          />
+        ) : activeTab === 'purchases' && isOwnerCloud ? (
+          <PurchasesTab
+            suppliers={suppliers}
+            grns={purchaseGrns}
+            catalog={catalog}
+            categoryDefs={categoryDefs}
+            companies={companyDefs}
+            shopShortName={settings.shortName || 'Hanan Crockery Centre'}
+            nextGrnNumber={nextGrnNumber}
+            actorName={user.displayName || 'Owner'}
+            allowCloudPhoto={isCloudMember}
+            onSaveSupplier={handleSaveSupplier}
+            onDeleteSupplier={handleDeleteSupplier}
+            onSaveGrn={handleSaveGrn}
+            onDeleteGrn={handleDeleteGrn}
+            onSaveCatalogItem={handleSaveCatalogItem}
+            onQuickAddCategory={handleAddCategory}
+            onQuickAddSubCategory={handleAddSubCategory}
+            onQuickAddCompany={handleAddCompany}
+            onToast={showToast}
           />
         ) : activeTab === 'receipts' ? (
           <ReceiptsTab

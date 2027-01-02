@@ -1548,3 +1548,120 @@ export async function syncLocalItemsAndConfigToCloud(
   }
   return localItems.length
 }
+
+// --- Suppliers & Purchase GRNs (Owner-only collections) ---
+export async function saveCloudSupplier(supplier: {
+  id: string
+  name: string
+  phone?: string
+  company?: string
+  city?: string
+  address?: string
+  notes?: string
+  openingBalance?: number
+  createdAt: number
+  updatedAt: number
+}): Promise<void> {
+  const payload = cleanUndefined({
+    id: supplier.id,
+    name: supplier.name.trim().slice(0, 160),
+    phone: supplier.phone?.trim() ? supplier.phone.trim().slice(0, 40) : undefined,
+    company: supplier.company?.trim() ? supplier.company.trim().slice(0, 80) : undefined,
+    city: supplier.city?.trim() ? supplier.city.trim().slice(0, 80) : undefined,
+    address: supplier.address?.trim() ? supplier.address.trim().slice(0, 240) : undefined,
+    notes: supplier.notes?.trim() ? supplier.notes.trim().slice(0, 500) : undefined,
+    openingBalance:
+      typeof supplier.openingBalance === 'number' && Number.isFinite(supplier.openingBalance)
+        ? Math.min(1000000000, Math.max(0, Math.round(supplier.openingBalance)))
+        : undefined,
+    createdAt: Math.round(supplier.createdAt || Date.now()),
+    updatedAt: Math.round(supplier.updatedAt || Date.now()),
+  })
+  await setDoc(doc(db, 'suppliers', supplier.id), payload)
+}
+
+export async function deleteCloudSupplier(supplierId: string): Promise<void> {
+  await deleteDoc(doc(db, 'suppliers', supplierId))
+}
+
+export async function saveCloudPurchaseGrn(grn: {
+  id: string
+  grnNumber: string
+  supplierId: string
+  supplierName: string
+  supplierInvoiceNo?: string
+  location: 'main' | 'godown'
+  dateKey: string
+  paymentMethod: 'Cash' | 'Udhaar' | 'Transfer'
+  transferChannel?: 'bank' | 'jazzcash' | 'easypaisa'
+  paidAmount: number
+  totalAmount: number
+  remainingBalance: number
+  totalQty: number
+  notes?: string
+  items: {
+    id: string
+    itemId?: string
+    barcode: string
+    sku?: string
+    name: string
+    category?: string
+    company?: string
+    qty: number
+    costPrice: number
+    salePrice: number
+    lineTotal: number
+  }[]
+  createdByName?: string
+  createdAt: number
+  updatedAt: number
+  deletedAt?: number | null
+}): Promise<void> {
+  const payload = cleanUndefined({
+    id: grn.id,
+    grnNumber: grn.grnNumber.trim().slice(0, 40),
+    supplierId: grn.supplierId.slice(0, 128),
+    supplierName: grn.supplierName.trim().slice(0, 160),
+    supplierInvoiceNo: grn.supplierInvoiceNo?.trim()
+      ? grn.supplierInvoiceNo.trim().slice(0, 80)
+      : undefined,
+    location: grn.location === 'godown' ? 'godown' : 'main',
+    dateKey: grn.dateKey,
+    paymentMethod:
+      grn.paymentMethod === 'Cash' || grn.paymentMethod === 'Transfer'
+        ? grn.paymentMethod
+        : 'Udhaar',
+    transferChannel:
+      grn.paymentMethod === 'Transfer' && grn.transferChannel ? grn.transferChannel : undefined,
+    paidAmount: Math.min(1000000000, Math.max(0, Math.round(grn.paidAmount || 0))),
+    totalAmount: Math.min(1000000000, Math.max(0, Math.round(grn.totalAmount || 0))),
+    remainingBalance: Math.min(1000000000, Math.max(0, Math.round(grn.remainingBalance || 0))),
+    totalQty: Math.min(1000000, Math.max(0, Math.round(grn.totalQty || 0))),
+    notes: grn.notes?.trim() ? grn.notes.trim().slice(0, 500) : undefined,
+    items: grn.items.slice(0, 200).map((it) =>
+      cleanUndefined({
+        id: it.id,
+        itemId: it.itemId,
+        barcode: (it.barcode || it.sku || '0000').slice(0, 80),
+        sku: it.sku ? it.sku.slice(0, 64) : undefined,
+        name: (it.name || 'Item').slice(0, 200),
+        category: it.category ? it.category.slice(0, 80) : undefined,
+        company: it.company ? it.company.slice(0, 80) : undefined,
+        qty: Math.max(1, Math.round(it.qty || 1)),
+        costPrice: Math.max(0, Math.round(it.costPrice || 0)),
+        salePrice: Math.max(0, Math.round(it.salePrice || 0)),
+        lineTotal: Math.max(0, Math.round(it.lineTotal || 0)),
+      }),
+    ),
+    createdByName: grn.createdByName ? grn.createdByName.slice(0, 120) : undefined,
+    createdAt: Math.round(grn.createdAt || Date.now()),
+    updatedAt: Math.round(grn.updatedAt || Date.now()),
+    deletedAt: grn.deletedAt !== undefined ? grn.deletedAt : undefined,
+  })
+  await setDoc(doc(db, 'purchase_grns', grn.id), payload)
+}
+
+export async function deleteCloudPurchaseGrn(grnId: string): Promise<void> {
+  await deleteDoc(doc(db, 'purchase_grns', grnId))
+}
+
