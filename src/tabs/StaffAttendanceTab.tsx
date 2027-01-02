@@ -1,9 +1,6 @@
 import {
   AlertTriangle,
   Archive,
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
   BookOpen,
   Calendar,
   Check,
@@ -367,7 +364,17 @@ export function StaffAttendanceTab({
   const [selectedDate, setSelectedDate] = useState(todayKey)
   const [dailyFilter, setDailyFilter] = useState<'all' | AttendanceStatus | 'unmarked'>('all')
   const [addOpen, setAddOpen] = useState(false)
-  const [arrangeMode, setArrangeMode] = useState(false)
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [dragOrder, setDragOrder] = useState<string[] | null>(null)
+  const [dragOrigin, setDragOrigin] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  const holdTimerRef = useRef<number | null>(null)
+  const holdStartRef = useRef<{ staffId: string; x: number; y: number } | null>(null)
+  const draggingIdRef = useRef<string | null>(null)
+  const dragOrderRef = useRef<string[] | null>(null)
+  const dragPointerOriginRef = useRef<{ x: number; y: number } | null>(null)
+  const lastSwapTimeRef = useRef(0)
   const [removeTarget, setRemoveTarget] = useState<StaffMember | null>(null)
   const [leftConfirmStaff, setLeftConfirmStaff] = useState<StaffMember | null>(null)
   const [leftConfirmChecked, setLeftConfirmChecked] = useState(false)
@@ -443,15 +450,16 @@ export function StaffAttendanceTab({
     })
   }, [roster, attendanceConfig?.staffOrder])
 
-  const handleMoveStaff = (staffId: string, delta: -1 | 1) => {
+  const canDragReorder =
+    isOwner && Boolean(onSaveAttendanceConfig) && dailyFilter === 'all' && activeStaff.length > 1
+
+  const saveStaffOrderRef = useRef<(nextIds: string[]) => void>(() => {})
+  saveStaffOrderRef.current = (nextIds: string[]) => {
     if (!isOwner || !onSaveAttendanceConfig) return
-    const ids = activeStaff.map((s) => s.id)
-    const idx = ids.indexOf(staffId)
-    const targetIdx = idx + delta
-    if (idx < 0 || targetIdx < 0 || targetIdx >= ids.length) return
-    const nextIds = [...ids]
-    const [moved] = nextIds.splice(idx, 1)
-    nextIds.splice(targetIdx, 0, moved)
+    const prevIds = activeStaff.map((s) => s.id)
+    const changed =
+      nextIds.length === prevIds.length && nextIds.some((id, idx) => id !== prevIds[idx])
+    if (!changed) return
     void Promise.resolve(
       onSaveAttendanceConfig({
         lateAfterTime: lateAfterTime || '10:30',
@@ -461,9 +469,135 @@ export function StaffAttendanceTab({
         staffOrder: nextIds,
         updatedAt: Date.now(),
       }),
-    ).catch((err) => {
-      onToast(`Order save error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
-    })
+    )
+      .then(() => {
+        onToast('Staff order save ho gaya!', 'success')
+      })
+      .catch((err) => {
+        onToast(`Order save error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+      })
+  }
+
+  const activeStaffIdsRef = useRef<string[]>([])
+  activeStaffIdsRef.current = activeStaff.map((s) => s.id)
+
+  useEffect(() => {
+    const clearHold = () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current)
+        holdTimerRef.current = null
+      }
+      holdStartRef.current = null
+    }
+
+    const handlePointerMove = (e: PointerEvent) => {
+      // Cancel long-press if user starts scrolling before hold completes
+      if (!draggingIdRef.current) {
+        const start = holdStartRef.current
+        if (!start) return
+        const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y)
+        if (dist > 10) clearHold()
+        return
+      }
+      const origin = dragPointerOriginRef.current
+      if (origin) {
+        setDragOffset({ x: e.clientX - origin.x, y: e.clientY - origin.y })
+      }
+      // Gentle auto-scroll near top / bottom viewport edges
+      if (e.clientY < 84) window.scrollBy(0, -10)
+      else if (e.clientY > window.innerHeight - 92) window.scrollBy(0, 10)
+
+      const now = Date.now()
+      if (now - lastSwapTimeRef.current < 85) return
+      const curId = draggingIdRef.current
+      const curOrder = dragOrderRef.current
+      if (!curId || !curOrder) return
+
+      let targetId: string | null = null
+      for (const [id, el] of cardRefs.current.entries()) {
+        if (id === curId) continue
+        const r = el.getBoundingClientRect()
+        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+          targetId = id
+          break
+        }
+      }
+      if (!targetId) return
+      const fromIdx = curOrder.indexOf(curId)
+      const toIdx = curOrder.indexOf(targetId)
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return
+      const next = [...curOrder]
+      const [moved] = next.splice(fromIdx, 1)
+      next.splice(toIdx, 0, moved)
+      dragOrderRef.current = next
+      lastSwapTimeRef.current = now
+      setDragOrder(next)
+    }
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (draggingIdRef.current) {
+        e.preventDefault()
+      }
+    }
+
+    const finishDrag = () => {
+      clearHold()
+      if (!draggingIdRef.current) return
+      const finalOrder = dragOrderRef.current
+      draggingIdRef.current = null
+      dragOrderRef.current = null
+      dragPointerOriginRef.current = null
+      setDraggingId(null)
+      setDragOrder(null)
+      setDragOrigin(null)
+      setDragOffset({ x: 0, y: 0 })
+      if (finalOrder && finalOrder.length > 0) {
+        saveStaffOrderRef.current(finalOrder)
+      }
+    }
+
+    window.addEventListener('pointermove', handlePointerMove)
+    window.addEventListener('pointerup', finishDrag)
+    window.addEventListener('pointercancel', finishDrag)
+    window.addEventListener('touchmove', handleTouchMove, { passive: false })
+    return () => {
+      clearHold()
+      window.removeEventListener('pointermove', handlePointerMove)
+      window.removeEventListener('pointerup', finishDrag)
+      window.removeEventListener('pointercancel', finishDrag)
+      window.removeEventListener('touchmove', handleTouchMove)
+    }
+  }, [])
+
+  const handleCardPointerDown = (staffId: string, e: React.PointerEvent<HTMLDivElement>) => {
+    if (!canDragReorder) return
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    const target = e.target as HTMLElement | null
+    if (target?.closest('button, input, select, textarea, a')) return
+
+    const startX = e.clientX
+    const startY = e.clientY
+    holdStartRef.current = { staffId, x: startX, y: startY }
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current)
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null
+      const el = cardRefs.current.get(staffId)
+      if (!el) return
+      const rect = el.getBoundingClientRect()
+      const initialOrder = activeStaffIdsRef.current
+      draggingIdRef.current = staffId
+      dragOrderRef.current = initialOrder
+      dragPointerOriginRef.current = { x: startX, y: startY }
+      setDraggingId(staffId)
+      setDragOrder(initialOrder)
+      setDragOrigin({ x: rect.left, y: rect.top, w: rect.width, h: rect.height })
+      setDragOffset({ x: 0, y: 0 })
+      try {
+        navigator.vibrate?.(30)
+      } catch {
+        // vibration unsupported
+      }
+    }, 360)
   }
   const leftStaff = useMemo(() => roster.filter((s) => s.active === false), [roster])
   const [showLeftInReport, setShowLeftInReport] = useState(false)
@@ -479,7 +613,19 @@ export function StaffAttendanceTab({
   }, [records])
 
   const filteredActiveStaff = useMemo(() => {
-    if (dailyFilter === 'all') return activeStaff
+    if (dailyFilter === 'all') {
+      if (!dragOrder || dragOrder.length === 0) return activeStaff
+      const byId = new Map(activeStaff.map((s) => [s.id, s]))
+      const ordered: StaffMember[] = []
+      for (const id of dragOrder) {
+        const m = byId.get(id)
+        if (m) ordered.push(m)
+      }
+      for (const s of activeStaff) {
+        if (!dragOrder.includes(s.id)) ordered.push(s)
+      }
+      return ordered
+    }
     return activeStaff.filter((s) => {
       const rec = recordMap.get(`${s.id}_${activeDate}`)
       if (dailyFilter === 'unmarked') return !rec
@@ -488,7 +634,7 @@ export function StaffAttendanceTab({
       }
       return rec?.status === dailyFilter
     })
-  }, [activeStaff, dailyFilter, recordMap, activeDate])
+  }, [activeStaff, dailyFilter, dragOrder, recordMap, activeDate])
 
   const absentStreakByStaff = useMemo(() => {
     const out = new Map<string, number>()
@@ -1019,26 +1165,6 @@ export function StaffAttendanceTab({
                 Rs. Kharcha
               </button>
             )}
-            {isOwner && onSaveAttendanceConfig && view === 'daily' && activeStaff.length > 1 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setArrangeMode((prev) => {
-                    const next = !prev
-                    if (next) setDailyFilter('all')
-                    return next
-                  })
-                }}
-                className={`flex h-10 items-center gap-1.5 rounded-2xl px-3.5 text-xs font-extrabold shadow-sm active:scale-95 ${
-                  arrangeMode
-                    ? 'bg-emerald-300 text-slate-900 hover:bg-emerald-200'
-                    : 'bg-white/15 text-white ring-1 ring-white/30 hover:bg-white/25'
-                }`}
-              >
-                <ArrowUpDown className="h-3.5 w-3.5" />
-                {arrangeMode ? 'Done' : 'Arrange'}
-              </button>
-            )}
             <button
               type="button"
               onClick={() => setAddOpen(true)}
@@ -1153,7 +1279,7 @@ export function StaffAttendanceTab({
                     id: 'present',
                     label: 'Present',
                     count: dailySummary.arrived,
-                    sub: dailySummary.l > 0 ? `${dailySummary.l} late bhi` : undefined,
+                    sub: undefined,
                     cls: 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100',
                     activeCls: 'ring-2 ring-emerald-600 ring-offset-1 border-emerald-500 bg-emerald-100',
                   },
@@ -1199,10 +1325,9 @@ export function StaffAttendanceTab({
                   <button
                     key={card.id}
                     type="button"
-                    onClick={() => {
-                      setArrangeMode(false)
+                    onClick={() =>
                       setDailyFilter((prev) => (prev === card.id ? 'all' : card.id))
-                    }}
+                    }
                     className={`rounded-xl border p-2 text-center transition active:scale-95 ${card.cls} ${
                       active ? card.activeCls : ''
                     }`}
@@ -1336,17 +1461,12 @@ export function StaffAttendanceTab({
             )}
           </div>
 
-          {arrangeMode && isOwner && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-950">
-              <span>↑ / ↓ dabaa kar staff ko upar neeche arrange karein — auto save hota hai.</span>
-              <button
-                type="button"
-                onClick={() => setArrangeMode(false)}
-                className="h-8 rounded-xl bg-[#146356] px-3 text-[11px] font-extrabold text-white"
-              >
-                Done
-              </button>
-            </div>
+          {canDragReorder && (
+            <p className="px-1 text-[10.5px] font-semibold text-slate-400">
+              {draggingId
+                ? 'Upar ya neeche drag karein aur chhor dein...'
+                : 'Tip: Kisi bhi staff card ko zor se daba kar (hold) upar neeche arrange karein.'}
+            </p>
           )}
 
           {/* Gentle Absent Streak Banner (Owner only) */}
@@ -1399,157 +1519,193 @@ export function StaffAttendanceTab({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              {filteredActiveStaff.map((s, rowIdx) => {
-                const rec = recordMap.get(`${s.id}_${activeDate}`)
-                const badge = rec ? STATUS_BADGE[rec.status] : null
-                const locked = Boolean(rec) && pinEnabled
-                return (
-                  <div
-                    key={s.id}
-                    className={`rounded-2xl border bg-white p-3.5 shadow-2xs transition ${
-                      arrangeMode
-                        ? 'border-emerald-300 ring-1 ring-emerald-100'
-                        : rec
-                          ? 'border-emerald-200/90'
-                          : 'border-slate-200'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E2EFEA] text-xs font-black text-[#146356]">
-                            {arrangeMode ? rowIdx + 1 : s.name.slice(0, 1).toUpperCase()}
-                          </span>
-                          <span className="text-sm font-extrabold text-slate-900">{s.name}</span>
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                            {s.role}
-                          </span>
-                          {isOwner && s.monthlySalary && s.monthlySalary > 0 ? (
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-[#146356] ring-1 ring-emerald-200">
-                              {formatRs(Math.round(s.monthlySalary / 30))}/din
+            <>
+              <div
+                className={`grid grid-cols-1 gap-2.5 md:grid-cols-2 ${draggingId ? 'select-none' : ''}`}
+              >
+                {filteredActiveStaff.map((s) => {
+                  const rec = recordMap.get(`${s.id}_${activeDate}`)
+                  const badge = rec ? STATUS_BADGE[rec.status] : null
+                  const locked = Boolean(rec) && pinEnabled
+                  const isDragged = draggingId === s.id
+                  return (
+                    <div
+                      key={s.id}
+                      ref={(el) => {
+                        if (el) cardRefs.current.set(s.id, el)
+                        else cardRefs.current.delete(s.id)
+                      }}
+                      onPointerDown={(e) => handleCardPointerDown(s.id, e)}
+                      onContextMenu={(e) => {
+                        if (canDragReorder && !(e.target as HTMLElement | null)?.closest('button')) {
+                          e.preventDefault()
+                        }
+                      }}
+                      style={isDragged ? { touchAction: 'none' } : undefined}
+                      className={`rounded-2xl border p-3.5 transition-all duration-150 ${
+                        isDragged
+                          ? 'border-2 border-dashed border-[#146356] bg-emerald-50/60 opacity-45'
+                          : rec
+                            ? 'border-emerald-200/90 bg-white shadow-2xs'
+                            : 'border-slate-200 bg-white shadow-2xs'
+                      } ${canDragReorder ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E2EFEA] text-xs font-black text-[#146356]">
+                              {s.name.slice(0, 1).toUpperCase()}
                             </span>
-                          ) : null}
-                          {badge ? (
-                            <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${badge.cls}`}>
-                              {badge.emoji} {badge.label}
-                              {locked && <Lock className="h-2.5 w-2.5 opacity-70" />}
+                            <span className="text-sm font-extrabold text-slate-900">{s.name}</span>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                              {s.role}
                             </span>
-                          ) : (
-                            <span className="rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-[10px] font-bold text-slate-400">
-                              Not Marked
-                            </span>
-                          )}
+                            {isOwner && s.monthlySalary && s.monthlySalary > 0 ? (
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-[#146356] ring-1 ring-emerald-200">
+                                {formatRs(Math.round(s.monthlySalary / 30))}/din
+                              </span>
+                            ) : null}
+                            {badge ? (
+                              <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${badge.cls}`}>
+                                {badge.emoji} {badge.label}
+                                {locked && <Lock className="h-2.5 w-2.5 opacity-70" />}
+                              </span>
+                            ) : (
+                              <span className="rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-[10px] font-bold text-slate-400">
+                                Not Marked
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                            {rec?.arrivalTime && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenArrivalEdit(s, rec)}
+                                title={locked ? 'In Time change (PIN zaroori)' : 'In Time / Fine change karein'}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-extrabold text-slate-800 hover:bg-slate-100"
+                              >
+                                <Clock className="h-3 w-3 text-[#146356]" />
+                                In: {formatTime12h(rec.arrivalTime)}
+                              </button>
+                            )}
+                            {rec?.status === 'late' && rec?.lateFine && rec.lateFine > 0 ? (
+                              <span className="rounded-lg bg-rose-50 px-2 py-0.5 font-extrabold text-rose-800 ring-1 ring-rose-200">
+                                Fine: {formatRs(rec.lateFine)}
+                              </span>
+                            ) : null}
+                            {rec?.departureTime && (
+                              <span className="rounded-lg bg-sky-50 px-2 py-0.5 font-extrabold text-sky-800 ring-1 ring-sky-200">
+                                Out: {formatTime12h(rec.departureTime)}
+                              </span>
+                            )}
+                            {rec?.markedBy && (
+                              <span className="text-[10px] text-slate-400">by {rec.markedBy}</span>
+                            )}
+                          </div>
                         </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                          {rec?.arrivalTime && (
+                        <div className="flex shrink-0 items-center gap-1">
+                          {rec && onDeleteAttendance && (
                             <button
                               type="button"
-                              onClick={() => handleOpenArrivalEdit(s, rec)}
-                              title={locked ? 'In Time change (PIN zaroori)' : 'In Time / Fine change karein'}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-extrabold text-slate-800 hover:bg-slate-100"
+                              onClick={() => handleClearMark(s)}
+                              title={locked ? 'PIN laga kar Undo karein' : 'Galti se lagi? Hata dein (Undo)'}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 text-[10px] font-extrabold text-rose-700 active:scale-95"
                             >
-                              <Clock className="h-3 w-3 text-[#146356]" />
-                              In: {formatTime12h(rec.arrivalTime)}
+                              {locked ? <Lock className="h-2.5 w-2.5" /> : <Trash2 className="h-3 w-3" />}
+                              Undo
                             </button>
                           )}
-                          {rec?.status === 'late' && rec?.lateFine && rec.lateFine > 0 ? (
-                            <span className="rounded-lg bg-rose-50 px-2 py-0.5 font-extrabold text-rose-800 ring-1 ring-rose-200">
-                              Fine: {formatRs(rec.lateFine)}
-                            </span>
-                          ) : null}
-                          {rec?.departureTime && (
-                            <span className="rounded-lg bg-sky-50 px-2 py-0.5 font-extrabold text-sky-800 ring-1 ring-sky-200">
-                              Out: {formatTime12h(rec.departureTime)}
-                            </span>
-                          )}
-                          {rec?.markedBy && (
-                            <span className="text-[10px] text-slate-400">by {rec.markedBy}</span>
+                          {isOwner && (
+                            <button
+                              type="button"
+                              onClick={() => requestMarkLeft(s)}
+                              className="h-7 rounded-lg border border-slate-200 px-2 text-[10px] font-bold text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                            >
+                              Left
+                            </button>
                           )}
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {arrangeMode && isOwner ? (
-                          <>
+
+                      {/* Big Thumb-Friendly 1-Tap Haazri Buttons */}
+                      <div className="mt-3 grid grid-cols-5 gap-1.5">
+                        {(
+                          [
+                            { st: 'present', label: 'Present' },
+                            { st: 'late', label: 'Late' },
+                            { st: 'half_day', label: 'Half' },
+                            { st: 'absent', label: 'Absent' },
+                            { st: 'leave', label: 'Leave' },
+                          ] as const
+                        ).map(({ st, label }) => {
+                          const active = rec?.status === st
+                          return (
                             <button
+                              key={st}
                               type="button"
-                              disabled={rowIdx === 0}
-                              onClick={() => handleMoveStaff(s.id, -1)}
-                              aria-label={`Move ${s.name} up`}
-                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-[#146356] hover:bg-emerald-100 disabled:opacity-30"
+                              onClick={() => handleQuickMark(s, st)}
+                              className={`flex h-10 items-center justify-center gap-0.5 rounded-xl text-[10.5px] font-extrabold transition active:scale-95 ${
+                                active
+                                  ? STATUS_BADGE[st].btnActive
+                                  : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                              }`}
                             >
-                              <ArrowUp className="h-4 w-4" />
+                              {active && <Check className="h-3 w-3" />}
+                              {label}
                             </button>
-                            <button
-                              type="button"
-                              disabled={rowIdx === filteredActiveStaff.length - 1}
-                              onClick={() => handleMoveStaff(s.id, 1)}
-                              aria-label={`Move ${s.name} down`}
-                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-[#146356] hover:bg-emerald-100 disabled:opacity-30"
-                            >
-                              <ArrowDown className="h-4 w-4" />
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            {rec && onDeleteAttendance && (
-                              <button
-                                type="button"
-                                onClick={() => handleClearMark(s)}
-                                title={locked ? 'PIN laga kar Undo karein' : 'Galti se lagi? Hata dein (Undo)'}
-                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 text-[10px] font-extrabold text-rose-700 active:scale-95"
-                              >
-                                {locked ? <Lock className="h-2.5 w-2.5" /> : <Trash2 className="h-3 w-3" />}
-                                Undo
-                              </button>
-                            )}
-                            {isOwner && (
-                              <button
-                                type="button"
-                                onClick={() => requestMarkLeft(s)}
-                                className="h-7 rounded-lg border border-slate-200 px-2 text-[10px] font-bold text-slate-500 hover:bg-rose-50 hover:text-rose-700"
-                              >
-                                Left
-                              </button>
-                            )}
-                          </>
-                        )}
+                          )
+                        })}
                       </div>
                     </div>
+                  )
+                })}
+              </div>
 
-                    {/* Big Thumb-Friendly 1-Tap Haazri Buttons */}
-                    <div className="mt-3 grid grid-cols-5 gap-1.5">
-                      {(
-                        [
-                          { st: 'present', label: 'Present' },
-                          { st: 'late', label: 'Late' },
-                          { st: 'half_day', label: 'Half' },
-                          { st: 'absent', label: 'Absent' },
-                          { st: 'leave', label: 'Leave' },
-                        ] as const
-                      ).map(({ st, label }) => {
-                        const active = rec?.status === st
-                        return (
-                          <button
-                            key={st}
-                            type="button"
-                            onClick={() => handleQuickMark(s, st)}
-                            className={`flex h-10 items-center justify-center gap-0.5 rounded-xl text-[10.5px] font-extrabold transition active:scale-95 ${
-                              active
-                                ? STATUS_BADGE[st].btnActive
-                                : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            {active && <Check className="h-3 w-3" />}
-                            {label}
-                          </button>
-                        )
-                      })}
+              {/* Floating Lifted Card Overlay during Long-Press Drag */}
+              {draggingId && dragOrigin && (() => {
+                const dragged = activeStaff.find((x) => x.id === draggingId)
+                if (!dragged) return null
+                const rec = recordMap.get(`${dragged.id}_${activeDate}`)
+                const badge = rec ? STATUS_BADGE[rec.status] : null
+                return (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: 'fixed',
+                      left: dragOrigin.x + dragOffset.x,
+                      top: dragOrigin.y + dragOffset.y,
+                      width: dragOrigin.w,
+                      zIndex: 80,
+                      pointerEvents: 'none',
+                      transform: 'scale(1.035)',
+                    }}
+                    className="rounded-2xl border-2 border-[#146356] bg-white p-3.5 shadow-2xl ring-4 ring-[#146356]/15"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#146356] text-xs font-black text-white">
+                          {dragged.name.slice(0, 1).toUpperCase()}
+                        </span>
+                        <span className="truncate text-sm font-extrabold text-slate-900">
+                          {dragged.name}
+                        </span>
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                          {dragged.role}
+                        </span>
+                      </div>
+                      {badge && (
+                        <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${badge.cls}`}>
+                          {badge.emoji} {badge.label}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-2 text-[10.5px] font-extrabold text-[#146356]">
+                      ↕ Drag karke apni jagah par chhor dein
                     </div>
                   </div>
                 )
-              })}
-            </div>
+              })()}
+            </>
           )}
         </div>
       )}
