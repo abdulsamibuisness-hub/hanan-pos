@@ -385,12 +385,13 @@ service cloud.firestore {
 
     function isValidAttendanceConfig(data) {
       return data.keys().hasAll(['lateAfterTime', 'pinEnabled', 'updatedAt'])
-        && data.keys().hasOnly(['lateAfterTime', 'pinEnabled', 'pinSalt', 'pinHash', 'updatedAt'])
+        && data.keys().hasOnly(['lateAfterTime', 'pinEnabled', 'pinSalt', 'pinHash', 'staffOrder', 'updatedAt'])
         && data.lateAfterTime is string
         && data.lateAfterTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
         && data.pinEnabled is bool
         && isValidOptionalString(data, 'pinSalt', 128)
         && isValidOptionalString(data, 'pinHash', 128)
+        && (!('staffOrder' in data) || (data.staffOrder is list && data.staffOrder.size() <= 200))
         && isValidTimestampMs(data.updatedAt);
     }
 
@@ -738,7 +739,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'staffId', 'staffName', 'dateKey', 'status', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'staffId', 'staffName', 'dateKey', 'status',
-          'arrivalTime', 'departureTime', 'note', 'markedBy', 'updatedAt'
+          'arrivalTime', 'departureTime', 'note', 'markedBy', 'lateFine', 'updatedAt'
         ])
         && data.id is string && data.id.size() > 0 && data.id.size() <= 160
         && data.id == recordId
@@ -750,6 +751,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'departureTime', 20)
         && isValidOptionalString(data, 'note', 500)
         && isValidOptionalString(data, 'markedBy', 100)
+        && (!('lateFine' in data) || (data.lateFine is number && data.lateFine >= 0 && data.lateFine <= 50000))
         && isValidTimestampMs(data.updatedAt);
     }
 

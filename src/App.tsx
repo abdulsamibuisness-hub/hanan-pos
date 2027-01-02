@@ -4485,19 +4485,80 @@ export function App() {
 
   const handleMarkAttendance = useCallback(
     (record: AttendanceRecord) => {
+      const fineId = `kh_late_${record.id}`.slice(0, 128)
+      const safeFine =
+        record.status === 'late' &&
+        typeof record.lateFine === 'number' &&
+        Number.isFinite(record.lateFine) &&
+        record.lateFine > 0
+          ? Math.min(50000, Math.round(record.lateFine))
+          : 0
+      const cleanRecord: AttendanceRecord = {
+        ...record,
+        lateFine: safeFine > 0 ? safeFine : undefined,
+      }
       setAttendanceRecords((prev) => {
-        const exists = prev.some((r) => r.id === record.id)
-        return exists ? prev.map((r) => (r.id === record.id ? record : r)) : [record, ...prev]
+        const exists = prev.some((r) => r.id === cleanRecord.id)
+        return exists
+          ? prev.map((r) => (r.id === cleanRecord.id ? cleanRecord : r))
+          : [cleanRecord, ...prev]
       })
-      if (
-        userRef.current &&
-        (roleRef.current === 'owner' ||
-          (roleRef.current === 'staff' && permissionsRef.current.canMarkAttendance))
-      ) {
-        void saveCloudAttendanceRecord(record).catch((err) => {
+      const isOwnerRole = roleRef.current === 'owner'
+      const isHaazriRole = roleRef.current === 'staff' && Boolean(permissionsRef.current.canMarkAttendance)
+      if (userRef.current && (isOwnerRole || isHaazriRole)) {
+        void saveCloudAttendanceRecord(cleanRecord).catch((err) => {
           if (typeof navigator !== 'undefined' && !navigator.onLine) return
           showToast(`Haazri sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
         })
+      }
+
+      // Sync optional Late Fine to Staff Running Khata (pure salary deduction — no drawer source)
+      if (safeFine > 0) {
+        const fmt12 = (hhmm?: string) => {
+          if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return ''
+          const [h, m] = hhmm.split(':').map(Number)
+          const p = h >= 12 ? 'PM' : 'AM'
+          return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${p}`
+        }
+        const timeStr = fmt12(cleanRecord.arrivalTime)
+        const fineEntry: StaffKhataEntry = {
+          id: fineId,
+          staffId: cleanRecord.staffId,
+          staffName: cleanRecord.staffName,
+          dateKey: cleanRecord.dateKey,
+          direction: 'debit',
+          type: 'other_debit',
+          amount: safeFine,
+          refId: cleanRecord.id,
+          note: timeStr ? `Late Fine (${timeStr})` : 'Late Fine',
+          handledBy: cleanRecord.markedBy || userRef.current?.displayName || (isOwnerRole ? 'Owner' : 'Haazri Boy'),
+          createdAt: Date.now(),
+        }
+        if (isOwnerRole) {
+          setStaffKhataEntries((prev) => {
+            const exists = prev.some((e) => e.id === fineId)
+            return exists ? prev.map((e) => (e.id === fineId ? fineEntry : e)) : [fineEntry, ...prev]
+          })
+        }
+        if (userRef.current && (isOwnerRole || isHaazriRole)) {
+          void saveCloudStaffKhataEntry(fineEntry).catch((err) => {
+            if (typeof navigator !== 'undefined' && !navigator.onLine) return
+            showToast(
+              `Late fine khata sync error: ${err instanceof Error ? err.message : 'Owner se change karwayein'}`,
+              'error',
+            )
+          })
+        }
+      } else if (isOwnerRole) {
+        const hadFineEntry = ownerBackfillDataRef.current.staffKhataEntries.some(
+          (e) => e.id === fineId,
+        )
+        if (hadFineEntry) {
+          setStaffKhataEntries((prev) => prev.filter((e) => e.id !== fineId))
+          if (userRef.current) {
+            void deleteCloudStaffKhataEntry(fineId).catch(() => {})
+          }
+        }
       }
     },
     [showToast],
@@ -4505,16 +4566,29 @@ export function App() {
 
   const handleDeleteAttendanceRecord = useCallback(
     (recordId: string) => {
+      const fineId = `kh_late_${recordId}`.slice(0, 128)
       setAttendanceRecords((prev) => prev.filter((r) => r.id !== recordId))
+      const isOwnerRole = roleRef.current === 'owner'
       if (
         userRef.current &&
-        (roleRef.current === 'owner' ||
+        (isOwnerRole ||
           (roleRef.current === 'staff' && permissionsRef.current.canMarkAttendance))
       ) {
         void deleteCloudAttendanceRecord(recordId).catch((err) => {
           if (typeof navigator !== 'undefined' && !navigator.onLine) return
           showToast(`Haazri undo sync error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
         })
+      }
+      if (isOwnerRole) {
+        const hadFineEntry = ownerBackfillDataRef.current.staffKhataEntries.some(
+          (e) => e.id === fineId,
+        )
+        if (hadFineEntry) {
+          setStaffKhataEntries((prev) => prev.filter((e) => e.id !== fineId))
+          if (userRef.current) {
+            void deleteCloudStaffKhataEntry(fineId).catch(() => {})
+          }
+        }
       }
     },
     [showToast],
@@ -4533,7 +4607,7 @@ export function App() {
         await saveAttendanceConfig(cfg)
         logActivity(
           'Settings Change',
-          `Haazri PIN lock ${cfg.pinEnabled ? 'ON' : 'OFF'} (Late after ${cfg.lateAfterTime})`,
+          `Haazri config updated (PIN lock ${cfg.pinEnabled ? 'ON' : 'OFF'}, Late after ${cfg.lateAfterTime})`,
           userRef.current?.displayName || 'Owner',
           'config/attendance',
         )
@@ -4551,6 +4625,7 @@ export function App() {
           pinEnabled: prev?.pinEnabled ?? false,
           pinSalt: prev?.pinSalt,
           pinHash: prev?.pinHash,
+          staffOrder: prev?.staffOrder,
           updatedAt: Date.now(),
         }
         try {

@@ -895,10 +895,15 @@ export async function saveCloudAttendanceRecord(r: {
   status: string
   arrivalTime?: string
   departureTime?: string
+  lateFine?: number
   note?: string
   markedBy?: string
   updatedAt: number
 }): Promise<void> {
+  const safeFine =
+    typeof r.lateFine === 'number' && Number.isFinite(r.lateFine) && r.lateFine > 0
+      ? Math.min(50000, Math.round(r.lateFine))
+      : undefined
   const payload = cleanUndefined({
     id: r.id.slice(0, 160),
     staffId: r.staffId.slice(0, 128),
@@ -907,6 +912,7 @@ export async function saveCloudAttendanceRecord(r: {
     status: r.status,
     arrivalTime: r.arrivalTime ? r.arrivalTime.slice(0, 20) : undefined,
     departureTime: r.departureTime ? r.departureTime.slice(0, 20) : undefined,
+    lateFine: safeFine,
     note: r.note ? r.note.slice(0, 500) : undefined,
     markedBy: r.markedBy ? r.markedBy.slice(0, 100) : undefined,
     updatedAt: Math.round(r.updatedAt || Date.now()),
@@ -1129,11 +1135,15 @@ export function subscribeAttendanceConfig(
         typeof d.lateAfterTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(d.lateAfterTime)
           ? d.lateAfterTime
           : '10:30'
+      const staffOrder = Array.isArray(d.staffOrder)
+        ? d.staffOrder.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, 200)
+        : undefined
       onData({
         lateAfterTime,
         pinEnabled: d.pinEnabled === true,
         pinSalt: typeof d.pinSalt === 'string' ? d.pinSalt : undefined,
         pinHash: typeof d.pinHash === 'string' ? d.pinHash : undefined,
+        staffOrder,
         updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : Date.now(),
       })
     },
@@ -1147,11 +1157,17 @@ export async function saveAttendanceConfig(cfg: AttendanceConfig): Promise<void>
   const safeTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.lateAfterTime || '')
     ? cfg.lateAfterTime
     : '10:30'
+  const cleanOrder = Array.isArray(cfg.staffOrder)
+    ? Array.from(
+        new Set(cfg.staffOrder.filter((x): x is string => typeof x === 'string' && x.length > 0)),
+      ).slice(0, 200)
+    : undefined
   const payload = cleanUndefined({
     lateAfterTime: safeTime,
     pinEnabled: Boolean(cfg.pinEnabled),
     pinSalt: cfg.pinSalt ? cfg.pinSalt.slice(0, 128) : undefined,
     pinHash: cfg.pinHash ? cfg.pinHash.slice(0, 128) : undefined,
+    staffOrder: cleanOrder && cleanOrder.length > 0 ? cleanOrder : undefined,
     updatedAt: Date.now(),
   })
   await setDoc(doc(db, 'config', 'attendance'), payload)

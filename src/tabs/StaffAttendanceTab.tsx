@@ -1,6 +1,9 @@
 import {
   AlertTriangle,
   Archive,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   BookOpen,
   Calendar,
   Check,
@@ -23,6 +26,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { CurrencyInput } from '../components/CurrencyInput'
 import { STAFF_ROLES, getStaffKhataBalance } from '../lib/financeHelpers'
 import { formatRs, generateId, getPktDateKey, startOfPktDay } from '../lib/format'
 import { calcProfitCommission, calcTargetBonus } from '../lib/modulesStore'
@@ -363,7 +367,10 @@ export function StaffAttendanceTab({
   const [selectedDate, setSelectedDate] = useState(todayKey)
   const [dailyFilter, setDailyFilter] = useState<'all' | AttendanceStatus | 'unmarked'>('all')
   const [addOpen, setAddOpen] = useState(false)
+  const [arrangeMode, setArrangeMode] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<StaffMember | null>(null)
+  const [leftConfirmStaff, setLeftConfirmStaff] = useState<StaffMember | null>(null)
+  const [leftConfirmChecked, setLeftConfirmChecked] = useState(false)
   const [deductionOpen, setDeductionOpen] = useState(false)
   const [dedStaffId, setDedStaffId] = useState('')
   const [dedAmount, setDedAmount] = useState('')
@@ -375,7 +382,8 @@ export function StaffAttendanceTab({
     staff: StaffMember
     record: AttendanceRecord | null
     time: string
-    mode?: 'mark_present' | 'edit_arrival'
+    fine: string
+    mode?: 'mark_present' | 'mark_late' | 'edit_arrival'
   } | null>(null)
   const [nightConfirm, setNightConfirm] = useState<{
     staff: StaffMember
@@ -421,7 +429,42 @@ export function StaffAttendanceTab({
   const [depTime, setDepTime] = useState('15:30')
   const [depNote, setDepNote] = useState('')
 
-  const activeStaff = useMemo(() => roster.filter((s) => s.active !== false), [roster])
+  const activeStaff = useMemo(() => {
+    const list = roster.filter((s) => s.active !== false)
+    const order = attendanceConfig?.staffOrder
+    if (!order || order.length === 0) return list
+    const pos = new Map<string, number>()
+    order.forEach((id, i) => pos.set(id, i))
+    return [...list].sort((a, b) => {
+      const pa = pos.has(a.id) ? (pos.get(a.id) as number) : Number.MAX_SAFE_INTEGER
+      const pb = pos.has(b.id) ? (pos.get(b.id) as number) : Number.MAX_SAFE_INTEGER
+      if (pa !== pb) return pa - pb
+      return 0
+    })
+  }, [roster, attendanceConfig?.staffOrder])
+
+  const handleMoveStaff = (staffId: string, delta: -1 | 1) => {
+    if (!isOwner || !onSaveAttendanceConfig) return
+    const ids = activeStaff.map((s) => s.id)
+    const idx = ids.indexOf(staffId)
+    const targetIdx = idx + delta
+    if (idx < 0 || targetIdx < 0 || targetIdx >= ids.length) return
+    const nextIds = [...ids]
+    const [moved] = nextIds.splice(idx, 1)
+    nextIds.splice(targetIdx, 0, moved)
+    void Promise.resolve(
+      onSaveAttendanceConfig({
+        lateAfterTime: lateAfterTime || '10:30',
+        pinEnabled: attendanceConfig?.pinEnabled ?? false,
+        pinSalt: attendanceConfig?.pinSalt,
+        pinHash: attendanceConfig?.pinHash,
+        staffOrder: nextIds,
+        updatedAt: Date.now(),
+      }),
+    ).catch((err) => {
+      onToast(`Order save error: ${err instanceof Error ? err.message : 'Check connection'}`, 'error')
+    })
+  }
   const leftStaff = useMemo(() => roster.filter((s) => s.active === false), [roster])
   const [showLeftInReport, setShowLeftInReport] = useState(false)
   const reportRoster = useMemo(
@@ -440,9 +483,12 @@ export function StaffAttendanceTab({
     return activeStaff.filter((s) => {
       const rec = recordMap.get(`${s.id}_${activeDate}`)
       if (dailyFilter === 'unmarked') return !rec
+      if (dailyFilter === 'present') {
+        return rec?.status === 'present' || rec?.status === 'late'
+      }
       return rec?.status === dailyFilter
     })
-  }, [activeStaff, dailyFilter, recordMap, selectedDate])
+  }, [activeStaff, dailyFilter, recordMap, activeDate])
 
   const absentStreakByStaff = useMemo(() => {
     const out = new Map<string, number>()
@@ -554,6 +600,7 @@ export function StaffAttendanceTab({
         pinEnabled: setupPinEnabled,
         pinSalt,
         pinHash,
+        staffOrder: attendanceConfig?.staffOrder,
         updatedAt: Date.now(),
       })
       setPinSetupOpen(false)
@@ -573,7 +620,12 @@ export function StaffAttendanceTab({
     }
   }
 
-  const commitMark = (staff: StaffMember, status: AttendanceStatus, arrivalOverride?: string) => {
+  const commitMark = (
+    staff: StaffMember,
+    status: AttendanceStatus,
+    arrivalOverride?: string,
+    lateFineOverride?: number,
+  ) => {
     const nowTime = arrivalOverride ?? getCurrentPktTimeHHMM()
     if (status === 'half_day') {
       const existing = recordMap.get(`${staff.id}_${activeDate}`)
@@ -584,7 +636,17 @@ export function StaffAttendanceTab({
     }
     const existing = recordMap.get(`${staff.id}_${activeDate}`)
     const resolvedStatus: AttendanceStatus =
-      status === 'present' && isTimeAfter(nowTime, lateAfterTime) ? 'late' : status
+      status === 'late' || (status === 'present' && isTimeAfter(nowTime, lateAfterTime))
+        ? 'late'
+        : status
+    const rawFine =
+      resolvedStatus === 'late'
+        ? lateFineOverride !== undefined
+          ? lateFineOverride
+          : existing?.lateFine || 0
+        : 0
+    const safeFine =
+      Number.isFinite(rawFine) && rawFine > 0 ? Math.min(50000, Math.round(rawFine)) : 0
     const rec: AttendanceRecord = {
       id: `${staff.id}_${activeDate}`,
       staffId: staff.id,
@@ -595,13 +657,14 @@ export function StaffAttendanceTab({
         resolvedStatus === 'present' || resolvedStatus === 'late'
           ? arrivalOverride ?? existing?.arrivalTime ?? nowTime
           : undefined,
+      lateFine: resolvedStatus === 'late' && safeFine > 0 ? safeFine : undefined,
       markedBy: actorName || (isOwner ? 'Owner' : 'Haazri Boy'),
       updatedAt: Date.now(),
     }
     onMarkAttendance(rec)
     onToast(
       resolvedStatus === 'late'
-        ? `${staff.name} marked Late (${formatTime12h(rec.arrivalTime || nowTime)})`
+        ? `${staff.name} marked Late (${formatTime12h(rec.arrivalTime || nowTime)})${safeFine > 0 ? ` • Fine ${formatRs(safeFine)}` : ''}`
         : `${staff.name} marked ${STATUS_BADGE[resolvedStatus].label}${rec.arrivalTime ? ` (${formatTime12h(rec.arrivalTime)})` : ''}!`,
       'success',
     )
@@ -609,20 +672,27 @@ export function StaffAttendanceTab({
 
   const handleQuickMark = (staff: StaffMember, status: AttendanceStatus, arrivalOverride?: string) => {
     const existing = recordMap.get(`${staff.id}_${activeDate}`)
-    // Tapping the same non-half-day active status again is a harmless no-op
-    if (arrivalOverride === undefined && existing && existing.status === status && status !== 'half_day') {
+    // Tapping the same non-half-day/non-late active status again is a harmless no-op
+    if (
+      arrivalOverride === undefined &&
+      existing &&
+      existing.status === status &&
+      status !== 'half_day' &&
+      status !== 'late'
+    ) {
       return
     }
 
     const execute = () => {
       const nowTime = arrivalOverride ?? getCurrentPktTimeHHMM()
-      // Always ask arrival time when tapping Present so late entry reflects actual arrival (e.g. 9:05 AM)
-      if (arrivalOverride === undefined && status === 'present') {
+      // Always ask arrival time when tapping Present or Late (Late also asks optional Fine Rs.)
+      if (arrivalOverride === undefined && (status === 'present' || status === 'late')) {
         setArrivalEditModal({
           staff,
           record: existing || null,
           time: existing?.arrivalTime || nowTime,
-          mode: 'mark_present',
+          fine: existing?.lateFine && existing.lateFine > 0 ? String(existing.lateFine) : '',
+          mode: status === 'late' ? 'mark_late' : 'mark_present',
         })
         return
       }
@@ -668,6 +738,7 @@ export function StaffAttendanceTab({
         staff,
         record: rec,
         time: rec.arrivalTime || getCurrentPktTimeHHMM(),
+        fine: rec.lateFine && rec.lateFine > 0 ? String(rec.lateFine) : '',
         mode: 'edit_arrival',
       })
     requirePinIfMarked(staff, 'In Time tabdeel karein', open)
@@ -676,7 +747,14 @@ export function StaffAttendanceTab({
   const handleSaveArrivalEdit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!arrivalEditModal) return
-    const { staff, record, time, mode } = arrivalEditModal
+    const { staff, record, time, fine, mode } = arrivalEditModal
+    const fineLockedForStaff = !isOwner && Boolean(record?.lateFine && record.lateFine > 0)
+    const parsedFine = Number(String(fine || '').replace(/,/g, ''))
+    const safeFine = fineLockedForStaff
+      ? record?.lateFine || 0
+      : Number.isFinite(parsedFine) && parsedFine > 0
+        ? Math.min(50000, Math.round(parsedFine))
+        : 0
     if (mode === 'edit_arrival' && record?.status === 'half_day') {
       const updated: AttendanceRecord = {
         ...record,
@@ -686,8 +764,10 @@ export function StaffAttendanceTab({
       }
       onMarkAttendance(updated)
       onToast(`${staff.name} In time updated (${formatTime12h(time)})`, 'success')
+    } else if (mode === 'mark_late') {
+      commitMark(staff, 'late', time, safeFine)
     } else {
-      commitMark(staff, 'present', time)
+      commitMark(staff, 'present', time, safeFine)
     }
     setArrivalEditModal(null)
   }
@@ -746,6 +826,11 @@ export function StaffAttendanceTab({
     setNewRole('Helper / Chhota Larka')
     setAddOpen(false)
     onToast(`Added ${member.name} (${member.role})`, 'success')
+  }
+
+  const requestMarkLeft = (staff: StaffMember) => {
+    setLeftConfirmChecked(false)
+    setLeftConfirmStaff(staff)
   }
 
   const handleArchiveToggle = (staff: StaffMember, active: boolean) => {
@@ -837,20 +922,24 @@ export function StaffAttendanceTab({
   }, [selectedReportStaffId, reportRows, isOwner, receipts, reportFrom, reportTo, staffKhataEntries])
 
   const dailySummary = useMemo(() => {
-    let p = 0, l = 0, h = 0, a = 0, lv = 0, unmarked = 0
+    let p = 0, l = 0, h = 0, a = 0, lv = 0, unmarked = 0, lateFines = 0
     for (const s of activeStaff) {
-      const st = recordMap.get(`${s.id}_${activeDate}`)?.status
+      const rec = recordMap.get(`${s.id}_${activeDate}`)
+      const st = rec?.status
       if (st === 'present') p++
-      else if (st === 'late') l++
-      else if (st === 'half_day') h++
+      else if (st === 'late') {
+        l++
+        if (rec?.lateFine && rec.lateFine > 0) lateFines += rec.lateFine
+      } else if (st === 'half_day') h++
       else if (st === 'absent') a++
       else if (st === 'leave') lv++
       else unmarked++
     }
+    const arrived = p + l
     const marked = activeStaff.length - unmarked
     const pct = activeStaff.length > 0 ? Math.round((marked / activeStaff.length) * 100) : 0
-    return { p, l, h, a, lv, unmarked, marked, pct }
-  }, [activeStaff, recordMap, selectedDate])
+    return { p, l, arrived, h, a, lv, unmarked, marked, pct, lateFines }
+  }, [activeStaff, recordMap, activeDate])
 
   const toggleCheckedBoy = (staffId: string) => {
     setCheckedStaffIds((prev) => {
@@ -928,6 +1017,26 @@ export function StaffAttendanceTab({
               >
                 <Wallet className="h-4 w-4" />
                 Rs. Kharcha
+              </button>
+            )}
+            {isOwner && onSaveAttendanceConfig && view === 'daily' && activeStaff.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setArrangeMode((prev) => {
+                    const next = !prev
+                    if (next) setDailyFilter('all')
+                    return next
+                  })
+                }}
+                className={`flex h-10 items-center gap-1.5 rounded-2xl px-3.5 text-xs font-extrabold shadow-sm active:scale-95 ${
+                  arrangeMode
+                    ? 'bg-emerald-300 text-slate-900 hover:bg-emerald-200'
+                    : 'bg-white/15 text-white ring-1 ring-white/30 hover:bg-white/25'
+                }`}
+              >
+                <ArrowUpDown className="h-3.5 w-3.5" />
+                {arrangeMode ? 'Done' : 'Arrange'}
               </button>
             )}
             <button
@@ -1043,7 +1152,8 @@ export function StaffAttendanceTab({
                   {
                     id: 'present',
                     label: 'Present',
-                    count: dailySummary.p,
+                    count: dailySummary.arrived,
+                    sub: dailySummary.l > 0 ? `${dailySummary.l} late bhi` : undefined,
                     cls: 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100',
                     activeCls: 'ring-2 ring-emerald-600 ring-offset-1 border-emerald-500 bg-emerald-100',
                   },
@@ -1051,6 +1161,10 @@ export function StaffAttendanceTab({
                     id: 'late',
                     label: 'Late',
                     count: dailySummary.l,
+                    sub:
+                      dailySummary.lateFines > 0
+                        ? `Fine ${formatRs(dailySummary.lateFines)}`
+                        : undefined,
                     cls: 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100',
                     activeCls: 'ring-2 ring-amber-500 ring-offset-1 border-amber-500 bg-amber-100',
                   },
@@ -1058,6 +1172,7 @@ export function StaffAttendanceTab({
                     id: 'half_day',
                     label: 'Half',
                     count: dailySummary.h,
+                    sub: undefined,
                     cls: 'border-sky-200 bg-sky-50 text-sky-900 hover:bg-sky-100',
                     activeCls: 'ring-2 ring-sky-600 ring-offset-1 border-sky-500 bg-sky-100',
                   },
@@ -1065,6 +1180,7 @@ export function StaffAttendanceTab({
                     id: 'absent',
                     label: 'Absent',
                     count: dailySummary.a,
+                    sub: undefined,
                     cls: 'border-rose-200 bg-rose-50 text-rose-900 hover:bg-rose-100',
                     activeCls: 'ring-2 ring-rose-600 ring-offset-1 border-rose-500 bg-rose-100',
                   },
@@ -1072,6 +1188,7 @@ export function StaffAttendanceTab({
                     id: 'unmarked',
                     label: 'Baqi',
                     count: dailySummary.unmarked,
+                    sub: undefined,
                     cls: 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200',
                     activeCls: 'ring-2 ring-slate-600 ring-offset-1 border-slate-500 bg-slate-200',
                   },
@@ -1082,13 +1199,21 @@ export function StaffAttendanceTab({
                   <button
                     key={card.id}
                     type="button"
-                    onClick={() => setDailyFilter((prev) => (prev === card.id ? 'all' : card.id))}
+                    onClick={() => {
+                      setArrangeMode(false)
+                      setDailyFilter((prev) => (prev === card.id ? 'all' : card.id))
+                    }}
                     className={`rounded-xl border p-2 text-center transition active:scale-95 ${card.cls} ${
                       active ? card.activeCls : ''
                     }`}
                   >
                     <div className="text-[9.5px] font-bold uppercase">{card.label}</div>
-                    <div className="tabular-nums text-lg font-black">{card.count}</div>
+                    <div className="tabular-nums text-lg font-black leading-tight">{card.count}</div>
+                    {card.sub && (
+                      <div className="mt-0.5 truncate text-[8.5px] font-extrabold opacity-80">
+                        {card.sub}
+                      </div>
+                    )}
                   </button>
                 )
               })}
@@ -1122,14 +1247,107 @@ export function StaffAttendanceTab({
                 )}
                 {dailyFilter !== 'all' && (
                   <span className="text-[11px] font-semibold text-slate-500">
-                    Showing: <strong className="text-slate-800">
-                      {dailyFilter === 'unmarked' ? 'Baqi (Not Marked)' : STATUS_BADGE[dailyFilter].label}
-                    </strong> ({filteredActiveStaff.length}) — click again for All
+                    Showing:{' '}
+                    <strong className="text-slate-800">
+                      {dailyFilter === 'present'
+                        ? 'Aaj Aa Gaye (Present + Late)'
+                        : dailyFilter === 'unmarked'
+                          ? 'Baqi (Not Marked)'
+                          : STATUS_BADGE[dailyFilter].label}
+                    </strong>{' '}
+                    ({filteredActiveStaff.length}) — click again for All
                   </span>
                 )}
               </div>
             )}
+
+            {/* Super Easy-to-Read Quick List when a filter box is active */}
+            {dailyFilter !== 'all' && filteredActiveStaff.length > 0 && (
+              <div
+                className={`rounded-2xl border p-3 ${
+                  dailyFilter === 'present'
+                    ? 'border-emerald-200 bg-emerald-50/80'
+                    : dailyFilter === 'late'
+                      ? 'border-amber-200 bg-amber-50/80'
+                      : dailyFilter === 'absent'
+                        ? 'border-rose-200 bg-rose-50/80'
+                        : dailyFilter === 'half_day'
+                          ? 'border-sky-200 bg-sky-50/80'
+                          : 'border-slate-200 bg-slate-50'
+                }`}
+              >
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-slate-900">
+                    {dailyFilter === 'present'
+                      ? `✅ Aaj Aa Gaye — ${filteredActiveStaff.length} larke`
+                      : dailyFilter === 'late'
+                        ? `⏰ Aaj Late Aaye — ${filteredActiveStaff.length} larke`
+                        : dailyFilter === 'half_day'
+                          ? `🌓 Half-Day — ${filteredActiveStaff.length} larke`
+                          : dailyFilter === 'absent'
+                            ? `❌ Absent — ${filteredActiveStaff.length} larke`
+                            : dailyFilter === 'leave'
+                              ? `🏖 Leave — ${filteredActiveStaff.length} larke`
+                              : `⏳ Haazri Baqi — ${filteredActiveStaff.length} larke`}
+                  </span>
+                  {dailyFilter === 'present' && dailySummary.l > 0 && (
+                    <span className="text-[10.5px] font-bold text-emerald-900">
+                      On-time: {dailySummary.p} • Late: {dailySummary.l}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {filteredActiveStaff.map((s, idx) => {
+                    const rec = recordMap.get(`${s.id}_${activeDate}`)
+                    const isLate = rec?.status === 'late'
+                    return (
+                      <span
+                        key={s.id}
+                        className={`inline-flex items-center gap-1 rounded-xl border bg-white px-2.5 py-1 text-[11.5px] font-extrabold shadow-2xs ${
+                          isLate
+                            ? 'border-amber-300 text-amber-950'
+                            : dailyFilter === 'absent'
+                              ? 'border-rose-200 text-rose-900'
+                              : 'border-emerald-200 text-slate-900'
+                        }`}
+                      >
+                        <span className="text-[10px] font-bold text-slate-400">{idx + 1}.</span>
+                        <span>{s.name}</span>
+                        {rec?.arrivalTime && (
+                          <span className="font-mono text-[10px] font-bold text-slate-500">
+                            {formatTime12h(rec.arrivalTime)}
+                          </span>
+                        )}
+                        {isLate && (
+                          <span className="rounded bg-amber-100 px-1 py-0.5 text-[9px] font-black text-amber-900">
+                            LATE
+                          </span>
+                        )}
+                        {isLate && rec?.lateFine && rec.lateFine > 0 ? (
+                          <span className="rounded bg-rose-100 px-1 py-0.5 text-[9px] font-black text-rose-800">
+                            -{formatRs(rec.lateFine)}
+                          </span>
+                        ) : null}
+                      </span>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
           </div>
+
+          {arrangeMode && isOwner && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-950">
+              <span>↑ / ↓ dabaa kar staff ko upar neeche arrange karein — auto save hota hai.</span>
+              <button
+                type="button"
+                onClick={() => setArrangeMode(false)}
+                className="h-8 rounded-xl bg-[#146356] px-3 text-[11px] font-extrabold text-white"
+              >
+                Done
+              </button>
+            </div>
+          )}
 
           {/* Gentle Absent Streak Banner (Owner only) */}
           {isOwner && absentStreakByStaff.size > 0 && (
@@ -1149,7 +1367,7 @@ export function StaffAttendanceTab({
                       </span>
                       <button
                         type="button"
-                        onClick={() => handleArchiveToggle(m, false)}
+                        onClick={() => requestMarkLeft(m)}
                         className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1 text-[10.5px] font-bold text-white"
                       >
                         Mark Left
@@ -1182,7 +1400,7 @@ export function StaffAttendanceTab({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              {filteredActiveStaff.map((s) => {
+              {filteredActiveStaff.map((s, rowIdx) => {
                 const rec = recordMap.get(`${s.id}_${activeDate}`)
                 const badge = rec ? STATUS_BADGE[rec.status] : null
                 const locked = Boolean(rec) && pinEnabled
@@ -1190,14 +1408,18 @@ export function StaffAttendanceTab({
                   <div
                     key={s.id}
                     className={`rounded-2xl border bg-white p-3.5 shadow-2xs transition ${
-                      rec ? 'border-emerald-200/90' : 'border-slate-200'
+                      arrangeMode
+                        ? 'border-emerald-300 ring-1 ring-emerald-100'
+                        : rec
+                          ? 'border-emerald-200/90'
+                          : 'border-slate-200'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E2EFEA] text-xs font-black text-[#146356]">
-                            {s.name.slice(0, 1).toUpperCase()}
+                            {arrangeMode ? rowIdx + 1 : s.name.slice(0, 1).toUpperCase()}
                           </span>
                           <span className="text-sm font-extrabold text-slate-900">{s.name}</span>
                           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
@@ -1219,18 +1441,23 @@ export function StaffAttendanceTab({
                             </span>
                           )}
                         </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
                           {rec?.arrivalTime && (
                             <button
                               type="button"
                               onClick={() => handleOpenArrivalEdit(s, rec)}
-                              title={locked ? 'In Time change (PIN zaroori)' : 'In Time change karein'}
+                              title={locked ? 'In Time change (PIN zaroori)' : 'In Time / Fine change karein'}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-extrabold text-slate-800 hover:bg-slate-100"
                             >
                               <Clock className="h-3 w-3 text-[#146356]" />
                               In: {formatTime12h(rec.arrivalTime)}
                             </button>
                           )}
+                          {rec?.status === 'late' && rec?.lateFine && rec.lateFine > 0 ? (
+                            <span className="rounded-lg bg-rose-50 px-2 py-0.5 font-extrabold text-rose-800 ring-1 ring-rose-200">
+                              Fine: {formatRs(rec.lateFine)}
+                            </span>
+                          ) : null}
                           {rec?.departureTime && (
                             <span className="rounded-lg bg-sky-50 px-2 py-0.5 font-extrabold text-sky-800 ring-1 ring-sky-200">
                               Out: {formatTime12h(rec.departureTime)}
@@ -1242,25 +1469,50 @@ export function StaffAttendanceTab({
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        {rec && onDeleteAttendance && (
-                          <button
-                            type="button"
-                            onClick={() => handleClearMark(s)}
-                            title={locked ? 'PIN laga kar Undo karein' : 'Galti se lagi? Hata dein (Undo)'}
-                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 text-[10px] font-extrabold text-rose-700 active:scale-95"
-                          >
-                            {locked ? <Lock className="h-2.5 w-2.5" /> : <Trash2 className="h-3 w-3" />}
-                            Undo
-                          </button>
-                        )}
-                        {isOwner && (
-                          <button
-                            type="button"
-                            onClick={() => handleArchiveToggle(s, false)}
-                            className="h-7 rounded-lg border border-slate-200 px-2 text-[10px] font-bold text-slate-500 hover:bg-rose-50 hover:text-rose-700"
-                          >
-                            Left
-                          </button>
+                        {arrangeMode && isOwner ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={rowIdx === 0}
+                              onClick={() => handleMoveStaff(s.id, -1)}
+                              aria-label={`Move ${s.name} up`}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-[#146356] hover:bg-emerald-100 disabled:opacity-30"
+                            >
+                              <ArrowUp className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={rowIdx === filteredActiveStaff.length - 1}
+                              onClick={() => handleMoveStaff(s.id, 1)}
+                              aria-label={`Move ${s.name} down`}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-[#146356] hover:bg-emerald-100 disabled:opacity-30"
+                            >
+                              <ArrowDown className="h-4 w-4" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            {rec && onDeleteAttendance && (
+                              <button
+                                type="button"
+                                onClick={() => handleClearMark(s)}
+                                title={locked ? 'PIN laga kar Undo karein' : 'Galti se lagi? Hata dein (Undo)'}
+                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 text-[10px] font-extrabold text-rose-700 active:scale-95"
+                              >
+                                {locked ? <Lock className="h-2.5 w-2.5" /> : <Trash2 className="h-3 w-3" />}
+                                Undo
+                              </button>
+                            )}
+                            {isOwner && (
+                              <button
+                                type="button"
+                                onClick={() => requestMarkLeft(s)}
+                                className="h-7 rounded-lg border border-slate-200 px-2 text-[10px] font-bold text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                              >
+                                Left
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -2011,11 +2263,19 @@ export function StaffAttendanceTab({
         </div>
       )}
 
-      {/* 12-Hour AM/PM Arrival / In Time Picker Modal */}
+      {/* 12-Hour AM/PM Arrival / Late & Optional Fine Modal */}
       {arrivalEditModal && (() => {
         const isMarkMode = arrivalEditModal.mode === 'mark_present'
-        const keepHalfDay = !isMarkMode && arrivalEditModal.record?.status === 'half_day'
-        const willBeLate = !keepHalfDay && isTimeAfter(arrivalEditModal.time, lateAfterTime)
+        const isMarkLateMode = arrivalEditModal.mode === 'mark_late'
+        const keepHalfDay =
+          !isMarkMode && !isMarkLateMode && arrivalEditModal.record?.status === 'half_day'
+        const willBeLate =
+          !keepHalfDay && (isMarkLateMode || isTimeAfter(arrivalEditModal.time, lateAfterTime))
+        const fineLockedForStaff =
+          !isOwner && Boolean(arrivalEditModal.record?.lateFine && arrivalEditModal.record.lateFine > 0)
+        const parsedFine = Number(String(arrivalEditModal.fine || '').replace(/,/g, ''))
+        const safeFinePreview =
+          Number.isFinite(parsedFine) && parsedFine > 0 ? Math.min(50000, Math.round(parsedFine)) : 0
         const isFutureDate = selectedDate > todayKey
         const isOffHour = selectedDate === todayKey && isOffHoursPkt(getCurrentPktTimeHHMM())
         return (
@@ -2031,13 +2291,17 @@ export function StaffAttendanceTab({
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-base font-extrabold text-slate-900">
-                    {isMarkMode
-                      ? `Kis time aaya? — ${arrivalEditModal.staff.name}`
-                      : `In Time — ${arrivalEditModal.staff.name}`}
+                    {isMarkLateMode
+                      ? `Late — ${arrivalEditModal.staff.name}`
+                      : isMarkMode
+                        ? `Kis time aaya? — ${arrivalEditModal.staff.name}`
+                        : `In Time — ${arrivalEditModal.staff.name}`}
                   </h3>
-                  {isMarkMode && (
+                  {(isMarkMode || isMarkLateMode) && (
                     <p className="text-[11px] font-medium text-slate-500">
-                      Actual aane ka time select karein ({formatDateDMY(selectedDate)})
+                      {isMarkLateMode
+                        ? `Arrival time aur optional fine darj karein (${formatDateDMY(activeDate)})`
+                        : `Actual aane ka time select karein (${formatDateDMY(activeDate)})`}
                     </p>
                   )}
                 </div>
@@ -2049,7 +2313,7 @@ export function StaffAttendanceTab({
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              {(isFutureDate || (isMarkMode && isOffHour)) && (
+              {(isFutureDate || ((isMarkMode || isMarkLateMode) && isOffHour)) && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900">
                   {isFutureDate
                     ? `Ye future date (${formatDateDMY(selectedDate)}) hai — confirm kar ke hi save karein.`
@@ -2085,6 +2349,63 @@ export function StaffAttendanceTab({
                   </span>
                 </div>
               )}
+
+              {/* Optional Late Fine (deducted from Staff Khata / Salary, never from galla cash) */}
+              {willBeLate && (
+                <div className="space-y-2 rounded-2xl border border-rose-200 bg-rose-50/70 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-rose-950">
+                      Koi Fine Hai? (Optional)
+                    </label>
+                    <span className="text-[10px] font-bold text-rose-700">
+                      Salary se katega
+                    </span>
+                  </div>
+                  <CurrencyInput
+                    value={arrivalEditModal.fine}
+                    disabled={fineLockedForStaff}
+                    placeholder="0 (No Fine)"
+                    ariaLabel="Late fine amount in PKR"
+                    onValueChange={(num) =>
+                      setArrivalEditModal((prev) =>
+                        prev ? { ...prev, fine: num > 0 ? String(Math.min(50000, Math.round(num))) : '' } : null,
+                      )
+                    }
+                    className="h-10 rounded-xl border border-rose-200 bg-white px-3"
+                    inputClassName="text-sm font-extrabold text-slate-900"
+                  />
+                  {fineLockedForStaff ? (
+                    <p className="text-[10.5px] font-bold text-rose-700">
+                      Saved fine change/remove sirf Owner kar sakta hai.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {[0, 100, 200, 300, 500].map((amt) => {
+                        const active = safeFinePreview === amt
+                        return (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() =>
+                              setArrivalEditModal((prev) =>
+                                prev ? { ...prev, fine: amt > 0 ? String(amt) : '' } : null,
+                              )
+                            }
+                            className={`rounded-lg px-2.5 py-1 text-[10.5px] font-extrabold transition ${
+                              active
+                                ? 'bg-rose-600 text-white'
+                                : 'border border-rose-200 bg-white text-rose-900 hover:bg-rose-100'
+                            }`}
+                          >
+                            {amt === 0 ? 'No Fine' : `Rs. ${amt}`}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -2099,11 +2420,13 @@ export function StaffAttendanceTab({
                     willBeLate ? 'bg-amber-600' : 'bg-[#146356]'
                   }`}
                 >
-                  {isMarkMode
-                    ? willBeLate
-                      ? 'Save Late'
-                      : 'Save Present'
-                    : 'Save Time'}
+                  {isMarkLateMode || (isMarkMode && willBeLate)
+                    ? safeFinePreview > 0
+                      ? `Save Late (-${formatRs(safeFinePreview)})`
+                      : 'Save Late'
+                    : isMarkMode
+                      ? 'Save Present'
+                      : 'Save Time'}
                 </button>
               </div>
             </form>
@@ -2429,6 +2752,72 @@ export function StaffAttendanceTab({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Accidental-Tap-Proof Mark Left Confirmation Modal (Owner only) */}
+      {leftConfirmStaff && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onClick={() => {
+            setLeftConfirmStaff(null)
+            setLeftConfirmChecked(false)
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-start gap-2.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  {leftConfirmStaff.name} ko Left mark karein?
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Ghalti se Left to nahi dab gaya? Confirm karne par ye staff Haazri aur POS list se hat kar Left Staff mein chala jayega (history safe rahegi).
+                </p>
+              </div>
+            </div>
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-950">
+              <input
+                type="checkbox"
+                checked={leftConfirmChecked}
+                onChange={(e) => setLeftConfirmChecked(e.target.checked)}
+                className="h-4 w-4 accent-rose-600"
+              />
+              <span>Haan, mujhe yaqeen hai ye staff kaam chhor gaya hai</span>
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setLeftConfirmStaff(null)
+                  setLeftConfirmChecked(false)
+                }}
+                className="h-11 flex-1 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!leftConfirmChecked}
+                onClick={() => {
+                  const target = leftConfirmStaff
+                  setLeftConfirmStaff(null)
+                  setLeftConfirmChecked(false)
+                  handleArchiveToggle(target, false)
+                }}
+                className="h-11 flex-1 rounded-xl bg-rose-600 text-xs font-extrabold text-white transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Left Mark Karein
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

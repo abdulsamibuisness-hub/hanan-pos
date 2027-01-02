@@ -266,6 +266,7 @@ export interface AttendanceConfig {
   pinEnabled: boolean
   pinSalt?: string
   pinHash?: string
+  staffOrder?: string[]
   updatedAt: number
 }
 
@@ -485,6 +486,7 @@ export interface AttendanceRecord {
   status: AttendanceStatus
   arrivalTime?: string
   departureTime?: string
+  lateFine?: number
   note?: string
   markedBy?: string
   updatedAt: number
