@@ -4,6 +4,7 @@ import type {
   AccountEntry,
   CatalogItem,
   CommitteeEntry,
+  CustomerKhataEntry,
   DailyExpense,
   DarazEntry,
   MoneySource,
@@ -452,4 +453,138 @@ export function getStaffKhataBalance(entries: StaffKhataEntry[], staffId: string
     else totalDebit += e.amount
   }
   return { totalCredit, totalDebit, balance: totalCredit - totalDebit }
+}
+
+export interface CustomerKhataReconciledStats {
+  totalUdhaar: number
+  paid: number
+  balance: number
+  unpaidBills: number
+}
+
+/**
+ * Single source of truth for Customer Udhaar Khata & Dashboard "Lene Hain (Credit)".
+ * - Reconciles each linked bill against the live Receipt's remainingBalance (so older settled bills never inflate balance).
+ * - Excludes soft-deleted/cancelled receipts from active balance.
+ * - Counts unlinked unpaid receipts (Biyana bills without a Khata card) ONCE, never double-counting Khata bills.
+ */
+export function computeCustomerKhataSummary(
+  entries: CustomerKhataEntry[],
+  receipts: Receipt[],
+): {
+  statsByCustomerId: Map<string, CustomerKhataReconciledStats>
+  khataDueTotal: number
+  khataPaidTotal: number
+  khataCustomersDueCount: number
+  unlinkedBillDueTotal: number
+  unlinkedBillDueCount: number
+  totalReceivable: number
+  totalDueBillsCount: number
+} {
+  const activeById = new Map<string, Receipt>()
+  const activeByInv = new Map<string, Receipt>()
+  const allById = new Map<string, Receipt>()
+  for (const r of receipts) {
+    allById.set(r.id, r)
+    if (!r.deletedAt && r.status !== 'Rejected' && r.status !== 'Pending Approval') {
+      activeById.set(r.id, r)
+      if (r.invoiceNumber) {
+        activeByInv.set(r.invoiceNumber.trim().toLowerCase(), r)
+      }
+    }
+  }
+
+  const linkedReceiptIds = new Set<string>()
+  const linkedInvoices = new Set<string>()
+  const statsByCustomerId = new Map<string, CustomerKhataReconciledStats>()
+
+  let khataDueTotal = 0
+  let khataPaidTotal = 0
+  let khataCustomersDueCount = 0
+  let khataUnpaidBillsCount = 0
+
+  for (const c of entries) {
+    const hasTxList = Array.isArray(c.transactions) && c.transactions.length > 0
+    if (!hasTxList) {
+      const total = Math.max(0, Math.round(c.totalUdhaar || 0))
+      const paid = Math.max(0, Math.round(c.paymentsReceived || 0))
+      const balance = Math.max(0, total - paid)
+      statsByCustomerId.set(c.id, { totalUdhaar: total, paid, balance, unpaidBills: 0 })
+      khataDueTotal += balance
+      khataPaidTotal += paid
+      if (balance > 0) khataCustomersDueCount += 1
+      continue
+    }
+
+    let linkedUdhaar = 0
+    let linkedDue = 0
+    let manualUdhaar = 0
+    let manualPaid = 0
+    let unpaidBills = 0
+
+    for (const tx of c.transactions) {
+      const amt = Math.max(0, Math.round(tx.amount || 0))
+      if (tx.type === 'udhaar') {
+        const ctxReceiptId = tx.id.startsWith('ctx_') ? tx.id.slice(4) : ''
+        if (ctxReceiptId && allById.get(ctxReceiptId)?.deletedAt) {
+          linkedReceiptIds.add(ctxReceiptId)
+          continue
+        }
+        let linked = ctxReceiptId ? activeById.get(ctxReceiptId) : undefined
+        if (!linked && tx.note) {
+          const m = tx.note.match(/Bill\s*#\s*([^\s•—]+)/i)
+          if (m?.[1]) {
+            linked = activeByInv.get(m[1].trim().toLowerCase())
+          }
+        }
+        if (linked) {
+          linkedReceiptIds.add(linked.id)
+          if (linked.invoiceNumber) linkedInvoices.add(linked.invoiceNumber.trim().toLowerCase())
+          const billDue = Math.min(amt, Math.max(0, Math.round(linked.remainingBalance ?? 0)))
+          linkedUdhaar += amt
+          linkedDue += billDue
+          if (billDue > 0) unpaidBills += 1
+        } else {
+          manualUdhaar += amt
+        }
+      } else {
+        const isLinkedBillPayment =
+          tx.id.startsWith('ckp_') || /^Payment\s*[—-]\s*Bill\s*#/i.test(tx.note || '')
+        if (!isLinkedBillPayment) {
+          manualPaid += amt
+        }
+      }
+    }
+
+    const totalUdhaar = linkedUdhaar + manualUdhaar
+    const balance = Math.max(0, linkedDue + manualUdhaar - manualPaid)
+    const paid = Math.max(0, totalUdhaar - balance)
+    statsByCustomerId.set(c.id, { totalUdhaar, paid, balance, unpaidBills })
+    khataDueTotal += balance
+    khataPaidTotal += paid
+    khataUnpaidBillsCount += unpaidBills
+    if (balance > 0) khataCustomersDueCount += 1
+  }
+
+  let unlinkedBillDueTotal = 0
+  let unlinkedBillDueCount = 0
+  for (const r of activeById.values()) {
+    const due = Math.max(0, Math.round(r.remainingBalance ?? 0))
+    if (due <= 0) continue
+    const invKey = (r.invoiceNumber || '').trim().toLowerCase()
+    if (linkedReceiptIds.has(r.id) || (invKey && linkedInvoices.has(invKey))) continue
+    unlinkedBillDueTotal += due
+    unlinkedBillDueCount += 1
+  }
+
+  return {
+    statsByCustomerId,
+    khataDueTotal,
+    khataPaidTotal,
+    khataCustomersDueCount,
+    unlinkedBillDueTotal,
+    unlinkedBillDueCount,
+    totalReceivable: khataDueTotal + unlinkedBillDueTotal,
+    totalDueBillsCount: khataUnpaidBillsCount + unlinkedBillDueCount,
+  }
 }

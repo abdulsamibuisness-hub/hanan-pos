@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, MessageCircle, Phone, Plus, ReceiptText, Search, UserPlus, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { CurrencyInput } from '../components/CurrencyInput'
-import { ACCOUNT_CHANNELS } from '../lib/financeHelpers'
+import { ACCOUNT_CHANNELS, computeCustomerKhataSummary } from '../lib/financeHelpers'
 import { formatDateTime, formatRs, generateId, matchesSearchQuery, sanitizeNumberInput } from '../lib/format'
 import type { AccountChannel, CustomerKhataEntry, CustomerKhataTx, Receipt } from '../types'
 
@@ -51,12 +51,10 @@ export function CustomerKhataTab({
   const [payChannel, setPayChannel] = useState<AccountChannel>('jazzcash')
   const [payTrxId, setPayTrxId] = useState('')
 
-  const { receiptById, receiptByInvoice, allReceiptById } = useMemo(() => {
+  const { receiptById, receiptByInvoice } = useMemo(() => {
     const byId = new Map<string, Receipt>()
     const byInv = new Map<string, Receipt>()
-    const allById = new Map<string, Receipt>()
     for (const r of receipts) {
-      allById.set(r.id, r)
       if (!r.deletedAt) {
         byId.set(r.id, r)
         if (r.invoiceNumber) {
@@ -64,7 +62,7 @@ export function CustomerKhataTab({
         }
       }
     }
-    return { receiptById: byId, receiptByInvoice: byInv, allReceiptById: allById }
+    return { receiptById: byId, receiptByInvoice: byInv }
   }, [receipts])
 
   const findLinkedReceipt = (tx: CustomerKhataTx): Receipt | undefined => {
@@ -82,75 +80,25 @@ export function CustomerKhataTab({
     return undefined
   }
 
-  // Reconcile live totals against actual linked receipts so bills cleared earlier (even before v5.12.0) never inflate balance
-  const customerStatsMap = useMemo(() => {
-    const map = new Map<
-      string,
-      { totalUdhaar: number; paid: number; balance: number; unpaidBills: number }
-    >()
-    for (const c of entries) {
-      let linkedUdhaar = 0
-      let linkedDue = 0
-      let manualUdhaar = 0
-      let manualPaid = 0
-      let unpaidBills = 0
-      const hasTxList = Array.isArray(c.transactions) && c.transactions.length > 0
-      if (!hasTxList) {
-        const total = Math.max(0, c.totalUdhaar || 0)
-        const paid = Math.max(0, c.paymentsReceived || 0)
-        map.set(c.id, { totalUdhaar: total, paid, balance: Math.max(0, total - paid), unpaidBills: 0 })
-        continue
-      }
-      for (const tx of c.transactions) {
-        const amt = Math.max(0, Math.round(tx.amount || 0))
-        if (tx.type === 'udhaar') {
-          const isDeletedReceiptTx =
-            tx.id.startsWith('ctx_') && Boolean(allReceiptById.get(tx.id.slice(4))?.deletedAt)
-          if (isDeletedReceiptTx) continue
-          const linked = findLinkedReceipt(tx)
-          if (linked) {
-            const billDue = Math.min(amt, Math.max(0, Math.round(linked.remainingBalance ?? 0)))
-            linkedUdhaar += amt
-            linkedDue += billDue
-            if (billDue > 0) unpaidBills += 1
-          } else {
-            manualUdhaar += amt
-          }
-        } else {
-          const isLinkedBillPayment =
-            tx.id.startsWith('ckp_') || /^Payment\s*[—-]\s*Bill\s*#/i.test(tx.note || '')
-          if (!isLinkedBillPayment) {
-            manualPaid += amt
-          }
-        }
-      }
-      const totalUdhaar = linkedUdhaar + manualUdhaar
-      const balance = Math.max(0, linkedDue + manualUdhaar - manualPaid)
-      const paid = Math.max(0, totalUdhaar - balance)
-      map.set(c.id, { totalUdhaar, paid, balance, unpaidBills })
-    }
-    return map
-  }, [entries, receiptById, receiptByInvoice, allReceiptById])
+  const khataSummary = useMemo(
+    () => computeCustomerKhataSummary(entries, receipts),
+    [entries, receipts],
+  )
+  const customerStatsMap = khataSummary.statsByCustomerId
 
   const selectedCustomer = useMemo(
     () => (selectedCustomerId ? entries.find((c) => c.id === selectedCustomerId) || null : null),
     [entries, selectedCustomerId],
   )
 
-  const stats = useMemo(() => {
-    let totalReceivable = 0
-    let totalRecovered = 0
-    let activeCount = 0
-    for (const c of entries) {
-      const s = customerStatsMap.get(c.id)
-      const bal = s ? s.balance : Math.max(0, c.totalUdhaar - c.paymentsReceived)
-      const paid = s ? s.paid : Math.max(0, c.paymentsReceived)
-      totalReceivable += bal
-      totalRecovered += paid
-      if (bal > 0) activeCount += 1
-    }
-    return { totalReceivable, totalRecovered, activeCount }
-  }, [entries, customerStatsMap])
+  const stats = useMemo(
+    () => ({
+      totalReceivable: khataSummary.khataDueTotal,
+      totalRecovered: khataSummary.khataPaidTotal,
+      activeCount: khataSummary.khataCustomersDueCount,
+    }),
+    [khataSummary],
+  )
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()

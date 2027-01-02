@@ -21,7 +21,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { formatCompactRs, formatDateTime, formatRs, getPktDateKey, startOfPktDay } from '../lib/format'
-import { getSmartStockStatus } from '../lib/financeHelpers'
+import { computeCustomerKhataSummary, getSmartStockStatus } from '../lib/financeHelpers'
 import {
   calcProfitCommission,
   calcTargetBonus,
@@ -187,14 +187,24 @@ export function DashboardTab({
     [activeReceipts, rangeBounds],
   )
 
-  // Udhaar Vasool inside range
+  // Udhaar / Biyana Vasool (credit recovery payments received inside date range)
   const udhaarVasool = useMemo(() => {
     let sum = 0
     for (const r of activeReceipts) {
-      if (
+      const breakdown = r.paymentBreakdown || []
+      const recoveryEntries = breakdown.filter(
+        (p) =>
+          (p.note === 'Settlement' || p.note === 'Khata Wasool') &&
+          p.at >= rangeBounds.from &&
+          p.at <= rangeBounds.to,
+      )
+      if (recoveryEntries.length > 0) {
+        sum += recoveryEntries.reduce((s, p) => s + Math.max(0, Math.round(p.amount || 0)), 0)
+      } else if (
         r.balanceSettledAt &&
         r.balanceSettledAt >= rangeBounds.from &&
         r.balanceSettledAt <= rangeBounds.to &&
+        !breakdown.some((p) => p.note === 'Settlement' || p.note === 'Khata Wasool') &&
         typeof r.advancePaid === 'number' &&
         r.advancePaid < r.total
       ) {
@@ -229,17 +239,21 @@ export function DashboardTab({
     return { totalSale, munafa, saafMunafa, totalBills, kulCashBank }
   }, [filteredReceipts, kharchaInRange.exp, accountBalances, uparGallaLive, darazBalance])
 
-  // Customer se Lene Hain (Udhaar summary — customer khata + pending bill balances)
+  // Customer se Lene Hain (exact single source of truth — zero double-counting between Khata & Receipts!)
   const customerDueStats = useMemo(() => {
-    const khataDue = customerKhata.reduce(
-      (s, c) => s + Math.max(0, c.totalUdhaar - c.paymentsReceived),
-      0,
-    )
-    const khataCustomers = customerKhata.filter((c) => c.totalUdhaar - c.paymentsReceived > 0).length
-    const billDue = activeReceipts.reduce((s, r) => s + Math.max(0, r.remainingBalance ?? 0), 0)
-    const billDueCount = activeReceipts.filter((r) => (r.remainingBalance ?? 0) > 0).length
-    return { total: khataDue + billDue, count: khataCustomers + billDueCount }
-  }, [customerKhata, activeReceipts])
+    const summary = computeCustomerKhataSummary(customerKhata, receipts)
+    const custCount = summary.khataCustomersDueCount
+    const billCount = summary.totalDueBillsCount
+    let subLabel = 'Sab clear hai'
+    if (custCount > 0 && billCount > 0) {
+      subLabel = `${custCount} customer${custCount > 1 ? 's' : ''} • ${billCount} bill${billCount > 1 ? 's' : ''}`
+    } else if (custCount > 0) {
+      subLabel = `${custCount} customer${custCount > 1 ? 's' : ''}`
+    } else if (billCount > 0) {
+      subLabel = `${billCount} credit bill${billCount > 1 ? 's' : ''}`
+    }
+    return { total: summary.totalReceivable, count: billCount, subLabel }
+  }, [customerKhata, receipts])
 
   // Simple 1-liner Scrap Stock (same calculation as ScrapTab, zero clutter!)
   const scrapOneLiner = useMemo(() => {
@@ -545,7 +559,7 @@ export function DashboardTab({
             {formatRs(kpis.totalSale)}
           </div>
           <div className="text-[10px] font-semibold leading-tight text-emerald-100/90">
-            Vasool: {formatRs(udhaarVasool)}
+            Udhaar Vasool: {formatRs(udhaarVasool)}
           </div>
         </button>
 
@@ -667,7 +681,7 @@ export function DashboardTab({
             {formatRs(customerDueStats.total)}
           </div>
           <div className="text-[10px] font-semibold leading-tight text-sky-100/90">
-            {customerDueStats.count} customer/bills
+            {customerDueStats.subLabel}
           </div>
         </button>
 
