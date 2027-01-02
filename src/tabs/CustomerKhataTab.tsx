@@ -1,25 +1,43 @@
-import { ChevronDown, ChevronUp, MessageCircle, Phone, Plus, Search, UserPlus, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, MessageCircle, Phone, Plus, ReceiptText, Search, UserPlus, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { CurrencyInput } from '../components/CurrencyInput'
+import { ACCOUNT_CHANNELS } from '../lib/financeHelpers'
 import { formatDateTime, formatRs, generateId, matchesSearchQuery, sanitizeNumberInput } from '../lib/format'
-import type { CustomerKhataEntry } from '../types'
+import type { AccountChannel, CustomerKhataEntry, CustomerKhataTx, Receipt } from '../types'
 
 interface CustomerKhataTabProps {
   entries: CustomerKhataEntry[]
+  receipts?: Receipt[]
   shopShortName: string
   onSaveCustomer: (entry: CustomerKhataEntry) => void
   onAddTransaction: (customerId: string, type: 'udhaar' | 'payment', amount: number, note: string) => void
+  onPreviewReceipt?: (receipt: Receipt) => void
+  onReceiveForReceipt?: (
+    receipt: Receipt,
+    amount: number,
+    method: 'Cash' | 'Transfer',
+    channel?: AccountChannel,
+    trxId?: string,
+  ) => void
 }
 
 export function CustomerKhataTab({
   entries,
+  receipts = [],
   shopShortName,
   onSaveCustomer,
   onAddTransaction,
+  onPreviewReceipt,
+  onReceiveForReceipt,
 }: CustomerKhataTabProps) {
   const [search, setSearch] = useState('')
   const [addOpen, setAddOpen] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const [txModal, setTxModal] = useState<{ customer: CustomerKhataEntry; type: 'udhaar' | 'payment' } | null>(null)
+  const [txModal, setTxModal] = useState<{
+    customer: CustomerKhataEntry
+    type: 'udhaar' | 'payment'
+    receipt?: Receipt
+  } | null>(null)
 
   const [newName, setNewName] = useState('')
   const [newPhone, setNewPhone] = useState('')
@@ -28,6 +46,42 @@ export function CustomerKhataTab({
 
   const [txAmount, setTxAmount] = useState('')
   const [txNote, setTxNote] = useState('')
+  const [payMethod, setPayMethod] = useState<'Cash' | 'Transfer'>('Cash')
+  const [payChannel, setPayChannel] = useState<AccountChannel>('jazzcash')
+  const [payTrxId, setPayTrxId] = useState('')
+
+  const receiptById = useMemo(() => {
+    const m = new Map<string, Receipt>()
+    for (const r of receipts) {
+      if (!r.deletedAt) m.set(r.id, r)
+    }
+    return m
+  }, [receipts])
+
+  const receiptByInvoice = useMemo(() => {
+    const m = new Map<string, Receipt>()
+    for (const r of receipts) {
+      if (!r.deletedAt && r.invoiceNumber) {
+        m.set(r.invoiceNumber.trim().toLowerCase(), r)
+      }
+    }
+    return m
+  }, [receipts])
+
+  const findLinkedReceipt = (tx: CustomerKhataTx): Receipt | undefined => {
+    if (tx.id.startsWith('ctx_')) {
+      const hit = receiptById.get(tx.id.slice(4))
+      if (hit) return hit
+    }
+    if (tx.note) {
+      const m = tx.note.match(/Bill\s*#\s*([^\s•—]+)/i)
+      if (m?.[1]) {
+        const hit = receiptByInvoice.get(m[1].trim().toLowerCase())
+        if (hit) return hit
+      }
+    }
+    return undefined
+  }
 
   const stats = useMemo(() => {
     let totalReceivable = 0
@@ -78,14 +132,46 @@ export function CustomerKhataTab({
     setAddOpen(false)
   }
 
+  const openTxModal = (
+    customer: CustomerKhataEntry,
+    type: 'udhaar' | 'payment',
+    receipt?: Receipt,
+  ) => {
+    setTxModal({ customer, type, receipt })
+    setPayMethod('Cash')
+    setPayChannel('jazzcash')
+    setPayTrxId('')
+    if (receipt) {
+      const due = Math.max(0, receipt.remainingBalance ?? 0)
+      setTxAmount(due > 0 ? String(due) : '')
+      setTxNote(`Bill #${receipt.invoiceNumber}`)
+    } else {
+      setTxAmount('')
+      setTxNote('')
+    }
+  }
+
   const handleSaveTx = (e: React.FormEvent) => {
     e.preventDefault()
     if (!txModal) return
     const amt = Math.max(0, Math.round(sanitizeNumberInput(txAmount)))
     if (amt <= 0) return
-    onAddTransaction(txModal.customer.id, txModal.type, amt, txNote.trim())
+    if (txModal.type === 'payment' && txModal.receipt && onReceiveForReceipt) {
+      const due = Math.max(0, txModal.receipt.remainingBalance ?? amt)
+      const applied = Math.min(amt, due > 0 ? due : amt)
+      onReceiveForReceipt(
+        txModal.receipt,
+        applied,
+        payMethod,
+        payMethod === 'Transfer' ? payChannel : undefined,
+        payMethod === 'Transfer' ? payTrxId.trim() || undefined : undefined,
+      )
+    } else {
+      onAddTransaction(txModal.customer.id, txModal.type, amt, txNote.trim())
+    }
     setTxAmount('')
     setTxNote('')
+    setPayTrxId('')
     setTxModal(null)
   }
 
@@ -227,7 +313,7 @@ export function CustomerKhataTab({
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => setTxModal({ customer: c, type: 'udhaar' })}
+                      onClick={() => openTxModal(c, 'udhaar')}
                       className="flex h-9 items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-900"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -235,7 +321,7 @@ export function CustomerKhataTab({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setTxModal({ customer: c, type: 'payment' })}
+                      onClick={() => openTxModal(c, 'payment')}
                       className="flex h-9 items-center gap-1 rounded-xl bg-[#146356] px-3 text-xs font-bold text-white"
                     >
                       + Payment
@@ -269,29 +355,90 @@ export function CustomerKhataTab({
                       <div className="space-y-1.5">
                         {[...c.transactions]
                           .sort((a, b) => b.at - a.at)
-                          .map((tx) => (
-                            <div
-                              key={tx.id}
-                              className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-xs ring-1 ring-slate-200/70"
-                            >
-                              <div>
-                                <div className="font-bold text-slate-800">
-                                  {tx.note || (tx.type === 'udhaar' ? 'Udhaar Added' : 'Payment Received')}
-                                </div>
-                                <div className="text-[10px] text-slate-400">
-                                  {formatDateTime(tx.at).full}
-                                </div>
-                              </div>
-                              <span
-                                className={`tabular-nums font-extrabold ${
-                                  tx.type === 'udhaar' ? 'text-amber-800' : 'text-emerald-700'
-                                }`}
+                          .map((tx) => {
+                            const linkedReceipt = tx.type === 'udhaar' ? findLinkedReceipt(tx) : undefined
+                            const billDue = linkedReceipt
+                              ? Math.max(0, linkedReceipt.remainingBalance ?? 0)
+                              : 0
+                            const billReceived = linkedReceipt
+                              ? Math.max(0, tx.amount - billDue)
+                              : 0
+                            return (
+                              <div
+                                key={tx.id}
+                                className="rounded-xl bg-white px-3 py-2.5 text-xs ring-1 ring-slate-200/70"
                               >
-                                {tx.type === 'udhaar' ? '+' : '-'}
-                                {formatRs(tx.amount)}
-                              </span>
-                            </div>
-                          ))}
+                                <div className="flex items-start justify-between gap-2">
+                                  {linkedReceipt && onPreviewReceipt ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onPreviewReceipt(linkedReceipt)}
+                                      className="group min-w-0 flex-1 text-left transition active:scale-[0.99]"
+                                    >
+                                      <div className="flex flex-wrap items-center gap-1.5 font-bold text-slate-900 group-hover:text-[#146356]">
+                                        <ReceiptText className="h-3.5 w-3.5 shrink-0 text-[#146356]" />
+                                        <span className="underline decoration-emerald-300 underline-offset-2">
+                                          {tx.note || `Bill #${linkedReceipt.invoiceNumber}`}
+                                        </span>
+                                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#146356]">
+                                          Preview
+                                        </span>
+                                      </div>
+                                      <div className="mt-0.5 text-[10px] text-slate-400">
+                                        {formatDateTime(tx.at).full}
+                                      </div>
+                                    </button>
+                                  ) : (
+                                    <div className="min-w-0 flex-1">
+                                      <div className="font-bold text-slate-800">
+                                        {tx.note || (tx.type === 'udhaar' ? 'Udhaar Added' : 'Payment Received')}
+                                      </div>
+                                      <div className="text-[10px] text-slate-400">
+                                        {formatDateTime(tx.at).full}
+                                      </div>
+                                    </div>
+                                  )}
+                                  <span
+                                    className={`shrink-0 tabular-nums font-extrabold ${
+                                      tx.type === 'udhaar' ? 'text-amber-800' : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    {tx.type === 'udhaar' ? '+' : '-'}
+                                    {formatRs(tx.amount)}
+                                  </span>
+                                </div>
+
+                                {linkedReceipt && (
+                                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                                    <div className="flex flex-wrap items-center gap-2 text-[10.5px] font-bold">
+                                      <span className="text-emerald-700">
+                                        Mila: {formatRs(billReceived)}
+                                      </span>
+                                      <span className="text-slate-300">•</span>
+                                      {billDue > 0 ? (
+                                        <span className="text-amber-800">
+                                          Baqi: {formatRs(billDue)}
+                                        </span>
+                                      ) : (
+                                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[9.5px] font-extrabold text-emerald-800">
+                                          Cleared ✓
+                                        </span>
+                                      )}
+                                    </div>
+                                    {billDue > 0 && onReceiveForReceipt && (
+                                      <button
+                                        type="button"
+                                        onClick={() => openTxModal(c, 'payment', linkedReceipt)}
+                                        className="h-7 rounded-lg bg-[#146356] px-2.5 text-[10.5px] font-extrabold text-white shadow-2xs active:scale-95"
+                                      >
+                                        Baqi Wasool
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })}
                       </div>
                     )}
                   </div>
@@ -373,57 +520,161 @@ export function CustomerKhataTab({
       )}
 
       {/* Add Udhaar / Receive Payment Modal */}
-      {txModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
-          onClick={() => setTxModal(null)}
-        >
-          <form
-            onSubmit={handleSaveTx}
-            className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+      {txModal && (() => {
+        const linked = txModal.receipt
+        const billDue = linked ? Math.max(0, linked.remainingBalance ?? 0) : 0
+        const enteredAmt = Math.max(0, Math.round(sanitizeNumberInput(txAmount)))
+        const nextRemaining = linked ? Math.max(0, billDue - enteredAmt) : 0
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
+            onClick={() => setTxModal(null)}
           >
-            <h3 className="text-sm font-extrabold text-slate-900">
-              {txModal.type === 'udhaar' ? 'Add Udhaar' : 'Receive Payment'} — {txModal.customer.name}
-            </h3>
-            <input
-              type="number"
-              inputMode="numeric"
-              min="1"
-              required
-              autoFocus
-              value={txAmount}
-              onChange={(e) => setTxAmount(e.target.value)}
-              placeholder="Amount (Rs.)"
-              className="tabular-nums mt-3 h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-extrabold"
-            />
-            <input
-              type="text"
-              value={txNote}
-              onChange={(e) => setTxNote(e.target.value)}
-              placeholder="Optional note (e.g., Cash received / INV-012)"
-              className="mt-2.5 h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs"
-            />
-            <div className="mt-4 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setTxModal(null)}
-                className="h-10 flex-1 rounded-xl border border-slate-200 text-xs font-bold"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className={`h-10 flex-1 rounded-xl text-xs font-extrabold text-white ${
-                  txModal.type === 'udhaar' ? 'bg-amber-600' : 'bg-[#146356]'
-                }`}
-              >
-                Save
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+            <form
+              onSubmit={handleSaveTx}
+              className="w-full max-w-sm space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    {txModal.type === 'udhaar'
+                      ? 'Add Udhaar'
+                      : linked
+                        ? `Baqi Wasool — #${linked.invoiceNumber}`
+                        : 'Receive Payment'}
+                  </h3>
+                  <p className="text-[11px] font-medium text-slate-500">
+                    {txModal.customer.name}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTxModal(null)}
+                  className="text-slate-400"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {linked && (
+                <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs">
+                  <span className="font-bold text-amber-900">Abhi Baqi hai:</span>
+                  <span className="tabular-nums font-extrabold text-amber-950">
+                    {formatRs(billDue)}
+                  </span>
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                  {txModal.type === 'udhaar' ? 'Udhaar Amount (Rs.)' : 'Kitne Receive Kiye? (Rs.)'}
+                </label>
+                <CurrencyInput
+                  value={txAmount}
+                  required
+                  placeholder="0"
+                  ariaLabel="Transaction amount in PKR"
+                  onValueChange={(num) => setTxAmount(num > 0 ? String(num) : '')}
+                  className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-3"
+                  inputClassName="text-sm font-extrabold text-slate-900"
+                />
+              </div>
+
+              {linked && txModal.type === 'payment' && (
+                <>
+                  {enteredAmt > 0 && (
+                    <div
+                      className={`rounded-xl border px-3 py-1.5 text-[11.5px] font-extrabold ${
+                        nextRemaining === 0
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                          : 'border-amber-200 bg-amber-50 text-amber-900'
+                      }`}
+                    >
+                      {nextRemaining === 0
+                        ? 'Bill poora Clear ho jayega ✓'
+                        : `Naya Baqi: ${formatRs(nextRemaining)}`}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['Cash', 'Transfer'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setPayMethod(m)}
+                        className={`h-9 rounded-xl text-xs font-extrabold transition ${
+                          payMethod === m
+                            ? 'bg-[#146356] text-white'
+                            : 'border border-slate-200 bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        {m === 'Cash' ? 'Cash (Upar Galla)' : 'Transfer / Account'}
+                      </button>
+                    ))}
+                  </div>
+
+                  {payMethod === 'Transfer' && (
+                    <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                      <div className="grid grid-cols-3 gap-1">
+                        {ACCOUNT_CHANNELS.map((ch) => (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() => setPayChannel(ch.id)}
+                            className={`h-8 rounded-lg text-[10.5px] font-extrabold ${
+                              payChannel === ch.id
+                                ? 'bg-slate-900 text-white'
+                                : 'border border-slate-200 bg-white text-slate-600'
+                            }`}
+                          >
+                            {ch.label}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="text"
+                        value={payTrxId}
+                        onChange={(e) => setPayTrxId(e.target.value)}
+                        placeholder="Trx ID (optional)"
+                        className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+
+              {!linked && (
+                <input
+                  type="text"
+                  value={txNote}
+                  onChange={(e) => setTxNote(e.target.value)}
+                  placeholder="Optional note (e.g., Cash received / INV-012)"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs"
+                />
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setTxModal(null)}
+                  className="h-10 flex-1 rounded-xl border border-slate-200 text-xs font-bold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className={`h-10 flex-1 rounded-xl text-xs font-extrabold text-white ${
+                    txModal.type === 'udhaar' ? 'bg-amber-600' : 'bg-[#146356]'
+                  }`}
+                >
+                  {linked ? 'Receive Save Karein' : 'Save'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )
+      })()}
     </div>
   )
 }

@@ -7,6 +7,7 @@ export interface GoLiveResetOptions {
   clearCashAndAccounts: boolean
   clearPartiesAndLogs: boolean
   clearScrapTransactions: boolean
+  clearItemsAndPhotos: boolean
   resetReceiptSeq: boolean
 }
 
@@ -20,6 +21,7 @@ interface GoLiveResetModalProps {
     cashAndAccounts: number
     partiesAndLogs: number
     scrapTx: number
+    items: number
   }
   onClose: () => void
   onVerifyOwnerPin: (pin: string) => Promise<boolean>
@@ -46,6 +48,7 @@ export function GoLiveResetModal({
     clearCashAndAccounts: true,
     clearPartiesAndLogs: true,
     clearScrapTransactions: false, // OFF by default — keep scrap untouched unless explicitly checked
+    clearItemsAndPhotos: false, // OFF by default — keep products/items untouched unless explicitly checked
     resetReceiptSeq: false, // OFF by default — keep receipt numbering untouched unless explicitly checked
   })
   const [pin, setPin] = useState('')
@@ -65,6 +68,7 @@ export function GoLiveResetModal({
     opts.clearCashAndAccounts ||
     opts.clearPartiesAndLogs ||
     opts.clearScrapTransactions ||
+    opts.clearItemsAndPhotos ||
     opts.resetReceiptSeq
 
   const readyToCountdown =
@@ -220,7 +224,7 @@ export function GoLiveResetModal({
               <div className="font-extrabold">Ye Cheezein 100% Mehfooz Rahengi (Delete NAHI Hongi):</div>
               <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] font-medium">
                 <li>Shop Settings, Logo, Logo Size, Receipt Style, Printer IP, Themes</li>
-                <li>Saari Products / Items, Barcodes, Prices, Photos &amp; Stock</li>
+                <li>Saari Products / Items, Barcodes, Prices, Photos &amp; Stock (jab tak neeche tick na karein)</li>
                 <li>Scrap Categories / Types &amp; Rates (jab tak neeche tick na karein)</li>
                 <li>Saare Larke (Staff Roster), Logins, Permissions &amp; Owner PINs</li>
               </ul>
@@ -252,6 +256,10 @@ export function GoLiveResetModal({
                   {
                     key: 'clearScrapTransactions',
                     label: `Scrap Intakes & Sales (${counts.scrapTx}) — Default OFF (scrap mehfooz rakhein)`,
+                  },
+                  {
+                    key: 'clearItemsAndPhotos',
+                    label: `Saari Products / Items & Photos (${counts.items}) — Default OFF (items mehfooz rakhein)`,
                   },
                   {
                     key: 'resetReceiptSeq',

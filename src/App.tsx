@@ -257,7 +257,7 @@ export function App() {
   const [authReady, setAuthReady] = useState(false)
   const [activeTab, setActiveTab] = useState<TabId>('register')
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [pinUnlocked, setPinUnlocked] = useState(false)
+  const [pinUnlocked, setPinUnlocked] = useState(true)
   const [pinModalOpen, setPinModalOpen] = useState(false)
   const [pendingPinTab, setPendingPinTab] = useState<'dashboard' | 'reports' | null>(null)
 
@@ -610,6 +610,7 @@ export function App() {
         setStaffPermissions(resolved.permissions)
         permissionsRef.current = resolved.permissions
         setAssignedSalesman(resolved.salesmanName)
+        if (resolved.role === 'owner') setPinUnlocked(true)
         setAuthReady(true)
 
         // Silent background verification — immediately locks/updates if Owner revoked or changed permissions
@@ -623,6 +624,8 @@ export function App() {
               setReceipts([])
               setHeldBills([])
               setPinUnlocked(false)
+            } else if (fresh.role === 'owner') {
+              setPinUnlocked(true)
             }
             setCloudRole(fresh.role)
             setStaffPermissions(fresh.permissions)
@@ -646,6 +649,7 @@ export function App() {
         setStaffPermissions(resolved.permissions)
         permissionsRef.current = resolved.permissions
         setAssignedSalesman(resolved.salesmanName)
+        if (resolved.role === 'owner') setPinUnlocked(true)
         setAuthReady(true)
       }
 
@@ -1823,6 +1827,194 @@ export function App() {
       setSalesman(preferred)
     }
   }, [cloudRole, assignedSalesman, activeBillingSalesmen, settings.defaultSalesman, salesman])
+
+  // --- Android / Browser Back Button Navigation Guard ---
+  const backTabHistoryRef = useRef<TabId[]>([])
+  const skipNextTabPushRef = useRef(false)
+  const backGuardInitRef = useRef(false)
+  const lastBackExitAtRef = useRef(0)
+  const backStateRef = useRef<{
+    activeTab: TabId
+    isOwnerCloud: boolean
+    isAttendanceOnlyStaff: boolean
+    hasOverlay: boolean
+    closeTopOverlay: () => boolean
+  }>({
+    activeTab,
+    isOwnerCloud,
+    isAttendanceOnlyStaff,
+    hasOverlay: false,
+    closeTopOverlay: () => false,
+  })
+  const closeTopOverlay = (): boolean => {
+    if (ownerPinPrompt) {
+      setOwnerPinPrompt(null)
+      return true
+    }
+    if (editingReceipt) {
+      setEditingReceipt(null)
+      return true
+    }
+    if (approvalPreviewReceipt) {
+      setApprovalPreviewReceipt(null)
+      return true
+    }
+    if (quickExpenseOpen) {
+      setQuickExpenseOpen(false)
+      return true
+    }
+    if (goLiveResetOpen) {
+      setGoLiveResetOpen(false)
+      return true
+    }
+    if (closeDayOpen) {
+      setCloseDayOpen(false)
+      return true
+    }
+    if (pinModalOpen) {
+      setPinModalOpen(false)
+      return true
+    }
+    if (accessRequestsOpen) {
+      setAccessRequestsOpen(false)
+      return true
+    }
+    if (approvalsOpen) {
+      setApprovalsOpen(false)
+      return true
+    }
+    if (chaiOpen) {
+      setChaiOpen(false)
+      return true
+    }
+    if (queueOpen) {
+      setQueueOpen(false)
+      return true
+    }
+    if (sidebarOpen) {
+      setSidebarOpen(false)
+      return true
+    }
+    return false
+  }
+  const hasTopOverlay = Boolean(
+    ownerPinPrompt ||
+      editingReceipt ||
+      approvalPreviewReceipt ||
+      quickExpenseOpen ||
+      goLiveResetOpen ||
+      closeDayOpen ||
+      pinModalOpen ||
+      accessRequestsOpen ||
+      approvalsOpen ||
+      chaiOpen ||
+      queueOpen ||
+      sidebarOpen,
+  )
+  backStateRef.current = {
+    activeTab,
+    isOwnerCloud,
+    isAttendanceOnlyStaff,
+    hasOverlay: hasTopOverlay,
+    closeTopOverlay,
+  }
+
+  // Push sentinel history entry once signed in so first Back never closes the app
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isCloudMember) {
+      backGuardInitRef.current = false
+      backTabHistoryRef.current = []
+      return
+    }
+    if (!backGuardInitRef.current) {
+      backGuardInitRef.current = true
+      backTabHistoryRef.current = [backStateRef.current.activeTab]
+      try {
+        window.history.replaceState({ hananGuard: 'root', tab: backStateRef.current.activeTab }, '')
+        window.history.pushState({ hananGuard: 'stay', tab: backStateRef.current.activeTab }, '')
+      } catch {
+        // ignore history restrictions
+      }
+    }
+  }, [isCloudMember])
+
+  // Record tab transitions in our in-app back stack
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isCloudMember || !backGuardInitRef.current) return
+    if (skipNextTabPushRef.current) {
+      skipNextTabPushRef.current = false
+      return
+    }
+    const stack = backTabHistoryRef.current
+    if (stack[stack.length - 1] !== activeTab) {
+      stack.push(activeTab)
+      if (stack.length > 25) stack.shift()
+      try {
+        window.history.pushState({ hananGuard: 'tab', tab: activeTab }, '')
+      } catch {
+        // ignore
+      }
+    }
+  }, [activeTab, isCloudMember])
+
+  // Listen to Android navigation bar / browser Back button
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const handlePopState = () => {
+      if (!backGuardInitRef.current) return
+      const cur = backStateRef.current
+      // 1. Close topmost open modal/preview/sidebar first
+      if (cur.closeTopOverlay()) {
+        try {
+          window.history.pushState({ hananGuard: 'stay', tab: cur.activeTab }, '')
+        } catch {
+          // ignore
+        }
+        return
+      }
+      // 2. Navigate back to previous tab in history
+      const stack = backTabHistoryRef.current
+      if (stack.length > 1) {
+        stack.pop()
+        const prevTab = stack[stack.length - 1]
+        skipNextTabPushRef.current = true
+        setActiveTab(prevTab)
+        try {
+          window.history.pushState({ hananGuard: 'tab', tab: prevTab }, '')
+        } catch {
+          // ignore
+        }
+        return
+      }
+      // 3. If not on Home tab, return to Home first
+      const homeTab: TabId = cur.isOwnerCloud ? 'dashboard' : 'register'
+      if (!cur.isAttendanceOnlyStaff && cur.activeTab !== homeTab) {
+        backTabHistoryRef.current = [homeTab]
+        skipNextTabPushRef.current = true
+        setActiveTab(homeTab)
+        try {
+          window.history.pushState({ hananGuard: 'stay', tab: homeTab }, '')
+        } catch {
+          // ignore
+        }
+        return
+      }
+      // 4. Already at Home with no modal open: require double-Back within 2.2s to exit
+      const now = Date.now()
+      if (now - lastBackExitAtRef.current < 2200) {
+        return
+      }
+      lastBackExitAtRef.current = now
+      try {
+        window.history.pushState({ hananGuard: 'root', tab: cur.activeTab }, '')
+      } catch {
+        // ignore
+      }
+      showToast('App band karne ke liye dobara Back dabayein', 'info')
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [showToast])
 
   // Live 1-bit monochrome logo dithering pipeline (high-res for bigger receipt logo)
   useEffect(() => {
@@ -3094,6 +3286,7 @@ export function App() {
       const combined = newEntries.length > 0 ? [...existingBreakdown, ...newEntries] : existingBreakdown
       const addedTotal = newEntries.reduce((s, p) => s + Math.max(0, Math.round(p.amount || 0)), 0)
       const prevDue = Math.max(0, receipt.remainingBalance ?? 0)
+      const paidAmount = addedTotal > 0 ? addedTotal : prevDue
       const nextDue = newEntries.length > 0 ? Math.max(0, prevDue - addedTotal) : 0
       const isCleared = nextDue <= 0
       setReceipts((prev) =>
@@ -3122,20 +3315,83 @@ export function App() {
           )
         })
       }
+      // Keep linked Customer Udhaar Khata in sync strictly ONCE (no double-entry)
+      if (paidAmount > 0 && roleRef.current === 'owner') {
+        const invKey = (receipt.invoiceNumber || '').trim().toLowerCase()
+        const linkedCust = customerKhataRef.current.find((c) =>
+          c.transactions.some(
+            (t) =>
+              t.id === `ctx_${receipt.id}` ||
+              (t.type === 'udhaar' &&
+                invKey &&
+                (t.note || '').trim().toLowerCase() === `bill #${invKey}`),
+          ),
+        )
+        if (linkedCust) {
+          const payTxId = `ckp_${receipt.id}_${settledAt}`
+          const payTx = {
+            id: payTxId,
+            type: 'payment' as const,
+            amount: paidAmount,
+            note: `Payment — Bill #${receipt.invoiceNumber} (${method})`,
+            at: settledAt,
+          }
+          const updatedCust: CustomerKhataEntry = {
+            ...linkedCust,
+            paymentsReceived: linkedCust.paymentsReceived + paidAmount,
+            transactions: [payTx, ...linkedCust.transactions],
+            updatedAt: settledAt,
+          }
+          const nextKhata = customerKhataRef.current.map((c) =>
+            c.id === linkedCust.id ? updatedCust : c,
+          )
+          customerKhataRef.current = nextKhata
+          setCustomerKhata(nextKhata)
+          if (userRef.current) {
+            void setDoc(doc(db, 'customer_khata', updatedCust.id), updatedCust).catch(() => {
+              showToast('Could not sync Customer Khata payment.', 'error')
+            })
+          }
+        }
+      }
       logActivity(
         'Biyana Settlement',
-        `${receipt.invoiceNumber}: paid ${addedTotal > 0 ? addedTotal : prevDue} (${method}) — ${isCleared ? 'CLEARED 100%' : `Rem ${nextDue}`}`,
+        `${receipt.invoiceNumber}: paid ${paidAmount} (${method}) — ${isCleared ? 'CLEARED 100%' : `Rem ${nextDue}`}`,
         userRef.current?.displayName || 'Owner',
         receipt.invoiceNumber,
       )
       showToast(
         isCleared
           ? `Balance cleared for ${receipt.invoiceNumber}!`
-          : `Partial payment recorded — remaining Rs. ${nextDue}`,
+          : `Payment received — baqi Rs. ${nextDue}`,
         'success',
       )
     },
     [logActivity, showToast],
+  )
+
+  const handleReceiveCustomerKhataForReceipt = useCallback(
+    (
+      receipt: Receipt,
+      amount: number,
+      method: 'Cash' | 'Transfer',
+      channel?: AccountChannel,
+      trxId?: string,
+    ) => {
+      const safeAmt = Math.max(0, Math.round(amount))
+      if (safeAmt <= 0) return
+      const now = Date.now()
+      const entry: PaymentEntry = {
+        id: generateId('pay'),
+        source: method === 'Transfer' ? channel || 'jazzcash' : 'cash',
+        amount: safeAmt,
+        trxId: trxId || undefined,
+        at: now,
+        note: 'Khata Wasool',
+      }
+      handleSettleReceiptBalance(receipt, method, [entry])
+    },
+    [handleSettleReceiptBalance],
   )
 
   const handleSaveBill = useCallback(() => {
@@ -4829,6 +5085,12 @@ export function App() {
           { name: 'scrap_sales', label: 'Scrap Sales' },
         )
       }
+      if (options.clearItemsAndPhotos) {
+        collectionsToClear.push(
+          { name: 'items', label: 'Products / Items' },
+          { name: 'item_photos', label: 'Product Photos' },
+        )
+      }
 
       let deletedCount = 0
       const errors: string[] = []
@@ -4854,7 +5116,7 @@ export function App() {
         }
       }
 
-      // Clear matching local React state (Settings, Items, Scrap Categories/Rates, Staff Roster/Logins & Owners stay 100% untouched!)
+      // Clear matching local React state (Settings, Scrap Categories/Rates, Staff Roster/Logins & Owners stay 100% untouched!)
       if (options.clearReceiptsAndHeld) {
         setReceipts([])
         setHeldBills([])
@@ -4895,6 +5157,13 @@ export function App() {
           }
           return resetCats
         })
+      }
+      if (options.clearItemsAndPhotos) {
+        for (const item of catalogRef.current) {
+          void deleteLocalItemPhoto(item.id).catch(() => {})
+        }
+        catalogRef.current = []
+        setCatalog([])
       }
       if (options.resetReceiptSeq) {
         handleUpdateSettings({ nextInvoiceSeq: 1 })
@@ -6572,9 +6841,12 @@ export function App() {
         ) : activeTab === 'customer_khata' && isOwnerCloud ? (
           <CustomerKhataTab
             entries={customerKhata}
+            receipts={receipts}
             shopShortName={settings.shortName}
             onSaveCustomer={handleSaveCustomerKhata}
             onAddTransaction={handleAddCustomerKhataTx}
+            onPreviewReceipt={(r) => setApprovalPreviewReceipt(r)}
+            onReceiveForReceipt={handleReceiveCustomerKhataForReceipt}
           />
         ) : activeTab === 'trash' && isOwnerCloud ? (
           <TrashTab
@@ -6813,6 +7085,7 @@ export function App() {
               maalTrips.length +
               chaiSlips.length,
             scrapTx: scrapIntakes.length + scrapSales.length,
+            items: catalog.length,
           }}
           onClose={() => setGoLiveResetOpen(false)}
           onVerifyOwnerPin={handleVerifyAttendanceOwnerPin}
