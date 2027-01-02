@@ -492,4 +492,63 @@ html[data-theme="emerald"] #printable-thermal-receipt .bg-black {
   color: #FFFFFF !important;
 }
 
+/* --- Startup Splash Animations (60fps GPU-friendly) --- */
+@keyframes splash-float {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-7px) scale(1.02); }
+}
+
+@keyframes splash-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes splash-pulse-ring {
+  0% { transform: scale(0.92); opacity: 0.55; }
+  70% { transform: scale(1.28); opacity: 0; }
+  100% { transform: scale(1.28); opacity: 0; }
+}
+
+@keyframes splash-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+
+@keyframes splash-dot {
+  0%, 80%, 100% { transform: scale(0.65); opacity: 0.4; }
+  40% { transform: scale(1.1); opacity: 1; }
+}
+
+@keyframes splash-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-splash-float {
+  animation: splash-float 2.6s ease-in-out infinite;
+}
+
+.animate-splash-orbit {
+  animation: splash-spin 2.2s linear infinite;
+}
+
+.animate-splash-orbit-slow {
+  animation: splash-spin 6s linear infinite reverse;
+}
+
+.animate-splash-pulse {
+  animation: splash-pulse-ring 2.2s ease-out infinite;
+}
+
+.animate-splash-pulse-delay {
+  animation: splash-pulse-ring 2.2s ease-out 0.9s infinite;
+}
+
+.animate-splash-shimmer {
+  animation: splash-shimmer 1.35s ease-in-out infinite;
+}
+
+.animate-splash-fade {
+  animation: splash-fade-in 0.38s ease-out both;
+}
+
 

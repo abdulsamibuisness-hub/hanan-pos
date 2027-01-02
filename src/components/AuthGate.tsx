@@ -91,37 +91,108 @@ export function AuthGate({
   if (!authReady) {
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false
     const stageText = isOffline
-      ? 'Offline mode — local session check ho raha hai…'
-      : loadPct < 45
-        ? 'Checking account access…'
-        : loadPct < 80
-          ? 'Account verify ho raha hai…'
-          : 'POS khul raha hai…'
+      ? 'Offline mode — local data ready ho raha hai'
+      : loadPct < 38
+        ? 'Bismillah — Account check ho raha hai'
+        : loadPct < 75
+          ? 'Dukan ka live data sync ho raha hai'
+          : 'POS ready — bas ek pal'
+    const tipIndex = Math.floor(loadSeconds / 1.6) % 3
+    const shopTips = [
+      'Steel • Electronics • Crockery',
+      'Bills • Udhaar • Scrap • Haazri',
+      'Sab hisaab aapki jeb mein',
+    ]
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F6F4EE] p-6 text-center">
-        <img
-          src={hananLogo}
-          alt="Hanan Crockery Centre"
-          className="mb-4 h-20 w-20 rounded-2xl border border-[#E5E2D9] bg-white object-contain p-1.5 shadow-sm"
+      <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-[#EEF6F2] via-[#F6F4EE] to-[#E6F2EE] p-6 text-center">
+        {/* Soft animated ambient glow blobs */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 -left-24 h-64 w-64 rounded-full bg-emerald-300/25 blur-3xl"
         />
-        <div className="text-sm font-bold text-[#1C211E]">{stageText}</div>
-        <div className="mt-4 w-full max-w-[240px]">
-          <div className="mb-1.5 flex items-center justify-between text-[11px] font-extrabold text-[#146356]">
-            <span className="inline-flex items-center gap-1.5">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              Loading
-            </span>
-            <span className="tabular-nums">{loadPct}%</span>
-          </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E2EFEA]">
-            <div
-              style={{ width: `${loadPct}%` }}
-              className="h-full rounded-full bg-[#146356] transition-[width] duration-150 ease-out"
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-24 -bottom-24 h-72 w-72 rounded-full bg-amber-300/20 blur-3xl"
+        />
+
+        {/* Floating Animated Brand Emblem */}
+        <div className="relative mb-6 flex h-32 w-32 items-center justify-center">
+          {/* Expanding pulse rings */}
+          <span
+            aria-hidden="true"
+            className="animate-splash-pulse absolute inset-1 rounded-full border-2 border-[#146356]/35"
+          />
+          <span
+            aria-hidden="true"
+            className="animate-splash-pulse-delay absolute inset-1 rounded-full border-2 border-amber-400/40"
+          />
+          {/* Orbiting emerald arc */}
+          <span
+            aria-hidden="true"
+            className="animate-splash-orbit absolute inset-0 rounded-full border-[3px] border-transparent border-t-[#146356] border-r-emerald-400"
+          />
+          {/* Outer subtle dashed orbit */}
+          <span
+            aria-hidden="true"
+            className="animate-splash-orbit-slow absolute -inset-2.5 rounded-full border border-dashed border-[#146356]/25"
+          />
+          {/* Floating logo tile */}
+          <div className="animate-splash-float relative flex h-24 w-24 items-center justify-center rounded-3xl border border-white/80 bg-white p-2 shadow-xl shadow-[#146356]/15">
+            <img
+              src={hananLogo}
+              alt="Hanan Crockery Centre"
+              className="h-full w-full rounded-2xl object-contain"
             />
           </div>
         </div>
+
+        {/* Shop Title & Rotating Tagline */}
+        <h1 className="animate-splash-fade text-lg font-black tracking-tight text-[#0F4E44]">
+          Hanan Crockery Centre
+        </h1>
+        <p
+          key={tipIndex}
+          className="animate-splash-fade mt-1 min-h-[18px] text-[11.5px] font-bold tracking-wide text-[#5A625D]"
+        >
+          {shopTips[tipIndex]}
+        </p>
+
+        {/* Animated Shimmer Progress Bar */}
+        <div className="mt-6 w-full max-w-[260px] rounded-2xl border border-white/80 bg-white/80 p-3.5 shadow-sm backdrop-blur-xs">
+          <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-extrabold text-[#146356]">
+            <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-600" />
+              <span className="truncate">{stageText}</span>
+            </span>
+            <span className="shrink-0 rounded-full bg-[#E2EFEA] px-2 py-0.5 tabular-nums text-[10.5px] font-black text-[#0F4E44]">
+              {loadPct}%
+            </span>
+          </div>
+          <div className="relative h-3 w-full overflow-hidden rounded-full bg-[#DCECE6]">
+            <div
+              style={{ width: `${loadPct}%` }}
+              className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-[#0F4E44] via-[#146356] to-emerald-500 transition-[width] duration-150 ease-out"
+            >
+              <span
+                aria-hidden="true"
+                className="animate-splash-shimmer absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/55 to-transparent"
+              />
+            </div>
+          </div>
+          {/* Bouncing dots */}
+          <div className="mt-2.5 flex items-center justify-center gap-1.5">
+            {[0, 0.16, 0.32].map((delay) => (
+              <span
+                key={delay}
+                style={{ animation: `splash-dot 1.2s ease-in-out ${delay}s infinite` }}
+                className="h-1.5 w-1.5 rounded-full bg-[#146356]"
+              />
+            ))}
+          </div>
+        </div>
+
         {loadSeconds >= 5 && (
-          <div className="mt-5 flex flex-col items-center gap-2">
+          <div className="animate-splash-fade mt-5 flex flex-col items-center gap-2">
             <p className="max-w-[260px] text-[11.5px] font-medium text-[#5A625D]">
               {isOffline
                 ? 'Internet band hai — pehli dafa login ke liye net zaroori hai.'
