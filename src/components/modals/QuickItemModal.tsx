@@ -6,6 +6,8 @@ import { sanitizeNumberInput } from '../../lib/format'
 interface QuickItemModalProps {
   open: boolean
   initialName?: string
+  categories?: string[]
+  canSaveToCatalog?: boolean
   onClose: () => void
   onSubmit: (payload: {
     name: string
@@ -16,26 +18,45 @@ interface QuickItemModalProps {
   }) => void
 }
 
-export function QuickItemModal({ open, initialName = '', onClose, onSubmit }: QuickItemModalProps) {
+export function QuickItemModal({
+  open,
+  initialName = '',
+  categories,
+  canSaveToCatalog = true,
+  onClose,
+  onSubmit,
+}: QuickItemModalProps) {
+  const catOptions =
+    Array.isArray(categories) && categories.length > 0 ? categories : DEFAULT_CATEGORIES
   const [name, setName] = useState('')
   const [price, setPrice] = useState('')
   const [qty, setQty] = useState('1')
   const [saveToCatalog, setSaveToCatalog] = useState(false)
-  const [category, setCategory] = useState(DEFAULT_CATEGORIES[0])
+  const [category, setCategory] = useState(catOptions[0] || DEFAULT_CATEGORIES[0])
   const nameRef = useRef<HTMLInputElement | null>(null)
   const priceRef = useRef<HTMLInputElement | null>(null)
   const submitArmedRef = useRef(false)
+  const wasOpenRef = useRef(false)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
+  // Reset fields ONLY on the false -> true transition of `open`, so background
+  // re-renders (Firestore sync / clock / printer hooks) never uncheck saveToCatalog.
   useEffect(() => {
     if (!open) {
+      wasOpenRef.current = false
       submitArmedRef.current = false
       return
     }
+    if (wasOpenRef.current) return
+    wasOpenRef.current = true
+
     const cleanInit = (initialName || '').trim()
     setName(cleanInit)
     setPrice('')
     setQty('1')
     setSaveToCatalog(false)
+    setCategory(catOptions[0] || DEFAULT_CATEGORIES[0])
 
     // Guard against the Enter press from the search bar immediately submitting this modal
     submitArmedRef.current = false
@@ -48,7 +69,7 @@ export function QuickItemModal({ open, initialName = '', onClose, onSubmit }: Qu
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
-        onClose()
+        onCloseRef.current()
       }
     }
     window.addEventListener('keyup', onKeyUp, true)
@@ -68,7 +89,7 @@ export function QuickItemModal({ open, initialName = '', onClose, onSubmit }: Qu
       window.removeEventListener('keyup', onKeyUp, true)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [open, initialName, onClose])
+  }, [open, initialName])
 
   if (!open) return null
 
@@ -84,8 +105,8 @@ export function QuickItemModal({ open, initialName = '', onClose, onSubmit }: Qu
       name: trimmed,
       price: parsedPrice,
       qty: parsedQty,
-      saveToCatalog,
-      category,
+      saveToCatalog: canSaveToCatalog ? saveToCatalog : false,
+      category: category || catOptions[0] || 'General',
     })
 
     setName('')
@@ -186,10 +207,19 @@ export function QuickItemModal({ open, initialName = '', onClose, onSubmit }: Qu
             </div>
           </div>
 
-          <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 transition hover:border-teal-300 hover:bg-teal-50/40">
+          <label
+            className={`flex items-start gap-3 rounded-2xl border p-3.5 transition ${
+              !canSaveToCatalog
+                ? 'cursor-not-allowed border-slate-200 bg-slate-100/80 opacity-70'
+                : saveToCatalog
+                  ? 'cursor-pointer border-teal-500 bg-teal-50/80 ring-1 ring-teal-500/30'
+                  : 'cursor-pointer border-slate-200 bg-slate-50/70 hover:border-teal-300 hover:bg-teal-50/40'
+            }`}
+          >
             <input
               type="checkbox"
-              checked={saveToCatalog}
+              disabled={!canSaveToCatalog}
+              checked={canSaveToCatalog && saveToCatalog}
               onChange={(e) => setSaveToCatalog(e.target.checked)}
               className="mt-0.5 h-5 w-5 rounded border-slate-300 accent-teal-700"
             />
@@ -198,12 +228,14 @@ export function QuickItemModal({ open, initialName = '', onClose, onSubmit }: Qu
                 Also save to permanent Items catalog
               </div>
               <div className="text-xs text-slate-500">
-                Makes it searchable for faster billing next time
+                {canSaveToCatalog
+                  ? 'Makes it searchable for faster billing next time'
+                  : 'Owner ne is account ko naya item save karne ki permission nahi di'}
               </div>
             </div>
           </label>
 
-          {saveToCatalog && (
+          {canSaveToCatalog && saveToCatalog && (
             <div>
               <label htmlFor="quick-category" className="mb-1.5 block text-xs font-semibold text-slate-600">
                 Catalog Category
@@ -214,7 +246,7 @@ export function QuickItemModal({ open, initialName = '', onClose, onSubmit }: Qu
                 onChange={(e) => setCategory(e.target.value)}
                 className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15"
               >
-                {DEFAULT_CATEGORIES.map((c) => (
+                {catOptions.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -239,7 +271,7 @@ export function QuickItemModal({ open, initialName = '', onClose, onSubmit }: Qu
             }}
             className="h-12 flex-[1.5] rounded-2xl bg-teal-700 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800 active:scale-[0.98]"
           >
-            Add to Bill (Enter)
+            {canSaveToCatalog && saveToCatalog ? 'Add & Save Item' : 'Add to Bill (Enter)'}
           </button>
         </div>
       </form>

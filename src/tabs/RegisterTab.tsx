@@ -417,7 +417,7 @@ export function RegisterTab({
         return false
       }
       if (!q) return true
-      return matchesSearchQuery([item.name, item.barcode, item.sku], q)
+      return matchesSearchQuery([item.name, item.company, item.barcode, item.sku, item.category, item.subCategory], q)
     })
     if (!q) return matched
     const rank = (item: CatalogItem): number => {
@@ -3806,6 +3806,8 @@ export function RegisterTab({
       <QuickItemModal
         open={quickOpen}
         initialName={quickInitialName}
+        categories={categories.filter((c) => c !== 'All')}
+        canSaveToCatalog={canSaveToCatalog}
         onClose={() => {
           setQuickOpen(false)
           setQuickInitialName('')

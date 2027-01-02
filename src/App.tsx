@@ -2624,24 +2624,31 @@ export function App() {
       insertAtIndex?: number,
     ) => {
       let createdCatalogId: string | undefined
+      let savedPermanent = false
       if (payload.saveToCatalog) {
         if (!canAddCatalog) {
           showToast('Added to bill (Owner has not enabled Manage Products for this account).', 'info')
         } else {
           const now = Date.now()
+          const skuCode = `QK-${now.toString().slice(-4)}`
           const newItem: CatalogItem = {
             id: generateId('itm'),
+            barcode: skuCode,
             name: payload.name,
             price: payload.price,
-            category: payload.category,
-            sku: `QK-${now.toString().slice(-4)}`,
+            category: (payload.category || 'General').trim() || 'General',
+            sku: skuCode,
             createdAt: now,
             updatedAt: now,
           }
           createdCatalogId = newItem.id
+          savedPermanent = true
           setCatalog((prev) => [newItem, ...prev])
           if (userRef.current && (roleRef.current === 'owner' || roleRef.current === 'staff')) {
-            void upsertCloudItem(newItem, userRef.current.uid).catch(() => {})
+            void upsertCloudItem(newItem, userRef.current.uid).catch((err) => {
+              console.warn('Quick item cloud save failed:', err)
+              showToast('Item bill mein add ho gaya, magar cloud save fail hua — net/permission check karein.', 'error')
+            })
           }
         }
       }
@@ -2655,15 +2662,15 @@ export function App() {
       }
       setCart((prev) => insertIntoCart(prev, [nextRow], insertAtIndex))
       showToast(
-        payload.saveToCatalog && cloudRole !== 'staff'
-          ? `Added & saved "${payload.name}" to catalog`
+        savedPermanent
+          ? `Added & saved "${payload.name}" to permanent catalog`
           : typeof insertAtIndex === 'number'
             ? `Inserted #${insertAtIndex + 1}: "${payload.name}"`
             : `Added "${payload.name}" to bill`,
         'success',
       )
     },
-    [cloudRole, showToast],
+    [canAddCatalog, showToast],
   )
 
   const handleUpdateCartItem = useCallback(
