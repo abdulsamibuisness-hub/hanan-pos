@@ -385,6 +385,11 @@ export function StaffAttendanceTab({
   const [dedType, setDedType] = useState<'advance' | 'other_debit'>('other_debit')
   const [dedSource, setDedSource] = useState<MoneySource | ''>('upar_galla')
   const [halfDayModal, setHalfDayModal] = useState<{ staff: StaffMember; record?: AttendanceRecord } | null>(null)
+  const [leaveModal, setLeaveModal] = useState<{
+    staff: StaffMember
+    record?: AttendanceRecord
+    note: string
+  } | null>(null)
   const [arrivalEditModal, setArrivalEditModal] = useState<{
     staff: StaffMember
     record: AttendanceRecord | null
@@ -827,19 +832,29 @@ export function StaffAttendanceTab({
 
   const handleQuickMark = (staff: StaffMember, status: AttendanceStatus, arrivalOverride?: string) => {
     const existing = recordMap.get(`${staff.id}_${activeDate}`)
-    // Tapping the same non-half-day/non-late active status again is a harmless no-op
+    // Tapping the same non-half-day/non-late/non-leave active status again is a harmless no-op
     if (
       arrivalOverride === undefined &&
       existing &&
       existing.status === status &&
       status !== 'half_day' &&
-      status !== 'late'
+      status !== 'late' &&
+      status !== 'leave'
     ) {
       return
     }
 
     const execute = () => {
       const nowTime = arrivalOverride ?? getCurrentPktTimeHHMM()
+      // Ask optional Leave reason when tapping Leave
+      if (arrivalOverride === undefined && status === 'leave') {
+        setLeaveModal({
+          staff,
+          record: existing,
+          note: existing?.status === 'leave' ? existing.note || '' : '',
+        })
+        return
+      }
       // Always ask arrival time when tapping Present or Late (Late also asks optional Fine Rs. + Note)
       if (arrivalOverride === undefined && (status === 'present' || status === 'late')) {
         setArrivalEditModal({
@@ -2396,6 +2411,92 @@ export function StaffAttendanceTab({
             >
               Save Staff Member
             </button>
+          </form>
+        </div>
+      )}
+
+      {/* Leave Reason Modal */}
+      {leaveModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
+          onClick={() => setLeaveModal(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const target = leaveModal
+              setLeaveModal(null)
+              commitMark(target.staff, 'leave', undefined, 0, target.note.trim().slice(0, 500))
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm space-y-3 rounded-3xl bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Leave — {leaveModal.staff.name}
+                </h3>
+                <p className="text-[11px] font-medium text-slate-500">
+                  Chhutti ki wajah likhein ({formatDateDMY(activeDate)})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLeaveModal(null)}
+                className="text-slate-400"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-extrabold text-slate-700">
+                Leave ki Wajah / Reason (Optional)
+              </label>
+              <input
+                type="text"
+                autoFocus
+                maxLength={500}
+                value={leaveModal.note}
+                onChange={(e) =>
+                  setLeaveModal((prev) => (prev ? { ...prev, note: e.target.value } : null))
+                }
+                placeholder="e.g., Bimaar, Ghar ka kaam, Shadi..."
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-violet-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-violet-500/20"
+              />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {['Bimaar', 'Ghar ka kaam', 'Shadi / Family', 'Emergency'].map((reason) => (
+                  <button
+                    key={reason}
+                    type="button"
+                    onClick={() =>
+                      setLeaveModal((prev) => (prev ? { ...prev, note: reason } : null))
+                    }
+                    className={`rounded-lg px-2.5 py-1 text-[10.5px] font-extrabold transition ${
+                      leaveModal.note === reason
+                        ? 'bg-violet-600 text-white'
+                        : 'border border-violet-200 bg-violet-50 text-violet-900 hover:bg-violet-100'
+                    }`}
+                  >
+                    {reason}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setLeaveModal(null)}
+                className="h-11 flex-1 rounded-xl border border-slate-200 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-11 flex-1 rounded-xl bg-violet-600 text-xs font-extrabold text-white hover:bg-violet-700"
+              >
+                Save Leave
+              </button>
+            </div>
           </form>
         </div>
       )}
